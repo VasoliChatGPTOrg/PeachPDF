@@ -161,7 +161,8 @@ namespace PeachDrawing.Text.Shaping
     /// </para>
     /// <para>
     /// Write <c>new ShapeSettings()</c> or <see cref="Default"/> for the defaults; <c>default(ShapeSettings)</c> is all zeros and
-    /// means no ligatures and no kerning.
+    /// means no ligatures and no kerning. The features a font needs whatever is asked for - localized forms (<c>locl</c>), glyph
+    /// composition (<c>ccmp</c>), required variation alternates (<c>rvrn</c>) and mark positioning - apply under any settings.
     /// </para>
     /// </remarks>
     /// <param name="Ligatures">The ligature features to apply.</param>

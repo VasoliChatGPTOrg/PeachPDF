@@ -1,0 +1,3 @@
+# `locl` and `ccmp` apply under any shape settings
+
+Before, `Shaper.Shape` skipped substitution altogether when its `ShapeSettings` asked for no feature - `Ligatures: LigatureSet.None`, or `default(ShapeSettings)`, with no caps, numerals, East Asian, position or explicit features - so a language's local forms (`locl`: the Serbian form of Cyrillic be under `sr`), glyph composition (`ccmp`) and a variable font's `rvrn` did not apply. Now they apply under any settings, as they always did under the defaults. HTML and SVG text never shaped with such settings (`font-variant-ligatures: none` keeps required ligatures), so documents render the same.

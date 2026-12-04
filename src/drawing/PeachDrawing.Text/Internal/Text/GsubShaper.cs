@@ -130,7 +130,9 @@ namespace PeachDrawing.Text.Internal.Text
         public static List<PlacedGlyph> Shape(OpenTypeDescriptor descriptor, string text, ShapeSettings features)
         {
             List<PlacedGlyph> glyphs = MapToGlyphs(descriptor, text, features.EmojiMode);
-            if (glyphs.Count == 0 || IsEmpty(features))
+            // No early return for settings that ask for nothing: rvrn, ccmp and locl are on whatever the caller asked for (see
+            // GetActiveLookupIndices), so settings with no ligatures, caps or numerals still get a language's local forms.
+            if (glyphs.Count == 0)
                 return glyphs;
 
             // GSUB substitution isn't a realistic case for symbol-encoded fonts (Wingdings et al.),
@@ -285,20 +287,6 @@ namespace PeachDrawing.Text.Internal.Text
                 // unsupported lookup types (see file-header gap note).
             }
         }
-
-        // internal rather than private: lets a test prove JoiningForms alone (with every other field at
-        // its "empty" value) does NOT trip this early-return - see ApplyArabicJoiningFeatures's own
-        // synthetic tests.
-        internal static bool IsEmpty(ShapeSettings features) =>
-            features.Ligatures == LigatureSet.None
-            && features.Caps == CapsMode.None
-            && features.Numeric == NumeralSet.None
-            && features.EastAsian == EastAsianSet.None
-            && features.Position == SubSuperMode.None
-            && (features.ExplicitFeatures is null || features.ExplicitFeatures.Count == 0)
-            && (features.JoiningForms is null || features.JoiningForms.Count == 0)
-            && (features.UseCategories is null || features.UseCategories.Count == 0)
-            && (features.KhmerCategories is null || features.KhmerCategories.Count == 0);
 
         private static List<PlacedGlyph> MapToGlyphs(OpenTypeDescriptor descriptor, string text, EmojiMode emojiMode)
         {

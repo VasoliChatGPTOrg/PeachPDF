@@ -239,19 +239,5 @@ namespace PeachDrawing.Text.Tests.Fonts
             Assert.Equal(110, glyphs[0].GlyphIndex); // the real position substitutes normally
             Assert.Equal(999, glyphs[1].GlyphIndex); // the zero-length glyph is left untouched
         }
-
-        [Fact]
-        public void IsEmpty_JoiningFormsOnly_NoOtherFeatureRequested_IsNotEmpty()
-        {
-            // Regression: ShapeSettings.JoiningForms must participate in GsubShaper.IsEmpty's
-            // early-return check - a run requesting JoiningForms but nothing else (every other field at
-            // its "empty" value) must not skip GSUB substitution entirely in Shape.
-            var forms = new[] { ArabicJoiningForm.Init };
-            var withJoiningForms = new ShapeSettings(Ligatures: LigatureSet.None, ScriptTag: "arab", JoiningForms: forms);
-            var trulyEmpty = new ShapeSettings(Ligatures: LigatureSet.None);
-
-            Assert.False(GsubShaper.IsEmpty(withJoiningForms));
-            Assert.True(GsubShaper.IsEmpty(trulyEmpty));
-        }
     }
 }

@@ -59,6 +59,24 @@ namespace PeachDrawing.Text.Tests.PublicApi
         }
 
         [Fact]
+        public void SettingsThatAskForNoFeature_StillGetTheLocalForms()
+        {
+            // locl (like ccmp and rvrn) is on whatever the caller asked for. Settings with no ligatures, caps, numerals or explicit features
+            // used to skip substitution altogether, leaving Serbian be in its Russian form.
+            var face = Face();
+            face.TryMapRune(new Rune('б'), out var plain);
+            var serbian = Shaper.Shape(face, "б", new ShapeSettings(Language: "sr", ScriptTag: "cyrl")).Glyphs[0].GlyphIndex;
+            Assert.NotEqual(plain, serbian);
+
+            var noLigatures = new ShapeSettings(Ligatures: LigatureSet.None, Language: "sr", ScriptTag: "cyrl");
+            var allZeros = default(ShapeSettings) with { Language = "sr", ScriptTag = "cyrl" };
+
+            Assert.Equal(serbian, Shaper.Shape(face, "б", noLigatures).Glyphs[0].GlyphIndex);
+            Assert.Equal(serbian, Shaper.Shape(face, "б", allZeros).Glyphs[0].GlyphIndex);
+            Assert.Equal(plain, Shaper.Shape(face, "б", noLigatures with { Language = "ru" }).Glyphs[0].GlyphIndex);
+        }
+
+        [Fact]
         public void TheTagWinsOverTheLanguage_AndAnUnknownTagFallsBackToTheDefaultLanguageSystem()
         {
             var face = Face();
