@@ -309,7 +309,8 @@ A `TextRun` has:
 - `CharacterOffsets` - the x of the edge before each UTF-16 index and after the last (`Text.Length + 1` values), in the logical order of the
   text, so a right-to-left run's offsets decrease. `CharacterBoundaries` lists the indices a caret can sit at: the grapheme cluster
   boundaries, so never inside a surrogate pair, an emoji sequence or a letter with its accents.
-- `IsRtl`, `BlockId` (the same for every run of a paragraph, list item, table cell or `pre`) and `ElementId` of that block, and `LinkUri`
+- `IsRtl`, `BlockId` (the same for every run of a paragraph, list item, table cell or `pre`) and `ElementId` of that block (for text in an
+  anonymous block, such as the text beside a block-level footnote, of the nearest enclosing element with an `id`), and `LinkUri`
   when the run is inside a link. A line is split into several runs where a link starts or ends.
 
 On `HtmlDocument`:

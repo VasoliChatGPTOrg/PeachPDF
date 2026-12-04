@@ -73,7 +73,10 @@ public sealed class TextRun
     /// </summary>
     public int BlockId { get; }
 
-    /// <summary>The <c>id</c> of the block element the run belongs to, or null if it has none.</summary>
+    /// <summary>
+    /// The <c>id</c> of the block element the run belongs to, or null if it has none. Text in an anonymous block (the text of a paragraph
+    /// that also holds a block-level box, such as a block footnote) reports the id of the nearest enclosing element that has one.
+    /// </summary>
     public string? ElementId { get; }
 
     /// <summary>The address of the link the run is inside, resolved against the document's base, or null if it is not in a link.</summary>

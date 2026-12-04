@@ -158,6 +158,24 @@ public class TextGeometryTests
     }
 
     [Fact]
+    public async Task TextInAnAnonymousBlock_ReportsTheIdOfTheNearestElementThatHasOne()
+    {
+        // A block-level footnote makes the paragraph's text an anonymous block beside it; "Before" is one beside the inner div.
+        var document = await LoadAsync(
+            "<p id='p1'>Text with a note<span style='float: footnote; display: block'>The note.</span> and more after it.</p>"
+            + "<section id='outer'><div>Before<div>Inner</div></div></section><p>No id</p>");
+
+        var paragraph = document.TextRuns.Where(run => run.Text.Contains("Text") || run.Text.Contains("after")).ToList();
+        Assert.NotEmpty(paragraph);
+        Assert.All(paragraph, run => Assert.Equal("p1", run.ElementId));
+        Assert.Equal("outer", Assert.Single(document.TextRuns, run => run.Text == "Before").ElementId);
+
+        // A block that is an element still reports its own id, or none.
+        Assert.Null(Assert.Single(document.TextRuns, run => run.Text == "Inner").ElementId);
+        Assert.Null(Assert.Single(document.TextRuns, run => run.Text == "No id").ElementId);
+    }
+
+    [Fact]
     public async Task TextRuns_NeedTheOption()
     {
         var document = await LoadAsync(Lunch, Narrow(record: false));

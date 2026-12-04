@@ -215,7 +215,7 @@ namespace PeachBrackets.Html.TextGeometry
                 runs.Add(new TextRun(
                     pageIndex, current.Text.ToString(), bounds, current.Baseline, current.Ascent, current.Descent,
                     [.. current.Offsets], [.. current.Boundaries], current.Rtl, blockId,
-                    block.HtmlTag?.TryGetAttribute("id") is { Length: > 0 } id ? id : null, current.Link,
+                    ElementIdOf(block), current.Link,
                     lineId, followsForcedBreak && firstOfLine, [.. current.Slices])
                 {
                     Owner = block,
@@ -263,6 +263,25 @@ namespace PeachBrackets.Html.TextGeometry
                 if (group.Entries.ContainsKey(word))
                     yield return word;
             }
+        }
+
+        /// <summary>
+        /// The <c>id</c> of the element <paramref name="block"/> is. A block no element generates - the anonymous block around the text of
+        /// a paragraph that also holds a block-level box, such as a block footnote - reports the id of the nearest enclosing element that
+        /// has one. Null when there is none.
+        /// </summary>
+        private static string? ElementIdOf(CssBox block)
+        {
+            if (block.HtmlTag is { } tag)
+                return tag.TryGetAttribute("id") is { Length: > 0 } id ? id : null;
+
+            for (var box = block.ParentBox; box is not null; box = box.ParentBox)
+            {
+                if (box.HtmlTag?.TryGetAttribute("id") is { Length: > 0 } id)
+                    return id;
+            }
+
+            return null;
         }
 
         private static string? LinkOf(HtmlContainerInt container, CssBox? box, Dictionary<CssBox, string?> cache)
