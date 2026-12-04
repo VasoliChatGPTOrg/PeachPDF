@@ -86,6 +86,23 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal("hyphenation", box.Words[0].Text);
         }
 
+        [Theory]
+        [InlineData("sr", "neprijateljstvo")]
+        [InlineData("sr-Latn", "neprijateljstvo")]
+        [InlineData("sr", "непријатељство")]
+        [InlineData("sr-Cyrl", "непријатељство")]
+        public async Task HyphensAuto_SerbianInEitherScript_SplitsTheWordOfAnElementTaggedWithIt(string language, string word)
+        {
+            // The paragraph's own lang, inside an English document, picks the Serbian patterns for the script the word is written in.
+            // A Latin word tagged "sr" or "sr-Latn" used to get the Cyrillic patterns and stay whole.
+            var box = await FindWordsBoxAsync(
+                $"<html lang=\"en\"><body><p id=\"p\" lang=\"{language}\" style=\"width:40px;hyphens:auto\">{word}</p></body></html>");
+
+            Assert.True(box.Words.Count > 1, "expected the word to be split into multiple fragments");
+            Assert.EndsWith("-", box.Words[0].Text);
+            Assert.Contains(box.Words[0].Text!.TrimEnd('-').Length, Hyphenator.FindBreakPoints(word, language));
+        }
+
         [Fact]
         public async Task HyphensManual_NoSoftHyphen_IgnoresDocumentLanguage_Regression()
         {

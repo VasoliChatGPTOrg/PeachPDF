@@ -40,6 +40,9 @@ namespace PeachDrawing.Text.Internal.Text
         /// <summary>Longest wrapped word (and gap table) kept on the stack by <see cref="FindHyphenationPoints"/>.</summary>
         private const int StackLimit = 256;
 
+        /// <summary>The longest primary language subtag BCP 47 allows, which bounds the script-qualified tag <see cref="ResolveScriptTag"/> builds on the stack.</summary>
+        private const int MaxPrimaryLanguageLength = 8;
+
         private static readonly Regex HyphenMinsRegex =
             new(@"hyphenmins:\s*left=(?<left>\d+)\s*right=(?<right>\d+)", RegexOptions.Compiled);
 
@@ -70,7 +73,7 @@ namespace PeachDrawing.Text.Internal.Text
             if (string.IsNullOrEmpty(word))
                 return [];
 
-            var patternSet = GetPatternSet(language);
+            var patternSet = GetPatternSet(language, word);
             if (patternSet is null || patternSet.Patterns.Count == 0)
                 return [];
 
@@ -164,10 +167,67 @@ namespace PeachDrawing.Text.Internal.Text
             }
         }
 
-        private static LanguagePatternSet? GetPatternSet(string? language)
+        private static LanguagePatternSet? GetPatternSet(string? language, string word)
         {
-            var tag = ResolveLanguageTag(language);
+            var tag = ResolveScriptTag(language, word) ?? ResolveLanguageTag(language);
             return tag is null ? null : PatternSetCache.GetOrAdd(tag, LoadPatternSet);
+        }
+
+        /// <summary>
+        /// Resolves a language tag that names no script (<c>sr</c>, <c>sr-RS</c>, <c>sh</c>) to the pattern set for the script
+        /// <paramref name="word"/> is written in, when the language has one per script: Serbian, Bosnian, Montenegrin and
+        /// Serbo-Croatian are written in Latin and in Cyrillic, have the <c>sh-latn</c> and <c>sh-cyrl</c> pattern sets, and a
+        /// document tagged plain <c>sr</c> can be in either. The word's first letter, Latin or Cyrillic, supplies the script
+        /// subtag (<c>sr</c> becomes <c>sr-latn</c>), which is looked up as a pattern tag and in language-tags.txt exactly, with
+        /// no shorter-prefix fallback. Returns <see langword="null"/>, leaving the tag to <see cref="ResolveLanguageTag"/>, when
+        /// the tag names its own script, the word is in neither script, or the language has no entry for that script - so every
+        /// other language resolves as it did before.
+        /// </summary>
+        private static string? ResolveScriptTag(string? language, string word)
+        {
+            if (string.IsNullOrEmpty(language) || word.Length == 0)
+                return null;
+
+            var script = ScriptTable.Of(word[0]) switch
+            {
+                "Latin" => "latn",
+                "Cyrillic" => "cyrl",
+                _ => null,
+            };
+            if (script is null)
+                return null;
+
+            var tag = language.AsSpan().Trim();
+            var primaryLength = tag.IndexOf('-');
+            if (primaryLength < 0)
+                primaryLength = tag.Length;
+            else if (NamesScript(tag[(primaryLength + 1)..]))
+                return null;
+
+            if (primaryLength is 0 or > MaxPrimaryLanguageLength)
+                return null;
+
+            Span<char> candidate = stackalloc char[MaxPrimaryLanguageLength + 1 + 4];
+            tag[..primaryLength].CopyTo(candidate);
+            candidate[primaryLength] = '-';
+            script.CopyTo(candidate[(primaryLength + 1)..]);
+            candidate = candidate[..(primaryLength + 1 + script.Length)];
+
+            var availableTags = GetAvailableTags();
+            if (availableTags.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(candidate, out var available))
+                return available;
+
+            return GetLanguageTagMap().GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(candidate, out var mapped) && availableTags.Contains(mapped)
+                ? mapped
+                : null;
+        }
+
+        /// <summary>Whether the subtags after the primary language start with a script subtag: four characters, the first a letter (a four-digit variant such as <c>1996</c> is not one).</summary>
+        private static bool NamesScript(ReadOnlySpan<char> subtags)
+        {
+            var end = subtags.IndexOf('-');
+            var first = end < 0 ? subtags : subtags[..end];
+            return first.Length == 4 && char.IsAsciiLetter(first[0]);
         }
 
         private static HashSet<string> GetAvailableTags()

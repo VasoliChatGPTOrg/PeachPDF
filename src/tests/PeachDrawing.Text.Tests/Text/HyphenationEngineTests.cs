@@ -129,6 +129,73 @@ namespace PeachDrawing.Text.Tests.Text
             Assert.NotEmpty(points);
         }
 
+        // Serbian, Bosnian, Montenegrin and Serbo-Croatian are written in Latin and in Cyrillic, with one pattern set for each script
+        // (sh-latn, sh-cyrl). A tag that names its script picks that set; a tag that names none takes the script of the word, so a
+        // document tagged plain "sr" is hyphenated whichever script it is written in. Plain "sr" and "sr-Latn" used to resolve to the
+        // Cyrillic set alone, which left every Latin word of such a document unhyphenated. Expected values are the patterns' output.
+        [Theory]
+        [InlineData("sr")]
+        [InlineData("sr-Latn")]
+        [InlineData("sr-Latn-RS")]
+        [InlineData("sr-RS")]
+        [InlineData("SR-latn")]
+        [InlineData("sh")]
+        [InlineData("bs")]
+        [InlineData("cnr")]
+        public void FindHyphenationPoints_SerbianLatinWord_UsesTheLatinPatterns(string language)
+        {
+            var points = HyphenationEngine.FindHyphenationPoints("književnost", language);
+
+            Assert.Equal("knji-žev-nost", ApplyBreaks("književnost", points));
+        }
+
+        [Theory]
+        [InlineData("sr")]
+        [InlineData("sr-Cyrl")]
+        [InlineData("sr-Cyrl-RS")]
+        [InlineData("sr-RS")]
+        [InlineData("sh")]
+        [InlineData("sh-Cyrl")]
+        [InlineData("bs")]
+        [InlineData("bs-Cyrl")]
+        [InlineData("cnr-Cyrl")]
+        public void FindHyphenationPoints_SerbianCyrillicWord_UsesTheCyrillicPatterns(string language)
+        {
+            var points = HyphenationEngine.FindHyphenationPoints("књижевност", language);
+
+            Assert.Equal("књи-жев-ност", ApplyBreaks("књижевност", points));
+        }
+
+        [Fact]
+        public void FindHyphenationPoints_AScriptTheTagNames_WinsOverTheScriptOfTheWord()
+        {
+            // The word's script only fills in a script the tag leaves open: a Cyrillic word tagged Latin gets the Latin patterns, which
+            // match none of its letters.
+            Assert.Empty(HyphenationEngine.FindHyphenationPoints("књижевност", "sr-Latn"));
+            Assert.Empty(HyphenationEngine.FindHyphenationPoints("književnost", "sr-Cyrl"));
+        }
+
+        [Fact]
+        public void FindHyphenationPoints_Croatian_UsesItsOwnPatterns_NotTheSerboCroatianOnes()
+        {
+            // hyph-hr is a pattern set of its own; neither the tag's prefixes nor the word's script send hr elsewhere. "laboratory" is a
+            // word the two sets break differently (sh-latn gives "la-bo-ra-to-ry").
+            Assert.Equal("la-bo-ra-tory", ApplyBreaks("laboratory", HyphenationEngine.FindHyphenationPoints("laboratory", "hr")));
+            Assert.Equal("la-bo-ra-tory", ApplyBreaks("laboratory", HyphenationEngine.FindHyphenationPoints("laboratory", "hr-HR")));
+        }
+
+        [Theory]
+        [InlineData("en-GB", "favourite", "fa-vour-ite")]
+        [InlineData("mn", "хэлбэржүүлэлт", "хэл-бэр-жүү-лэлт")]
+        public void FindHyphenationPoints_ALanguageWithoutPatternsPerScript_ResolvesAsItsTagSays(string language, string word, string expected)
+        {
+            // The script of the word is only consulted for a language listing a pattern set per script, so a regional tag still reaches
+            // its regional patterns (bare "en" gives American English, which leaves "favourite" whole) and Mongolian its Cyrillic ones.
+            var points = HyphenationEngine.FindHyphenationPoints(word, language);
+
+            Assert.Equal(expected, ApplyBreaks(word, points));
+        }
+
         [Fact]
         public void FindHyphenationPoints_PerLanguageHyphenMinimums_OverrideDefault()
         {

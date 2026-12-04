@@ -1,0 +1,3 @@
+# Serbian, Bosnian and Montenegrin text is hyphenated in the script it is written in
+
+Before, `hyphens: auto` resolved `sr` and every `sr-Latn` tag to the Serbo-Croatian Cyrillic patterns, so Serbian written in Latin script was never hyphenated automatically, and Cyrillic text tagged `bs` or `sh` got the Latin patterns. Now a tag that names its script uses that script's patterns (`sr-Latn` and `sr-Latn-RS` the Latin ones, `sr-Cyrl`, `bs-Cyrl` and `cnr-Cyrl` the Cyrillic ones), and a tag that names none (`sr`, `sr-RS`, `sh`, `bs`, `cnr`) uses the patterns for the script each word is written in. Montenegrin (`cnr`) had no patterns before. Croatian (`hr`) keeps its own patterns, and no other language changes.
