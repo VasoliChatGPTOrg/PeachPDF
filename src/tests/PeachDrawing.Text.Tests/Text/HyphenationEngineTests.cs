@@ -167,6 +167,15 @@ namespace PeachDrawing.Text.Tests.Text
         }
 
         [Fact]
+        public void FindHyphenationPoints_SerbianCyrillic_KeepsTwoLettersBeforeABreak_AsTheLatinPatternsDo()
+        {
+            // hyph-sh-cyrl.tex states typesetting minimums of left=2 right=2, as hyph-sh-latn.tex does; the generated header used to say
+            // left=1 (the generation minimum), which broke "обично" after its first letter.
+            Assert.Equal("обич-но", ApplyBreaks("обично", HyphenationEngine.FindHyphenationPoints("обично", "sr-Cyrl")));
+            Assert.Equal("obič-no", ApplyBreaks("obično", HyphenationEngine.FindHyphenationPoints("obično", "sr-Latn")));
+        }
+
+        [Fact]
         public void FindHyphenationPoints_AScriptTheTagNames_WinsOverTheScriptOfTheWord()
         {
             // The word's script only fills in a script the tag leaves open: a Cyrillic word tagged Latin gets the Latin patterns, which

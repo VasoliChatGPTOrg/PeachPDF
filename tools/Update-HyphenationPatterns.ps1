@@ -135,8 +135,10 @@ function Parse-TexHeader([string]$TexContent) {
             continue
         }
 
-        if ($line -match '^\s*left:\s*(\d+)$') { $result.Left = [int]$Matches[1] }
-        elseif ($line -match '^\s*right:\s*(\d+)$') { $result.Right = [int]$Matches[1] }
+        # The typesetting minimums follow the generation ones, so the last value read wins. A value can carry a trailing
+        # comment ("left: 2 # But 1 is also possible" in hyph-sh-cyrl.tex), which must not hide it.
+        if ($line -match '^\s*left:\s*(\d+)\s*(#.*)?$') { $result.Left = [int]$Matches[1] }
+        elseif ($line -match '^\s*right:\s*(\d+)\s*(#.*)?$') { $result.Right = [int]$Matches[1] }
     }
 
     return $result
