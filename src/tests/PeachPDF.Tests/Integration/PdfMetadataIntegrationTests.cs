@@ -84,6 +84,14 @@ namespace PeachPDF.Tests.Integration
         }
 
         [Fact]
+        public async Task NoDate_LeavesTheCreationDateOut()
+        {
+            var result = await new PdfGenerator().GeneratePdf("<html><body><p>Hello</p></body></html>", PageSize.A4);
+
+            Assert.Null(result.Inspect().Info.Date("/CreationDate"));
+        }
+
+        [Fact]
         public async Task Generator_Meta_SetsCreator()
         {
             var html = """

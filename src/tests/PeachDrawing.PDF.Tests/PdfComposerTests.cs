@@ -228,6 +228,21 @@ namespace PeachDrawing.PDF.Tests
             Assert.Contains("/Producer (PeachPDF ", pdf);
         }
 
+        [Fact]
+        public async Task ACreationDateLeftUnset_IsLeftOut()
+        {
+            var (context, _) = await NewContextAsync();
+            using (var configured = new PdfComposer(context, Plain()))
+            {
+                configured.AddPage(100, 100);
+                Assert.DoesNotContain("/CreationDate", Latin1(Save(configured)));
+            }
+
+            using var withDefaults = new PdfComposer(context);
+            withDefaults.AddPage(100, 100);
+            Assert.DoesNotContain("/CreationDate", Latin1(Save(withDefaults)));
+        }
+
         [Theory]
         [InlineData(PdfVersion.Pdf20, "%PDF-2.0")]
         [InlineData(PdfVersion.Pdf17, "%PDF-1.4")]

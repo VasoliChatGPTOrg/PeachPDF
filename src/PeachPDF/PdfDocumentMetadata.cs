@@ -37,7 +37,8 @@ namespace PeachPDF
 
         /// <summary>
         /// Overrides the PDF document's creation date. When non-null, wins over any date extracted
-        /// from the HTML source; when null (the default), the HTML-extracted date is used unchanged.
+        /// from the HTML source; when null (the default), the HTML-extracted date is used unchanged, and a
+        /// document with neither has no creation date.
         /// Required (directly or via a <c>&lt;meta&gt;</c> date in the source HTML) whenever an XMP
         /// metadata stream is written (<see cref="PdfGenerateConfig.EnableXmpMetadata"/> or
         /// <see cref="PdfGenerateConfig.PdfAConformance"/>) - <c>xmp:CreateDate</c> needs a real value,

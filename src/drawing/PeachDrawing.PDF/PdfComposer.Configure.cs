@@ -353,6 +353,10 @@ public sealed partial class PdfComposer
         // another offset; converting to local time first makes the offset written the right one for that same instant.
         if (options.CreationDate is { } created)
             info.CreationDate = PdfEntropy.ToLocal(created);
+        // The engine stamps a new document with the clock: the first options that give no date take the stamp away, so an unset date
+        // is left out of the file.
+        else if (!_configured)
+            info.Elements.Remove(PdfDocumentInformation.Keys.CreationDate);
 
         // The accessible PDF/A levels (a) and PDF/UA build on tagged output and additionally require a real document language; PDF/UA
         // (ISO 14289) also requires a title, which it makes the viewer show in place of the file name.
