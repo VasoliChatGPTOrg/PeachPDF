@@ -2256,11 +2256,7 @@ namespace PeachBrackets.Html.Dom
                                 {
                                     var language = Language;
                                     if (!string.IsNullOrEmpty(language))
-                                    {
-                                        var autoPoints = Hyphenator.FindBreakPoints(cleanWord, language);
-                                        if (autoPoints.Count > 0)
-                                            hyphenationCandidates = [with(autoPoints)];
-                                    }
+                                        hyphenationCandidates = FindAutomaticHyphenationPoints(cleanWord, language);
                                 }
                             }
 
@@ -2988,6 +2984,38 @@ namespace PeachBrackets.Html.Dom
                 if (char.IsUpper(c)) return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// The places the hyphenation patterns of <paramref name="language"/> may break <paramref name="word"/>, as offsets into it, or
+        /// <see langword="null"/> for none. The patterns are for words of letters, and a word as the line breaker cuts it carries its
+        /// punctuation with it - quotation marks, brackets, a comma or full stop, a dash - so the letters between the first and the last
+        /// letter are hyphenated and the rest is set aside, as PeachDrawing.Text's own paragraph layout does: a break never falls inside it,
+        /// and the word's text, and so its source offsets, stay as they are.
+        /// </summary>
+        private static List<int>? FindAutomaticHyphenationPoints(string word, string language)
+        {
+            var first = 0;
+            while (first < word.Length && !char.IsLetter(word[first]))
+                first++;
+
+            var last = word.Length;
+            while (last > first && !char.IsLetter(word[last - 1]))
+                last--;
+
+            if (last == first)
+                return null;
+
+            var letters = first == 0 && last == word.Length ? word : word[first..last];
+            var points = Hyphenator.FindBreakPoints(letters, language);
+            if (points.Count == 0)
+                return null;
+
+            var candidates = new List<int>(points.Count);
+            foreach (var point in points)
+                candidates.Add(first + point);
+
+            return candidates;
         }
 
         /// <summary>

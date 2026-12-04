@@ -103,6 +103,61 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Contains(box.Words[0].Text!.TrimEnd('-').Length, Hyphenator.FindBreakPoints(word, language));
         }
 
+        [Theory]
+        [InlineData("sr", "neprijateljstvo,", 0, "neprijateljstvo")]
+        [InlineData("sr", "„književnost“", 1, "književnost")]
+        [InlineData("sr", "непријатељство.", 0, "непријатељство")]
+        [InlineData("en", "“hyphenation,”", 1, "hyphenation")]
+        [InlineData("en", "hyphenation’", 0, "hyphenation")]
+        [InlineData("en", "(hyphenation)", 1, "hyphenation")]
+        [InlineData("en", "hyphenation", 0, "hyphenation")]
+        public async Task HyphensAuto_PunctuationAroundTheWord_IsSetAsideAndTheLettersAreHyphenated(string language, string text, int lettersStart, string letters)
+        {
+            // The line breaker cuts a word with its punctuation, and the patterns reject anything but letters: such a word used to get no
+            // candidates at all. Now the letters are hyphenated, the candidates are offsets into the word as it stands, and its text and source
+            // offsets are left alone. A bare word gets exactly the candidates it always did.
+            var box = await FindWordsBoxAsync(
+                $"<html lang=\"{language}\"><body><p id=\"p\" style=\"width:400px;hyphens:auto\">{text}</p></body></html>");
+
+            var word = Assert.Single(box.Words);
+            Assert.Equal(text, word.Text);
+            Assert.Equal(0, word.SourceStart);
+            Assert.Equal(text.Length, word.SourceLength);
+            var expected = Hyphenator.FindBreakPoints(letters, language).Select(point => lettersStart + point).ToArray();
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, word.HyphenationCandidates);
+        }
+
+        [Theory]
+        [InlineData("sr", "neprijateljstvo,", 0, "neprijateljstvo")]
+        [InlineData("sr", "„književnost“", 1, "književnost")]
+        [InlineData("sr", "непријатељство.", 0, "непријатељство")]
+        public async Task HyphensAuto_AWordWithPunctuation_SplitsInsideItsLetters(string language, string text, int lettersStart, string letters)
+        {
+            var box = await FindWordsBoxAsync(
+                $"<html lang=\"{language}\"><body><p id=\"p\" style=\"width:40px;hyphens:auto\">{text}</p></body></html>");
+
+            // Each line but the last ends with a hyphen at one of the letters' candidates; the punctuation stays with the letters beside it.
+            var fragments = box.Words.Select(w => w.Text!).ToArray();
+            Assert.True(fragments.Length > 1, "expected the word to be split into multiple fragments");
+            Assert.All(fragments[..^1], fragment => Assert.EndsWith("-", fragment));
+            Assert.Equal(text, string.Concat(fragments[..^1].Select(fragment => fragment[..^1])) + fragments[^1]);
+            var candidates = Hyphenator.FindBreakPoints(letters, language).Select(point => lettersStart + point).ToArray();
+            Assert.Contains(fragments[0].Length - 1, candidates);
+        }
+
+        [Fact]
+        public async Task HyphensAuto_ASoftHyphenInAWordWithPunctuation_IsStillTheOnlyCandidate()
+        {
+            // A word with a soft hyphen breaks there and nowhere else, as before: the offset counts the opening quote, not the soft hyphen.
+            var box = await FindWordsBoxAsync(
+                "<html lang=\"sr\"><body><p id=\"p\" style=\"width:400px;hyphens:auto\">„knji\u00ADževnost“</p></body></html>");
+
+            var word = Assert.Single(box.Words);
+            Assert.Equal("„književnost“", word.Text);
+            Assert.Equal([5], word.HyphenationCandidates);
+        }
+
         [Fact]
         public async Task HyphensManual_NoSoftHyphen_IgnoresDocumentLanguage_Regression()
         {

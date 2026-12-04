@@ -1,0 +1,3 @@
+# A word next to punctuation is hyphenated automatically
+
+Before, `hyphens: auto` never hyphenated a word that a quotation mark, bracket, comma, full stop or other punctuation was attached to (`neprijateljstvo,`, `„književnost“`, `“hyphenation,”`), because the patterns were given the word with its punctuation and refuse anything but letters. Now the letters are hyphenated and the punctuation stays with the part of the word beside it (`„knji-` / `ževnost“`). A bare word breaks where it did, a word with a soft hyphen still breaks only there, and a word with punctuation between its letters (`don't`, `word’s`) is still left whole.
