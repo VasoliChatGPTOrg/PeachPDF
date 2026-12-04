@@ -40,6 +40,24 @@ namespace PeachDrawing.Text.Tests.PublicApi
             Assert.Equal(plain, Glyph(face, new ShapeSettings(Caps: CapsMode.SmallCaps, LanguageSystemTag: "SLA ")));
         }
 
+        [Theory]
+        [InlineData("sr")]
+        [InlineData("sr-Cyrl")]
+        [InlineData("sr-Cyrl-RS")]
+        public void TheSerbianLanguage_SelectsTheSerbianLetterforms(string language)
+        {
+            // Source Sans 3 lists a locl lookup under cyrl's SRB language system that replaces be (U+0431) with its Serbian form, and
+            // none for be under any other. Russian, and text with no language, keep the default form.
+            var face = Face();
+            face.TryMapRune(new Rune('б'), out var plain);
+            int Be(string? lang) => Shaper.Shape(face, "б", new ShapeSettings(Language: lang, ScriptTag: "cyrl")).Glyphs[0].GlyphIndex;
+
+            Assert.Equal(plain, Be(null));
+            Assert.Equal(plain, Be("ru"));
+            Assert.NotEqual(plain, Be(language));
+            Assert.Equal(Shaper.Shape(face, "б", new ShapeSettings(ScriptTag: "cyrl", LanguageSystemTag: "SRB ")).Glyphs[0].GlyphIndex, Be(language));
+        }
+
         [Fact]
         public void TheTagWinsOverTheLanguage_AndAnUnknownTagFallsBackToTheDefaultLanguageSystem()
         {
