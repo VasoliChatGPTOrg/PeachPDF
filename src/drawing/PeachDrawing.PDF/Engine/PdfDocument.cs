@@ -260,6 +260,9 @@ internal sealed class PdfDocument : PdfObject, IDisposable
                 return;
             }
 
+            // A deterministic file's identifier is a hash of everything before the trailer that carries it.
+            using var contentHash = Options.Deterministic ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+            writer.ContentHash = contentHash;
             writer.WriteFileHeader(this);
             PdfReference[] irefs = _irefTable.AllReferences;
             int count = irefs.Length;
@@ -271,6 +274,11 @@ internal sealed class PdfDocument : PdfObject, IDisposable
             }
             var startxref = writer.Position;
             _irefTable.WriteObject(writer);
+            if (contentHash is not null)
+            {
+                writer.ContentHash = null;
+                _trailer.CreateNewDocumentIds(contentHash.GetHashAndReset());
+            }
             writer.WriteRaw("trailer\n");
             _trailer.Elements.SetInteger("/Size", count + 1);
             _trailer.WriteObject(writer);

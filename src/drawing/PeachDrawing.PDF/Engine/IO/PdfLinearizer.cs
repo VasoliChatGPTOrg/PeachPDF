@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace PeachDrawing.PDF.Engine.IO;
@@ -251,6 +252,16 @@ internal static class PdfLinearizer
             bytes[r] = Serialize(r, security);
 
         var header = PdfWriter.ToBytes(w => w.WriteFileHeader(document));
+
+        // A deterministic file's identifier, which both trailers carry, is a hash of the header and the objects in file order.
+        if (document.Options.Deterministic)
+        {
+            using var contentHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            contentHash.AppendData(header);
+            foreach (var r in sections.OpenDocument.Prepend(sections.Catalog).Concat(sections.FirstPage).Concat(later))
+                contentHash.AppendData(bytes[r]);
+            document._trailer.CreateNewDocumentIds(contentHash.GetHashAndReset());
+        }
 
         // Sizes first, with offsets of zero: nothing here depends on the value of an offset, only on its width.
         var zeros = new Offsets();

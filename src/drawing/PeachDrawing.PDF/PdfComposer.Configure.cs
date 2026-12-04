@@ -73,6 +73,7 @@ public sealed partial class PdfComposer
         var settings = _document.Options;
         settings.CompressContentStreams = options.CompressContentStreams;
         settings.Linearize = options.Linearize;
+        settings.Deterministic = options.Deterministic;
         settings.BrotliCompression = options.BrotliCompression;
         settings.JxlPassthrough = options.JxlPassthrough;
         // Undefined (not the engine default of Rgb) lets each color write in whichever space it actually carries - RGB as

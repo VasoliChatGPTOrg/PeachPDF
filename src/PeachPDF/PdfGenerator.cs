@@ -1005,6 +1005,7 @@ namespace PeachPDF
                 Signing = config.Signing.ToEngine(),
                 CompressContentStreams = script?.Compress ?? config.CompressContentStreams,
                 Linearize = config.Linearize,
+                Deterministic = config.Deterministic,
                 BrotliCompression = config.BrotliCompression,
                 JxlPassthrough = config.JxlPassthrough,
                 ImageCompression = config.ImageCompression.ToEngine(),

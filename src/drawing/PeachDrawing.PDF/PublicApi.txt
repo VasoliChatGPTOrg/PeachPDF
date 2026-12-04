@@ -189,6 +189,7 @@ PeachDrawing.PDF.PdfComposerOptions : sealed class
   ctor()
   property Boolean BrotliCompression { get; set; }
   property Boolean CompressContentStreams { get; set; }
+  property Boolean Deterministic { get; set; }
   property Boolean DownscaleImages { get; set; }
   property Boolean FlattenTransparency { get; set; }
   property Boolean JxlPassthrough { get; set; }

@@ -31,6 +31,7 @@ internal sealed class PdfAnnotations : PdfArray, IPdfArrayValue<PdfAnnotations>
     public void Add(PdfAnnotation annotation)
     {
         annotation.Document = Owner;
+        annotation.DropDrawnValuesInDeterministicDocument();
         Owner._irefTable.Add(annotation);
         Elements.Add(annotation.RequiredReference);
     }

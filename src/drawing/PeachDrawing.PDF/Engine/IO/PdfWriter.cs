@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace PeachDrawing.PDF.Engine.IO;
@@ -180,7 +181,7 @@ internal sealed class PdfWriter
                     buffer[length++] = (byte)"0123456789ABCDEF"[ch & 0xF];
                 }
             }
-            _stream.Write(buffer[..length]);
+            Emit(buffer[..length]);
         }
         finally
         {
@@ -320,7 +321,7 @@ internal sealed class PdfWriter
         WriteSeparator();
         Span<byte> buffer = stackalloc byte[64];
         if (value.TryFormat(buffer, out int written, format, CultureInfo.InvariantCulture))
-            _stream.Write(buffer[..written]);
+            Emit(buffer[..written]);
         else
             WriteRaw(value.ToString(format, CultureInfo.InvariantCulture));
         _lastCat = CharCat.Character;
@@ -339,7 +340,7 @@ internal sealed class PdfWriter
         try
         {
             int count = PdfEncoders.LatinOneByteEncoding.GetBytes(text, bytes);
-            _stream.Write(bytes[..count]);
+            Emit(bytes[..count]);
             _lastCat = GetCategory((char)bytes[count - 1]);
         }
         finally
@@ -405,7 +406,7 @@ internal sealed class PdfWriter
     {
         Debug.Assert(ch < 256, "Raw character greater than 255 detected.");
 
-        _stream.WriteByte((byte)ch);
+        Emit((byte)ch);
         _lastCat = GetCategory(ch);
     }
 
@@ -414,7 +415,7 @@ internal sealed class PdfWriter
         if (bytes is null || bytes.Length == 0)
             return;
 
-        _stream.Write(bytes, 0, bytes.Length);
+        Emit(bytes);
         _lastCat = GetCategory((char)bytes[bytes.Length - 1]);
     }
 
@@ -440,7 +441,7 @@ internal sealed class PdfWriter
     void WriteSeparator()
     {
         if (_lastCat == CharCat.Character)
-            _stream.WriteByte((byte)' ');
+            Emit((byte)' ');
     }
 
     public void NewLine()
@@ -473,6 +474,21 @@ internal sealed class PdfWriter
     /// </summary>
     internal Stream Stream => _stream;
     Stream _stream;
+
+    /// <summary>Takes in every byte the writer writes while it is set: the content a deterministic file's identifier is derived from.</summary>
+    internal IncrementalHash? ContentHash { get; set; }
+
+    void Emit(ReadOnlySpan<byte> bytes)
+    {
+        _stream.Write(bytes);
+        ContentHash?.AppendData(bytes);
+    }
+
+    void Emit(byte value)
+    {
+        _stream.WriteByte(value);
+        ContentHash?.AppendData([value]);
+    }
 
     class StackItem
     {

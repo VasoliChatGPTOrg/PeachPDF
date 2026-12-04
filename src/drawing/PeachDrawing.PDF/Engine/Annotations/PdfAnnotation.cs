@@ -40,7 +40,8 @@ internal abstract class PdfAnnotation : PdfDictionary
     {
         Elements.SetName(Keys.Type, "/Annot");
         Elements.SetString(Keys.NM, PdfEntropy.NewGuid().ToString("D"));
-        Elements.SetDateTime(Keys.M, PdfEntropy.Now());
+        _drawnName = Elements[Keys.NM];
+        StampModificationDate();
 
         // Every PDF/A part (e.g. ISO 19005-2 §6.3.2) requires every non-Popup annotation
         // dictionary to contain the /F flags key - there is no legal "absent" default for PDF/A,
@@ -48,6 +49,30 @@ internal abstract class PdfAnnotation : PdfDictionary
         // annotation type this codebase creates (link and form-field widgets): visible, printable,
         // no restrictions - a caller can still override via the Flags property afterward.
         Elements.SetInteger(Keys.F, (int)PdfAnnotationFlags.Print);
+    }
+
+    /// <summary>The random <c>/NM</c> and the clock's <c>/M</c> this annotation wrote itself, which a deterministic document leaves out.</summary>
+    PdfItem? _drawnName, _clockDate;
+
+    void StampModificationDate()
+    {
+        Elements.SetDateTime(Keys.M, PdfEntropy.Now());
+        _clockDate = Elements[Keys.M];
+        DropDrawnValuesInDeterministicDocument();
+    }
+
+    /// <summary>
+    /// Removes the random name and the clock's date this annotation wrote, while they are still its values, when it belongs to a document
+    /// written deterministically. Called again when the annotation is added to a page, since one can be made before it has a document.
+    /// </summary>
+    internal void DropDrawnValuesInDeterministicDocument()
+    {
+        if (_document is not { Options.Deterministic: true })
+            return;
+        if (_drawnName is not null && ReferenceEquals(Elements[Keys.NM], _drawnName))
+            Elements.Remove(Keys.NM);
+        if (_clockDate is not null && ReferenceEquals(Elements[Keys.M], _clockDate))
+            Elements.Remove(Keys.M);
     }
 
     /// <summary>
@@ -59,7 +84,7 @@ internal abstract class PdfAnnotation : PdfDictionary
         set
         {
             Elements.SetInteger(Keys.F, (int)value);
-            Elements.SetDateTime(Keys.M, PdfEntropy.Now());
+            StampModificationDate();
         }
     }
 
@@ -83,7 +108,7 @@ internal abstract class PdfAnnotation : PdfDictionary
         set
         {
             Elements.SetRectangle(Keys.Rect, value);
-            Elements.SetDateTime(Keys.M, PdfEntropy.Now());
+            StampModificationDate();
         }
     }
 

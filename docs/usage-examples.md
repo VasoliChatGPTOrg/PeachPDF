@@ -891,6 +891,14 @@ See [PDF Annotations](html-css-support.md#pdf-annotations-support) for the icons
 
 Attachments are only allowed with a PDF/A-3 level (`PdfA3B`, `PdfA3U` or `PdfA3A`) or with no PDF/A level at all, where they are ordinary PDF attachments. PDF/A-1 forbids embedded files entirely and PDF/A-2 allows only PDF/A files, so requesting an attachment under one of those levels throws an `InvalidOperationException`. Embedded streams are Flate-compressed unless `CompressContentStreams` is turned off.
 
+### Reproducible output
+
+Set `PdfGenerateConfig.Deterministic` to render the same HTML and configuration to the same bytes every time, for example to compare builds or cache files by their hash. The file identifier and the font subset tags are then hashes of the content rather than random, and links get no random name or modification date. Leave `Metadata.CreationDate` unset (with no `<meta name="date">` in the document) or give it a fixed value; an unset date is left out of the file. Encryption and signing still make each file different.
+
+```csharp
+var document = await generator.GeneratePdf(html, new PdfGenerateConfig { Deterministic = true });
+```
+
 ### Linearized ("fast web view") output
 
 Set `PdfGenerateConfig.Linearize` (or pass `--linearize` to the CLI) to write the PDF in the linearized layout of ISO 32000-1 Annex F: the objects of the first page come first, then the other pages in order, with hint tables, so a viewer that fetches the file over a network can show the first page before the rest has arrived. It is off by default, applies to HTML and declarative documents alike, and works with AES-256 encryption, tagged PDF and interactive forms; the file is a little larger.

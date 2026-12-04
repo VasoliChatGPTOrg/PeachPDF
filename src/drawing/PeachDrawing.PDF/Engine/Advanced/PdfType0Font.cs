@@ -4,6 +4,7 @@ using PeachDrawing.Core;
 using PeachDrawing.PDF.Engine.Drawing;
 using PeachDrawing.Text;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace PeachDrawing.PDF.Engine.Advanced;
@@ -34,9 +35,9 @@ internal sealed class PdfType0Font : PdfFont
         document.Internals.AddObject(_toUnicode);
         Elements.Add(Keys.ToUnicode, _toUnicode);
 
-        BaseFont = PdfTypefaceMetrics.GetBaseName(font.Typeface);
+        _fontName = PdfTypefaceMetrics.GetBaseName(font.Typeface);
         // CID fonts are always embedded
-        BaseFont = PdfFont.CreateEmbeddedFontSubsetName(BaseFont);
+        BaseFont = PdfFont.CreateEmbeddedFontSubsetName(_fontName);
 
         FontDescriptor.FontName = BaseFont;
         _descendantFont.BaseFont = BaseFont;
@@ -54,6 +55,9 @@ internal sealed class PdfType0Font : PdfFont
     }
 
     readonly PdfCidFont _descendantFont = null!;
+
+    /// <summary>The font's name without the subset tag.</summary>
+    readonly string _fontName = null!;
 
     internal override void PrepareForSave()
     {
@@ -79,6 +83,14 @@ internal sealed class PdfType0Font : PdfFont
             w.Append("]");
             _descendantFont.Elements.SetValue(PdfCidFont.Keys.W, new PdfLiteral(w.ToString()));
 
+            // A deterministic file tags the subset with a hash of the font and of the glyphs it keeps, which the widths list names.
+            if (Owner.Options.Deterministic)
+            {
+                byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(_fontName + "/" + typeface.ContentHash + "/" + w));
+                BaseFont = CreateEmbeddedFontSubsetName(_fontName, hash);
+                FontDescriptor.FontName = BaseFont;
+                _descendantFont.BaseFont = BaseFont;
+            }
         }
         _descendantFont.PrepareForSave();
         _toUnicode.PrepareForSave();

@@ -301,6 +301,14 @@ namespace PeachPDF
         public bool Linearize { get; set; }
 
         /// <summary>
+        /// Gets or sets whether the same HTML and configuration always give the same bytes: the file identifier and the font subset tags
+        /// are hashes of the content instead of random, and links get no random name and no modification date from the clock. Leave
+        /// <see cref="PdfDocumentMetadata.CreationDate"/> unset (with no <c>&lt;meta name="date"&gt;</c>) or give it a fixed value.
+        /// Encryption and signing still draw their keys and times afresh. Defaults to <c>false</c>.
+        /// </summary>
+        public bool Deterministic { get; set; }
+
+        /// <summary>
         /// When set to <c>true</c>, PeachPDF emits a PDF/UA-style tagged structure tree
         /// (StructTreeRoot, MarkInfo, per-element structure elements and marked content)
         /// alongside the visual content, mapping the HTML element tree to standard PDF structure

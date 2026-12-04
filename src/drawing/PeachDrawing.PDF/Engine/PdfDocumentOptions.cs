@@ -41,6 +41,9 @@ internal sealed class PdfDocumentOptions
     /// <summary>Whether the file is written in the linearized ("fast web view") layout.</summary>
     public bool Linearize { get; set; }
 
+    /// <summary>Whether the file draws nothing from the clock or at random, so the same document is written with the same bytes.</summary>
+    public bool Deterministic { get; set; }
+
     public bool NoCompression
     {
         get => _noCompression;

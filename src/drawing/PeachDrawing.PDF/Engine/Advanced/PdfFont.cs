@@ -82,10 +82,14 @@ internal class PdfFont : PdfDictionary
     /// Adds a tag of exactly six uppercase letters to the font name 
     /// according to PDF Reference Section 5.5.3 'Font Subsets'
     /// </summary>
-    internal static string CreateEmbeddedFontSubsetName(string name)
+    internal static string CreateEmbeddedFontSubsetName(string name) => CreateEmbeddedFontSubsetName(name, PdfEntropy.NewGuid().ToByteArray());
+
+    /// <summary>
+    /// Adds a tag made from the first six of <paramref name="bytes"/> (a hash of the subset, for a deterministic file) to the font name.
+    /// </summary>
+    internal static string CreateEmbeddedFontSubsetName(string name, byte[] bytes)
     {
         StringBuilder s = new(64);
-        byte[] bytes = PdfEntropy.NewGuid().ToByteArray();
         for (int idx = 0; idx < 6; idx++)
             s.Append((char)('A' + bytes[idx] % 26));
         s.Append('+');

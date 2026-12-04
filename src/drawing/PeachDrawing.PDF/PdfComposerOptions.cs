@@ -149,6 +149,15 @@ public sealed class PdfComposerOptions
     public bool Linearize { get; set; }
 
     /// <summary>
+    /// Whether the same document is written with the same bytes every time. The file identifier (<c>/ID</c>) is then a hash of the
+    /// file's content and each font subset's tag a hash of the font's name and the glyphs it keeps, instead of drawn at random, and an
+    /// annotation gets no random <c>/NM</c> name and no modification date from the clock (one given with
+    /// <see cref="PdfAnnotationDefinition.ModifiedAt"/> is still written). Leave <see cref="CreationDate"/> unset or give it a fixed value.
+    /// Encryption and signing still draw their keys, salts and times afresh. Defaults to <see langword="false"/>.
+    /// </summary>
+    public bool Deterministic { get; set; }
+
+    /// <summary>
     /// Whether page content, fonts, embedded files and raster image data are compressed with Brotli (the PDF 2.0
     /// <c>/BrotliDecode</c> filter) instead of Flate: typically smaller output. Defaults to <see langword="false"/>, because the
     /// filter is not read by every PDF reader yet (PDFium, the engine behind Chrome's and Edge's viewers, and Acrobat show such a

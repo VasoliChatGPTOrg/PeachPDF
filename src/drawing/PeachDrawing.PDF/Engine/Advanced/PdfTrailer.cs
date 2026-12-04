@@ -75,11 +75,16 @@ internal class PdfTrailer : PdfDictionary  // Reference: 3.4.4  File Trailer / P
     /// <summary>
     /// Creates and sets two identical new document IDs.
     /// </summary>
-    internal PdfArray CreateNewDocumentIds()
+    internal PdfArray CreateNewDocumentIds() => CreateNewDocumentIds(PdfEntropy.NewGuid().ToByteArray());
+
+    /// <summary>
+    /// Sets two identical document IDs made of the first 16 bytes of <paramref name="documentId"/> (a hash of the file's content, for a
+    /// deterministic file).
+    /// </summary>
+    internal PdfArray CreateNewDocumentIds(byte[] documentId)
     {
         PdfArray array = new(_document);
-        byte[] documentId = PdfEntropy.NewGuid().ToByteArray();
-        string id = PdfEncoders.LatinOneByteEncoding.GetString(documentId, 0, documentId.Length);
+        string id = PdfEncoders.LatinOneByteEncoding.GetString(documentId, 0, 16);
         array.Elements.Add(new PdfString(id, PdfStringFlags.HexLiteral));
         array.Elements.Add(new PdfString(id, PdfStringFlags.HexLiteral));
         Elements[Keys.ID] = array;
