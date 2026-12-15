@@ -798,6 +798,73 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
+        public void PaintFootnoteArea_MarksTheDividerAsAnArtifact_InATaggedDocument()
+        {
+            // PDF/UA-1 (ISO 14289-1 §7.1): content shall be marked as artifact or tagged as real content. The divider is
+            // a UA-drawn separator with no element of its own, so a tagged document paints it inside an artifact; veraPDF
+            // reported the untagged divider rectangle as the one failure of an otherwise conforming tagged book.
+            var container = new HtmlContainerInt(new HtmlRenderContext());
+            var g = new RecordingGraphics(new HtmlRenderContext());
+            var sink = new ArtifactRecordingSink(g);
+            container.StructureTagBuilder = sink;
+            var footnoteArea = new FootnoteAreaFragment(new Rect(10, 20, 300, 1), [], null);
+
+            PagePainter.PaintFootnoteArea(g, new HtmlRenderContext(), container, footnoteArea);
+
+            var fill = g.Log.FindIndex(op => op.Kind == PaintOpKind.FillRect);
+            Assert.Equal([("open", fill), ("close", fill + 1)], sink.Events);
+        }
+
+        [Fact]
+        public void PaintFootnoteArea_OpensNoArtifact_InsideMarkedContentOrWithoutTagging()
+        {
+            // Marked-content sequences cannot nest, so inside one the divider opens nothing; an untagged document has no
+            // structure builder and paints the divider as before.
+            var g = new RecordingGraphics(new HtmlRenderContext());
+            var sink = new ArtifactRecordingSink(g) { IsInMarkedContent = true };
+            var tagged = new HtmlContainerInt(new HtmlRenderContext()) { StructureTagBuilder = sink };
+            var untagged = new HtmlContainerInt(new HtmlRenderContext());
+            var footnoteArea = new FootnoteAreaFragment(new Rect(10, 20, 300, 1), [], null);
+
+            PagePainter.PaintFootnoteArea(g, new HtmlRenderContext(), tagged, footnoteArea);
+            PagePainter.PaintFootnoteArea(g, new HtmlRenderContext(), untagged, footnoteArea);
+
+            Assert.Empty(sink.Events);
+            Assert.Equal(2, g.Log.Count(op => op.Kind == PaintOpKind.FillRect));
+        }
+
+        /// <summary>Records when an artifact opens and closes, as the index of the next paint operation of the canvas.</summary>
+        private sealed class ArtifactRecordingSink(RecordingGraphics graphics) : PeachBrackets.Tagging.IStructureTagSink
+        {
+            public List<(string Event, int Operation)> Events { get; } = [];
+
+            public bool IsInMarkedContent { get; init; }
+
+            public IDisposable OpenArtifact(Canvas g)
+            {
+                Events.Add(("open", graphics.Log.Count));
+                return new Closing(() => Events.Add(("close", graphics.Log.Count)));
+            }
+
+            public IDisposable OpenGroupingElement(PeachBrackets.Tagging.StructureNode node, string structureType) => new Closing(() => { });
+
+            public IDisposable OpenPhantomAncestors(IReadOnlyList<PeachBrackets.Tagging.PhantomAncestor> ancestors) => new Closing(() => { });
+
+            public IDisposable OpenListItemBodyElement(PeachBrackets.Tagging.StructureNode node) => new Closing(() => { });
+
+            public IDisposable OpenContentElement(Canvas g, PeachBrackets.Tagging.StructureNode node, string structureType, string? altText = null) => new Closing(() => { });
+
+            public void AttachMathMlSource(PeachBrackets.Tagging.StructureNode node, string mathMlSource)
+            {
+            }
+
+            private sealed class Closing(Action close) : IDisposable
+            {
+                public void Dispose() => close();
+            }
+        }
+
+        [Fact]
         public void PaintFootnoteArea_SkipsTheDividerDrawCall_WhenThicknessIsZero()
         {
             // border-top: none/hidden (or no @footnote rule declaring one at all, on a page where the

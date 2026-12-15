@@ -580,6 +580,12 @@ namespace PeachBrackets.Html.Pages
             var rect = footnoteArea.DividerRect;
             if (rect.Height > 0)
             {
+                // The divider is a UA-drawn separator with no element of its own: in a tagged document it is a
+                // pagination artifact, never untagged content (PDF/UA-1, ISO 14289-1 §7.1: content shall be marked
+                // as artifact or tagged as real content).
+                using var dividerArtifact = htmlContainer.StructureTagBuilder is { IsInMarkedContent: false } tags
+                    ? tags.OpenArtifact(pdfCanvas)
+                    : null;
                 var dividerColor = ResolveFootnoteDividerColor(footnoteArea.DividerColor, renderContext);
                 pdfCanvas.DrawRectangle(pdfCanvas.GetSolidBrush(dividerColor), rect.X, rect.Y, rect.Width, rect.Height);
             }
