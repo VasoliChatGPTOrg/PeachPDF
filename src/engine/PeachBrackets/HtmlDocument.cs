@@ -1324,7 +1324,7 @@ public sealed partial class HtmlDocument : IDisposable
     /// <summary>
     /// The text of the document as it was laid out, one run per line of a block, in reading order, positioned on its page in points (the space
     /// <see cref="Annotations"/> uses) with the x position of every character: what a consumer needs to build text selection, copy and find.
-    /// Needs <see cref="HtmlDocumentOptions.RecordTextRuns"/>. Text drawn vertically, in a margin box or in a footnote is not included, and
+    /// Needs <see cref="HtmlDocumentOptions.RecordTextRuns"/>. A page's footnotes follow its content. Text drawn vertically or in a margin box is not included, and
     /// text moved by a transform is reported where layout put it.
     /// </summary>
     /// <exception cref="InvalidOperationException">the document has not been laid out, or <see cref="HtmlDocumentOptions.RecordTextRuns"/> was not set</exception>

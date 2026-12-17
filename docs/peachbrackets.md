@@ -382,7 +382,8 @@ move. A move that does not extend, over a selection, first collapses it to the n
 where it is - so only those regions need repainting (`PaintPageRegionAsync`). `document.GetElementAt(position)` gives the element a position's
 text was written in, for a consumer that wants the DOM node behind a selection end.
 
-Limits: text in vertical writing modes, in page margin boxes and in footnotes is not reported, and text moved by a `transform` is reported where
+A page's footnotes are reported after its content, where the footnote area draws them. Limits: text in vertical writing modes and in page margin
+boxes is not reported, and text moved by a `transform` is reported where
 layout put it, not where it was drawn. The per-character positions come from shaping the word with its font and scaling to the width layout gave
 it, so they follow ligatures and justification but not a custom `letter-spacing` applied unevenly.
 

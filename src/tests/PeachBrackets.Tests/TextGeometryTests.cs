@@ -176,6 +176,25 @@ public class TextGeometryTests
     }
 
     [Fact]
+    public async Task AFootnote_IsReportedOnThePageOfItsCall_AfterThatPagesContent_WhereItIsDrawn()
+    {
+        var document = await LoadAsync(
+            "<p id='p1'>Text with a note<span id='n1' style='float: footnote'>The note text.</span> and more after it.</p><p>Closing words.</p>");
+
+        var runs = document.GetTextRuns(0);
+        var note = runs.Where(run => run.Text.Contains("note text")).ToList();
+        Assert.NotEmpty(note);
+        Assert.All(note, run => Assert.Equal("n1", run.ElementId));
+
+        // The note follows the page's content in reading order and is drawn below it, in the footnote area.
+        var firstNote = runs.ToList().IndexOf(note[0]);
+        var content = runs.Take(firstNote).ToList();
+        Assert.Contains(content, run => run.Text.Contains("Closing"));
+        Assert.All(content, run => Assert.True(run.Bounds.Bottom <= note[0].Bounds.Top + 0.01, $"'{run.Text}' is below the note"));
+        Assert.Equal(runs.Count, document.TextRuns.Count(run => run.PageIndex == 0));
+    }
+
+    [Fact]
     public async Task TextRuns_NeedTheOption()
     {
         var document = await LoadAsync(Lunch, Narrow(record: false));

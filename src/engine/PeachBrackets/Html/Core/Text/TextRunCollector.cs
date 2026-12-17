@@ -20,7 +20,8 @@ namespace PeachBrackets.Html.TextGeometry
     internal static class TextRunCollector
     {
         /// <summary>
-        /// Collects the text runs of a document that has been laid out, in reading order: page by page, in document order within a page.
+        /// Collects the text runs of a document that has been laid out, in reading order: page by page, in document order within a page,
+        /// followed by the page's footnotes.
         /// </summary>
         /// <param name="container">the laid-out document</param>
         /// <param name="fragmentainers">the pages, in order</param>
@@ -40,6 +41,14 @@ namespace PeachBrackets.Html.TextGeometry
                 var groups = new List<LineGroup>();
                 var groupOf = new Dictionary<object, LineGroup>(ReferenceEqualityComparer.Instance);
                 Walk(container, fragmentainers[pageIndex].Root, groups, groupOf);
+
+                // The footnote bodies are laid out in the same fragmentainer-local space as the page's content and painted in
+                // its transform (PagePainter), so their lines are read the same way, after the content they are notes to.
+                foreach (var footnoteArea in fragmentainers[pageIndex].FootnoteAreas ?? [])
+                {
+                    foreach (var body in footnoteArea.Bodies)
+                        Walk(container, body, groups, groupOf);
+                }
 
                 foreach (var group in groups)
                     BuildRuns(container, group, pageIndex, frame, blockIds, linkCache, ref lineIds, runs);
