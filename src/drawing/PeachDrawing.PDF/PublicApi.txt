@@ -181,6 +181,7 @@ PeachDrawing.PDF.PdfComposer : sealed class
   method Void Configure(PdfComposerOptions options)
   method Void ConsolidateImages()
   method Void Save(Stream stream)
+  method Void SetOpenDestination(Int32 pageIndex, Double topPoints)
   method virtual Void Dispose()
   property IReadOnlyCollection<String> EmbeddedFileNames { get; }
   property IReadOnlyList<PdfComposerPage> Pages { get; }

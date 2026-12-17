@@ -362,11 +362,31 @@ public sealed partial class PdfComposer : IDisposable
         WriteOpenAction();
     }
 
-    // The action that runs as the file opens: a destination on the first page, or the viewer's print dialog.
+    /// <summary>
+    /// Opens the file at a place other than the top of its first page: the page at <paramref name="pageIndex"/>, scrolled so that the
+    /// point <paramref name="topPoints"/> below its top (in the canvas units of <see cref="AddPage"/>) is at the top of the window. The
+    /// zoom is the viewer's own unless <see cref="PdfComposerOptions.OpenAction"/> asks to fit the width or the page, and a print
+    /// open action still opens the print dialog instead. An index outside the pages added by the time the file is saved is ignored.
+    /// Call it again to move the destination; a later call replaces an earlier one.
+    /// </summary>
+    public void SetOpenDestination(int pageIndex, double topPoints)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(pageIndex);
+        _openDestination = (pageIndex, Math.Max(0, topPoints));
+    }
+
+    private (int PageIndex, double TopPoints)? _openDestination;
+
+    // The action that runs as the file opens: a destination (the first page or the one SetOpenDestination names), or the viewer's print dialog.
     private void WriteOpenAction()
     {
+        var destination = _openDestination is { } stated && stated.PageIndex < _pages.Count ? stated : ((int PageIndex, double TopPoints)?)null;
         if (_openAction is not { } action)
+        {
+            if (destination is { } place)
+                WriteDestination(place.PageIndex, $"/XYZ null {Top(place)} null");
             return;
+        }
 
         var catalog = _document.Catalog.Elements;
         if (action == PdfOpenAction.Print)
@@ -379,8 +399,26 @@ public sealed partial class PdfComposer : IDisposable
             return;
         }
 
+        if (destination is { } target)
+        {
+            WriteDestination(target.PageIndex, action == PdfOpenAction.FitWidth ? $"/FitH {Top(target)}" : "/Fit");
+            return;
+        }
+
         var fit = action == PdfOpenAction.FitWidth ? "/FitH null" : "/Fit";
-        catalog.SetObject("/OpenAction", new PeachDrawing.PDF.Engine.PdfArray(_document, _document.Pages[0].RequiredReference, new PeachDrawing.PDF.Engine.PdfLiteral(fit)));
+        WriteDestination(0, fit);
+    }
+
+    private void WriteDestination(int pageIndex, string view) =>
+        _document.Catalog.Elements.SetObject("/OpenAction",
+            new PeachDrawing.PDF.Engine.PdfArray(_document, _document.Pages[pageIndex].RequiredReference, new PeachDrawing.PDF.Engine.PdfLiteral(view)));
+
+    // The destination's top in PDF default user space, which counts up from the bottom of the page.
+    private string Top((int PageIndex, double TopPoints) place)
+    {
+        var page = _pages[place.PageIndex];
+        var top = page.Page.Height - (place.TopPoints * page.ContentScale);
+        return Math.Round(Math.Max(0, top), 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private PdfSigningOptions? _signing;

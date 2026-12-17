@@ -96,6 +96,57 @@ public class PdfViewerSettingsTests
         Assert.Equal(firstPage.Groups[1].Value, open.Groups[1].Value);
     }
 
+    private static string WriteWithDestination(Action<PdfComposerOptions> configure, int pageIndex, double topPoints)
+    {
+        var options = new PdfComposerOptions { CompressContentStreams = false };
+        configure(options);
+        using var composer = new PdfComposer(new PdfRenderContext(), options);
+        for (var i = 0; i < 3; i++)
+            composer.AddPage(200, 300);
+        composer.SetOpenDestination(pageIndex, topPoints);
+
+        using var stream = new MemoryStream();
+        composer.Save(stream);
+        return Encoding.Latin1.GetString(stream.ToArray());
+    }
+
+    private static string PageReference(string pdf, int index) =>
+        Regex.Match(pdf, @"/Kids\s*\[((?:\s*\d+ 0 R)+)\s*\]").Groups[1].Value.Split('R', StringSplitOptions.RemoveEmptyEntries)[index].Trim().Split(' ')[0];
+
+    [Fact]
+    public void AnOpenDestination_OpensTheNamedPageAtItsPoint_AtTheViewersZoom()
+    {
+        var pdf = WriteWithDestination(_ => { }, pageIndex: 2, topPoints: 100);
+
+        // /XYZ left top zoom: null keeps the viewer's left and zoom; the top counts up from the bottom of the 300 pt page.
+        var open = Regex.Match(pdf, @"/OpenAction\s*\[\s*(\d+) 0 R\s*/XYZ null 200 null\s*\]");
+        Assert.True(open.Success, "no /XYZ destination in the catalog");
+        Assert.Equal(PageReference(pdf, 2), open.Groups[1].Value);
+    }
+
+    [Theory]
+    [InlineData(PdfOpenAction.FitWidth, "/FitH 250")]
+    [InlineData(PdfOpenAction.FitPage, "/Fit")]
+    public void AnOpenDestination_KeepsTheFitTheOpenActionAsksFor(PdfOpenAction action, string view)
+    {
+        var pdf = WriteWithDestination(o => o.OpenAction = action, pageIndex: 1, topPoints: 50);
+
+        var open = Regex.Match(pdf, @"/OpenAction\s*\[\s*(\d+) 0 R\s*" + Regex.Escape(view) + @"\s*\]");
+        Assert.True(open.Success, "no destination with " + view);
+        Assert.Equal(PageReference(pdf, 1), open.Groups[1].Value);
+    }
+
+    [Fact]
+    public void AnOpenDestination_DoesNotReplaceThePrintDialog_AndAPageThatDoesNotExistIsIgnored()
+    {
+        var print = WriteWithDestination(o => o.OpenAction = PdfOpenAction.Print, pageIndex: 1, topPoints: 0);
+        Assert.Matches(@"/N\s*/Print", print);
+
+        var missing = WriteWithDestination(_ => { }, pageIndex: 7, topPoints: 0);
+        Assert.DoesNotContain("/OpenAction", missing);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PdfComposer(new PdfRenderContext(), new PdfComposerOptions()).SetOpenDestination(-1, 0));
+    }
+
     [Fact]
     public void PrintAsTheOpenAction_IsANamedAction()
     {
