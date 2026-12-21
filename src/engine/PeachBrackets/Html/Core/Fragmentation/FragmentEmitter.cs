@@ -3552,6 +3552,14 @@ namespace PeachBrackets.Html.Fragmentation
             // be filling, so reading it is exactly as sound out of order as in it.
             if (ownPrunable && !_forcingUnprunedReferenceWalk)
             {
+                // A new footnote pass can still see paragraph coordinates from the previous
+                // pass. Freezing them as current would reopen those pages on first placement.
+                // A geometry write marks the block and its ancestors touched before emission.
+                if (snapshot is null && capture is null && !_currentPassIsFinal
+                    && container.HasFootnotes && !container.HasOutOfFlowBoxes
+                    && box.NeverTouchedThisLayout && box.IsBlock)
+                    return null;
+
                 var scopeOwner = ScopeOwnerOf(box);
 
                 if (box.EmittedNothingAtOrBefore(slot.Index, scopeOwner, HistoryFor(scopeOwner)))

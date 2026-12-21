@@ -631,6 +631,14 @@ namespace PeachBrackets.Html.Dom
 
         private PaintPoint _location;
 
+        // Plain inline locations accumulate translations, not document positions. Resetting
+        // that offset does not move any content onto the first page (#702).
+        internal void ResetInlineTranslation()
+        {
+            if (_location != default) DiscardEmittedNothing();
+            _location = default;
+        }
+
         /// <inheritdoc cref="Size"/>
         private Size _size;
 

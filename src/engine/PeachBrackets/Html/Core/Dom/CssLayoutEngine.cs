@@ -7824,7 +7824,7 @@ namespace PeachBrackets.Html.Dom
                     // added to it on an earlier pass, and the next pass adds to that again. Starting it from the origin, where the flow
                     // starts its rectangles, keeps a repeated layout from accumulating the translation (#1440).
                     if (b.IsInline && !DomUtils.IsAtomicInline(b) && !excludedFromLineSpacing)
-                        b.Location = default;
+                        b.ResetInlineTranslation();
                 }
                 await b.MeasureWordsSize(g);
 

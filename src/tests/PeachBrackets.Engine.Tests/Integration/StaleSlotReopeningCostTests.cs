@@ -17,6 +17,33 @@ namespace PeachBrackets.Engine.Tests.Integration;
 /// </summary>
 public class StaleSlotReopeningCostTests
 {
+    // BookProof #702: successive footnote passes used to freeze paragraphs at their previous
+    // positions and revisit the document prefix on placement. Count visits, not elapsed time.
+    [Fact]
+    public async Task FootnoteReflow_DoesNotFreezeUnplacedParagraphs()
+    {
+        const string note = "<span style='float:footnote'><span style='font-size:40pt'>note</span></span>";
+        var html = new StringBuilder("<!DOCTYPE html><html><body>");
+        for (var i = 0; i < 128; i++)
+        {
+            html.Append("<p style='height:145pt;break-inside:avoid'>one two three <i>four</i> five six seven eight nine ten ");
+            if (i % 5 == 0) html.Append(note);
+            html.Append("</p>");
+        }
+
+        var context = new PdfRenderContext { PixelsPerPoint = 1.0 };
+        var container = new HtmlContainerInt(context);
+        await container.SetHtml(html.Append("</body></html>").ToString(), null);
+        var size = new Size(360, 480);
+        container.PageSize = container.MaxSize = size;
+        using var graphics = PdfCanvas.CreateMeasuring(context, size);
+        await container.PerformLayout(graphics);
+
+        Assert.True(container.FootnoteResolvePasses > 1);
+        Assert.True(container.FragmentTree!.Fragmentainers.Count >= 40);
+        Assert.True(container.BuildDraftCalls is > 0 and < 200_000, $"Unexpected box visits: {container.BuildDraftCalls}");
+    }
+
     // Same shape as a long report: paragraphs of 40-110 words with inline emphasis, default orphans/widows.
     private static string Document(int paragraphs)
     {
