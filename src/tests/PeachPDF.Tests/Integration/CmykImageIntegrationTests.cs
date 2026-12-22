@@ -11,8 +11,8 @@ using Xunit;
 namespace PeachPDF.Tests.Integration
 {
     /// <summary>
-    /// End-to-end coverage for issue #1085: a CMYK/YCCK JPEG (and an RGB/Gray JPEG carrying a usable
-    /// embedded ICC profile) is embedded via byte-for-byte pass-through - <c>/DCTDecode</c>, a bare
+    /// End-to-end coverage for issue #1085: a CMYK/YCCK JPEG (and an RGB/Gray JPEG that is not resized,
+    /// with or without an embedded ICC profile) is embedded via byte-for-byte pass-through - <c>/DCTDecode</c>, a bare
     /// Device* or <c>/ICCBased</c> color space depending on whether an ICC profile is present, and a
     /// <c>/Decode</c> array when the source needs Adobe's CMYK inversion undone - rather than forced
     /// through a naive RGBA32 conversion and lossy re-encode. See <c>PeachImageSourceTests</c> for the
@@ -199,8 +199,9 @@ namespace PeachPDF.Tests.Integration
         }
 
         [Fact]
-        public async Task RgbJpeg_WithoutIccProfile_UnaffectedByThisChange()
+        public async Task RgbJpeg_WithoutIccProfile_NoResize_KeepsItsBytes()
         {
+            // The PDF used to hold a second JPEG encode of these pixels, at a fixed quality of 75.
             var jpegBytes = MakeRgbJpegBytes(8, 8, 0, 255, 0);
             var html = $"<html><body><img src=\"{DataUri(jpegBytes)}\" width=\"8\" height=\"8\" /></body></html>";
 
@@ -208,6 +209,20 @@ namespace PeachPDF.Tests.Integration
 
             Assert.DoesNotContain("/ICCBased", pdfText);
             Assert.Contains("/DeviceRGB", pdfText);
+            Assert.Contains(Encoding.Latin1.GetString(jpegBytes), pdfText, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task RgbJpeg_WithoutIccProfile_Resized_IsEncodedAtItsNewSize()
+        {
+            var jpegBytes = MakeRgbJpegBytes(40, 40, 0, 255, 0);
+            var html = $"<html><body><img src=\"{DataUri(jpegBytes)}\" width=\"10\" height=\"10\" /></body></html>";
+
+            var pdfText = await GetPdfText(html, new PdfGenerateConfig { PageSize = PageSize.A4 });
+
+            Assert.Contains("/DCTDecode", pdfText);
+            Assert.DoesNotContain("/Width 40", pdfText);
+            Assert.DoesNotContain(Encoding.Latin1.GetString(jpegBytes), pdfText, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -230,12 +245,8 @@ namespace PeachPDF.Tests.Integration
         [Fact]
         public async Task GrayJpeg_NaturalSize_UsesDeviceGray()
         {
-            // A grayscale JPEG with no embedded ICC profile has a null JpegPassthrough regardless of
-            // size (pass-through only ever applies when there's a profile to preserve - see
-            // IImageSource.JpegPassthrough's own remarks), so this takes the same lossy re-encode
-            // fallback as the resized case above, just with no actual resize inside SaveAsJpeg's own
-            // ResizeScope. Pinned separately since it's the more common real-world shape (a plain
-            // grayscale photo/scan, displayed at its natural size).
+            // The more common real-world shape (a plain grayscale photo/scan, displayed at its natural
+            // size): pass-through, so the color space must match the file's one component.
             var jpegBytes = MakeGrayJpegBytes(8, 8, 128);
             var html = $"<html><body><img src=\"{DataUri(jpegBytes)}\" width=\"8\" height=\"8\" /></body></html>";
 
@@ -243,6 +254,7 @@ namespace PeachPDF.Tests.Integration
 
             Assert.Contains("/DeviceGray", pdfText);
             Assert.DoesNotContain("/DeviceRGB", pdfText);
+            Assert.Contains(Encoding.Latin1.GetString(jpegBytes), pdfText, StringComparison.Ordinal);
         }
     }
 }

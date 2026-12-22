@@ -679,11 +679,20 @@ namespace PeachPDF.Tests.PdfEngineTests
         }
 
         [Fact]
-        public void JpegPassthrough_RgbJpegWithoutIcc_IsNull()
+        public void JpegPassthrough_RgbJpegWithoutIcc_ReturnsOriginalBytesWithoutAProfile()
         {
-            var img = ImageSource.FromBinary("test.jpg", () => MakeJpegBytes(4, 4, 255, 0, 0));
+            // Was _IsNull while a missing profile meant a second lossy encode at the source's own quality.
+            var bytes = MakeJpegBytes(4, 4, 255, 0, 0);
+            var img = ImageSource.FromBinary("test.jpg", () => bytes);
 
-            Assert.Null(img.JpegPassthrough);
+            var passthrough = img.JpegPassthrough;
+
+            Assert.NotNull(passthrough);
+            Assert.Equal(JpegPassthroughColorSpace.Rgb, passthrough.Value.ColorSpace);
+            Assert.Equal(bytes, passthrough.Value.Data);
+            Assert.False(passthrough.Value.NeedsInvertedDecode);
+            Assert.Null(passthrough.Value.IccProfile);
+            Assert.False(img.IsCmyk);
         }
 
         [Fact]
@@ -725,6 +734,37 @@ namespace PeachPDF.Tests.PdfEngineTests
             Assert.Equal(JpegPassthroughColorSpace.Gray, passthrough.Value.ColorSpace);
             Assert.Equal(bytes, passthrough.Value.Data);
             Assert.Equal(icc, passthrough.Value.IccProfile);
+        }
+
+        [Fact]
+        public void JpegPassthrough_GrayJpegWithoutIcc_ReturnsOriginalBytesAsGray()
+        {
+            var bytes = MakeGrayJpegBytes(4, 4, 128);
+            var img = ImageSource.FromBinary("gray.jpg", () => bytes);
+
+            var passthrough = img.JpegPassthrough;
+
+            Assert.NotNull(passthrough);
+            Assert.Equal(JpegPassthroughColorSpace.Gray, passthrough.Value.ColorSpace);
+            Assert.Equal(bytes, passthrough.Value.Data);
+            Assert.Null(passthrough.Value.IccProfile);
+        }
+
+        [Fact]
+        public void JpegPassthrough_ProfileOfTheOtherColorSpace_IsLeftOut()
+        {
+            // The color space has to state the components the file really holds: an RGB profile on a gray
+            // JPEG used to make it a three-component /ICCBased image over one-component data.
+            var grayBytes = IccProfileFixture.InsertIccProfileIntoJpeg(MakeGrayJpegBytes(4, 4, 128), IccProfileFixture.BuildRgbProfile());
+            var rgbBytes = IccProfileFixture.InsertIccProfileIntoJpeg(MakeJpegBytes(4, 4, 255, 0, 0), IccProfileFixture.BuildGrayProfile());
+
+            var gray = ImageSource.FromBinary("gray-rgb-icc.jpg", () => grayBytes).JpegPassthrough;
+            var rgb = ImageSource.FromBinary("rgb-gray-icc.jpg", () => rgbBytes).JpegPassthrough;
+
+            Assert.Equal(JpegPassthroughColorSpace.Gray, gray!.Value.ColorSpace);
+            Assert.Null(gray.Value.IccProfile);
+            Assert.Equal(JpegPassthroughColorSpace.Rgb, rgb!.Value.ColorSpace);
+            Assert.Null(rgb.Value.IccProfile);
         }
 
         [Fact]

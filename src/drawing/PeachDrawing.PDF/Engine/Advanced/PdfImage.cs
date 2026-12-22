@@ -88,16 +88,13 @@ internal sealed partial class PdfImage : PdfXObject
     /// </summary>
     void InitializeJpeg()
     {
-        // Byte-for-byte pass-through instead of the lossy re-encode below - PeachPDF has no general
-        // color management, so pass-through is the only way to guarantee a source's own color data
-        // (and embedded ICC profile, if any) reaches the PDF unchanged. Always non-null for a
-        // CMYK/YCCK source (see CmykRasterImageSource - CMYK is never resized, so this always
-        // applies for one, unconditionally); for RGB/Gray, only when there's a usable embedded ICC
-        // profile to preserve, since that's the only reason to prefer pass-through over the ordinary
-        // re-encode below for those. Only applies when no resize is requested for this embed either
-        // way: a resize can't be byte-for-byte, so an RGB/Gray source falls through to the existing
-        // lossy behavior below instead (losing the ICC profile for that specific embed, not the image
-        // itself - see issue #1085's plan notes on "guarantee full fidelity").
+        // Byte-for-byte pass-through instead of the lossy re-encode below, for every JPEG source that
+        // is not resized for this embed: PeachPDF has no general color management, so it is the only
+        // way to guarantee a source's own color data (and embedded ICC profile, if any) reaches the
+        // PDF unchanged, and a JPEG encoded a second time only loses detail. A CMYK/YCCK source (see
+        // CmykRasterImageSource) is never resized, so this always applies for one. A resize can't be
+        // byte-for-byte, so a resized RGB/Gray source falls through to the lossy re-encode below
+        // instead (losing an ICC profile for that specific embed, not the image itself).
         // The experimental JPEG XL pass-through outranks the JPEG one: a JXL whose payload is a recompressed
         // JPEG carries both, and the caller asked for the JXL bytes. PdfImageTable.IsJxlPinnedToNaturalSize
         // mirrors this exact condition so _targetWidth is null whenever it holds.
@@ -194,8 +191,8 @@ internal sealed partial class PdfImage : PdfXObject
         Elements[Keys.Height] = new PdfInteger(EffectiveHeight);
         Elements[Keys.BitsPerComponent] = new PdfInteger(8);
 
-        // A grayscale JPEG source (decoded via its own native pixel format when it has no ICC
-        // profile to preserve via pass-through - see DecodeRgbOrGrayJpeg) re-encodes here as a
+        // A resized grayscale JPEG source (decoded via its own native pixel format - see
+        // DecodeRgbOrGrayJpeg) re-encodes here as a
         // genuine 1-component grayscale JPEG, not 3-component YCbCr (PeachImage's JPEG encoder
         // branches on the source's own PixelFormat) - /ColorSpace must match, or a strict reader sees
         // a /DeviceRGB image backed by a 1-component DCTDecode stream. _image.RgbIccProfile (issue
@@ -214,8 +211,7 @@ internal sealed partial class PdfImage : PdfXObject
     /// <c>/DCTDecode</c>, with a bare Device* or <c>/ICCBased</c> color space depending on whether an
     /// embedded ICC profile was found, and a <c>/Decode</c> array when the source needs Adobe's
     /// inverted-CMYK convention undone. The single choke point <see cref="InitializeJpeg"/>'s fast
-    /// path calls into - always for a CMYK/YCCK source, and for RGB/Gray only when there's a usable
-    /// embedded ICC profile to preserve.
+    /// path calls into - for every JPEG source that is not resized.
     /// </summary>
     void EmbedJpegPassthrough(JpegPassthroughData data)
     {

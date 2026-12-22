@@ -134,15 +134,20 @@ namespace PeachPDF.Tests.PdfEngineTests
         [InlineData("recompressed_generated_rgb444", 96, 64)]
         [InlineData("recompressed_generated_gray", 96, 64)]
         [InlineData("recompressed_generated_ycc420_progressive_optimized", 96, 64)]
-        public void RecompressedJpegWithoutIccProfile_FollowsTheJpegRules(string fixture, int width, int height)
+        public void RecompressedJpegWithoutIccProfile_EmbedsTheOriginalJpegBytes(string fixture, int width, int height)
         {
-            // Same rule as a plain .jpg: an RGB/gray JPEG with no profile is decoded (and re-encoded on embed), not passed through.
+            // Same rule as a plain .jpg: an RGB/gray JPEG is embedded as it is, with or without a profile.
+            var original = JxlJpegReconstruction.ReconstructJpeg(new MemoryStream(JxlFixtures.Load(fixture)));
             var img = Load(fixture);
 
             Assert.Equal(width, img.Width);
             Assert.Equal(height, img.Height);
             Assert.False(img.Transparent);
-            Assert.Null(img.JpegPassthrough);
+            var passthrough = img.JpegPassthrough;
+            Assert.NotNull(passthrough);
+            Assert.Equal(original, passthrough.Value.Data);
+            Assert.Equal(fixture.EndsWith("gray") ? JpegPassthroughColorSpace.Gray : JpegPassthroughColorSpace.Rgb, passthrough.Value.ColorSpace);
+            Assert.Null(passthrough.Value.IccProfile);
         }
 
         [Fact]

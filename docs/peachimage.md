@@ -273,11 +273,10 @@ load, such as a service resizing many uploads at once, where reusing buffers cut
 
 ## PeachImage in PeachPDF and PeachDrawing
 
-- **PeachPDF** decodes the raster images a document references (`<img>`, CSS images, `data:` URIs) with PeachImage. A CMYK or
-  ICC-profiled JPEG is embedded byte for byte rather than converted, and everything else is decoded to RGBA for the PDF writer. See
+- **PeachPDF** decodes the raster images a document references (`<img>`, CSS images, `data:` URIs) with PeachImage. A JPEG
+  that is not downscaled is embedded byte for byte rather than converted, and everything else is decoded to RGBA for the PDF writer. See
   [Image loading and decoding](architecture.md#image-loading-and-decoding). A JPEG XL file made by recompressing a JPEG is
-  turned back into the original JPEG (without decoding any pixels) and then embedded by the same rules as any JPEG, so a CMYK
-  or ICC-tagged one is embedded byte for byte. `ImageInfo.IsLosslessEncoding` is what lets a lossless WebP, AVIF, TIFF or JPEG XL embed
+  turned back into the original JPEG (without decoding any pixels) and then embedded by the same rules as any JPEG. `ImageInfo.IsLosslessEncoding` is what lets a lossless WebP, AVIF, TIFF or JPEG XL embed
   without a lossy JPEG re-encode, and `ImageInfo.Orientation` is what the [`image-orientation`](html-css-support.md) property reads.
 - **[PeachDrawing](peachdrawing.md)** draws into a `RasterSurface` and saves it through PeachImage's encoders
   ([`RasterCanvas.Save`](api/PeachDrawing/RasterCanvas.html) takes a format name and an

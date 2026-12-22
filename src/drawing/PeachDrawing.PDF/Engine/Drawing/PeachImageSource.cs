@@ -323,24 +323,29 @@ internal sealed class PeachImageSource : ImageSource
     /// encoder (<c>SaveAsJpeg</c>) already accepts Gray8/Rgb24/Rgba32 source pixel data directly, and
     /// PeachImage's resizer is pixel-format-agnostic, so nothing downstream actually needs Rgba32
     /// specifically for a JPEG source.
+    /// <para>
+    /// The file's own bytes are always offered for pass-through, with or without a profile: a JPEG is
+    /// already lossy, so encoding its pixels again only loses more of them. A reader's
+    /// <c>/DCTDecode</c> reads the file as the decoder here does - three components are YCbCr unless an
+    /// Adobe marker says otherwise, one is gray - so the bare Device* space of the component count
+    /// decoded here is the right one. A profile of the other kind (a gray one in a color JPEG) does not
+    /// describe the samples and is left out.
+    /// </para>
     /// </summary>
     private static DecodedImageSource DecodeRgbOrGrayJpeg(string name, byte[] bytes, int quality)
     {
         var decoded = Image.Load(new MemoryStream(bytes));
-
-        JpegPassthroughData? jpegPassthrough = null;
-        if (TryGetUsableRgbOrGrayIccProfile(decoded, out var iccBytes, out var colorSpace))
+        var isGray = decoded.PixelFormat == PixelFormat.Gray8;
+        var passthrough = new JpegPassthroughData
         {
-            jpegPassthrough = new JpegPassthroughData
-            {
-                Data = bytes,
-                ColorSpace = colorSpace,
-                NeedsInvertedDecode = false,
-                IccProfile = iccBytes,
-            };
-        }
+            Data = bytes,
+            ColorSpace = isGray ? JpegPassthroughColorSpace.Gray : JpegPassthroughColorSpace.Rgb,
+            IccProfile = isGray
+                ? TryGetUsableIccProfileBytes(decoded, IccColorSpace.Gray, expectedChannelCount: 1)
+                : TryGetUsableIccProfileBytes(decoded, IccColorSpace.Rgb, expectedChannelCount: 3),
+        };
 
-        return new DecodedImageSource(name, decoded, quality, decoded.HasAlpha, jpegPassthrough);
+        return new DecodedImageSource(name, decoded, quality, decoded.HasAlpha, passthrough);
     }
 
     /// <summary>
@@ -658,34 +663,6 @@ internal sealed class PeachImageSource : ImageSource
         return profile is null || profile.DataColorSpace != expectedColorSpace || profile.ChannelCount != expectedChannelCount
             ? null
             : GetRawIccProfileBytes(image);
-    }
-
-    /// <summary>
-    /// Same idea as <see cref="TryGetUsableIccProfileBytes"/>, for the RGB/Gray case: the profile
-    /// itself declares which of the two it is, so this just tries both expected shapes in turn
-    /// rather than needing a separate "expected color space" parameter - either is a legitimate
-    /// embedded ICC profile for an RGB/Gray JPEG. <paramref name="colorSpace"/> is only meaningful
-    /// when this returns <see langword="true"/>.
-    /// </summary>
-    private static bool TryGetUsableRgbOrGrayIccProfile(Image image, out byte[]? bytes, out JpegPassthroughColorSpace colorSpace)
-    {
-        if (TryGetUsableIccProfileBytes(image, IccColorSpace.Rgb, expectedChannelCount: 3) is { } rgbBytes)
-        {
-            bytes = rgbBytes;
-            colorSpace = JpegPassthroughColorSpace.Rgb;
-            return true;
-        }
-
-        if (TryGetUsableIccProfileBytes(image, IccColorSpace.Gray, expectedChannelCount: 1) is { } grayBytes)
-        {
-            bytes = grayBytes;
-            colorSpace = JpegPassthroughColorSpace.Gray;
-            return true;
-        }
-
-        bytes = null;
-        colorSpace = default;
-        return false;
     }
 
     /// <summary>

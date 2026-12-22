@@ -524,6 +524,28 @@ namespace PeachDrawing.PDF.Tests.Import
         }
 
         [Fact]
+        public void Jpeg_DrawnIntoAnotherPdf_KeepsItsBytes()
+        {
+            // An imposed sheet holds the page's own JPEG, not a second encode of its pixels.
+            using var picture = PeachImage.Image.Create(8, 8, PeachImage.PixelFormat.Rgb24);
+            var span = picture.GetPixelSpan();
+            for (var i = 0; i < span.Length; i++) span[i] = (byte)(i * 7);
+            using var jpeg = new MemoryStream();
+            picture.Save(jpeg, "jpeg", new PeachImage.Formats.Jpeg.JpegEncoderOptions { Quality = 95 });
+            var bytes = TestPdf.Binary(jpeg.ToArray());
+            var source = PdfSourceDocument.Open(Pdf("8 0 0 8 0 0 cm /Im0 Do", resources: "/XObject << /Im0 5 0 R >>",
+                extraObjects: TestPdf.Stream("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", bytes)));
+
+            using var composer = new PdfComposer(new PdfRenderContext());
+            var unsupported = PdfPagePainter.Paint(source, source.Pages[0], composer.AddPage(100, 100).Canvas);
+            using var sheet = new MemoryStream();
+            composer.Save(sheet);
+
+            Assert.Empty(unsupported);
+            Assert.Contains(bytes, TestPdf.Binary(sheet.ToArray()), StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void JpegThatIsNotAJpeg_WithAMask_IsReported()
         {
             var picture = TestPdf.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /SMask 6 0 R", "not a jpeg");

@@ -258,13 +258,11 @@ internal abstract class ImageSource
         double? ResolutionDpiY => null;
 
         /// <summary>
-        /// Non-null when this source should be embedded via byte-for-byte JPEG pass-through instead
-        /// of the normal lossy-re-encode (<see cref="SaveAsJpeg"/>) or bitmap (<see cref="SaveAsPdfBitmap"/>)
-        /// paths: always non-null when <see cref="IsCmyk"/> and the source is a CMYK/YCCK JPEG, with
-        /// or without an ICC profile, and non-null for an RGB/Gray JPEG only when it carries a
-        /// usable embedded ICC profile - preserving that profile is the only reason to prefer
-        /// pass-through over the existing RGB JPEG handling. Null for every non-JPEG source, and for
-        /// an RGB/Gray JPEG with no usable ICC profile.
+        /// Non-null for every JPEG source, with or without an embedded ICC profile: it is embedded
+        /// via byte-for-byte pass-through instead of the lossy re-encode (<see cref="SaveAsJpeg"/>) or
+        /// bitmap (<see cref="SaveAsPdfBitmap"/>) paths wherever it is not resized. A CMYK/YCCK one
+        /// (<see cref="IsCmyk"/>) never is; an RGB/Gray one that is drawn smaller than its pixels takes
+        /// the re-encode for that embed. Null for every non-JPEG source.
         /// </summary>
         JpegPassthroughData? JpegPassthrough { get; }
 
