@@ -59,6 +59,12 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         /// <summary>Whether every charstring was understood.</summary>
         public bool Complete { get; private set; } = true;
 
+        /// <summary>
+        /// Whether a charstring ends in the deprecated form of endchar that draws two other glyphs, a letter and its accent, and names
+        /// them by their codes in the standard encoding.
+        /// </summary>
+        public bool ComposesGlyphs { get; private set; }
+
         public IReadOnlySet<int> GlobalSubrs => _global;
 
         public IReadOnlySet<int> LocalSubrsForFd(int fd) =>
@@ -143,6 +149,8 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                         return;
 
                     case 14: // endchar
+                        // At most the width of the glyph stands before an endchar that only ends it.
+                        ComposesGlyphs |= _stackDepth >= 4;
                         Clear();
                         return;
 

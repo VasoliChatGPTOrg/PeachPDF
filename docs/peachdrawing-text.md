@@ -401,11 +401,15 @@ byte[] fontFile = subset.Data.ToArray();
 - A subset carries no name table, so it is meant to be embedded, not loaded back into a `FontSet`.
 - For a typeface from `WithAxes` the subset is a static font at that location: each glyph's points and component offsets have the
   variations applied, the side bearings and advances of the glyphs are set to match, and the hinting tables are left out.
-- A CID-keyed CFF font is cut down to a bare CFF table: `Format` is `CompactFontFormat`, and a PDF embeds it under a `CIDFontType0`
-  descendant. Any other font with CFF outlines is returned whole, and `IsSubset` is `false`.
+- A font with CFF outlines is cut down to a bare CFF table: `Format` is `CompactFontFormat`, and a PDF embeds it as `CIDFontType0C`
+  under a `CIDFontType0` descendant. The table is CID-keyed (`IsCidKeyed`) whether or not the font itself is, and a glyph index is its
+  own CID in it. Hints, subroutines and the em are kept; glyph names are not.
+- Such a table has no character map. With `keepCharacterMap: true`, a font with CFF outlines that names its glyphs, as most of them do,
+  is therefore returned whole, with `IsSubset` `false` and `Format` `OpenType`. So is a font whose table cannot be cut down safely:
+  one whose charstrings cannot be followed, one that builds accents with `endchar`, or one whose outlines state another em than its `head` table.
 - A variable font with CFF2 outlines is always written afresh, at its default location or at the one `WithAxes` gave: each glyph you
   ask for is drawn at the location and written as a charstring of lines and curves over whole-number coordinates (no hints, no
-  subroutines), in a CID-keyed OpenType font with CFF outlines whose glyph indices are its CIDs. `HasCffOutlines` and `IsSubset` are `true`, and `Format` is `OpenType`; a glyph that was not asked for is an empty glyph in its place.
+  subroutines), in a CID-keyed CFF table whose glyph indices are its CIDs. `HasCffOutlines` and `IsSubset` are `true`; a glyph that was not asked for is an empty glyph in its place. `Format` is `CompactFontFormat`, or `OpenType` with the character map.
 - `keepCharacterMap` says whether the character map stays. A font whose text is encoded as glyph indices is smaller without it.
 
 What a font descriptor records about a face comes from the members you already have: `Typeface.Metrics` (with `IsSymbolic`,

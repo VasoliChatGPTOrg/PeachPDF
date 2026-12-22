@@ -12,7 +12,7 @@ using Xunit;
 namespace PeachPDF.Tests.Integration
 {
     /// <summary>
-    /// A variable font with CFF2 outlines in a document: each distinct location is embedded as its own static CFF font, because a PDF has no
+    /// A variable font with CFF2 outlines in a document: each distinct location is embedded as its own static CFF table, because a PDF has no
     /// use for a <c>CFF2</c> table. What the embedded fonts draw is checked by <c>Cff2ExportTests</c> in the engine's tests; the pages of
     /// the matching showcase were also rasterized with PDFium and MuPDF.
     /// </summary>
@@ -36,74 +36,50 @@ body {{ font-family: 'VC'; font-size: 24pt; }}
             return stream.ToArray();
         }
 
-        /// <summary>The embedded font programs of a PDF: every stream, inflated where it can be, that begins like an OpenType file with CFF outlines.</summary>
+        /// <summary>The font programs of a PDF that it says are bare CFF tables, inflated.</summary>
         private static List<byte[]> EmbeddedCffFonts(byte[] pdf)
         {
             var fonts = new List<byte[]>();
             var text = Encoding.Latin1.GetString(pdf);
             int at = 0;
-            while ((at = text.IndexOf("stream", at, StringComparison.Ordinal)) >= 0)
+            while ((at = text.IndexOf("/CIDFontType0C", at, StringComparison.Ordinal)) >= 0)
             {
-                int start = at + "stream".Length;
+                int start = text.IndexOf("stream", at, StringComparison.Ordinal) + "stream".Length;
                 if (text[start] == '\r') start++;
                 if (text[start] == '\n') start++;
-                int end = text.IndexOf("endstream", start, StringComparison.Ordinal);
-                if (end < 0) break;
-                at = end + "endstream".Length;
+                at = text.IndexOf("endstream", start, StringComparison.Ordinal);
 
-                var raw = pdf.AsSpan(start, end - start).ToArray();
-                byte[] data;
-                try
+                using var inflated = new MemoryStream();
+                using (var zlib = new ZLibStream(new MemoryStream(pdf, start, at - start), CompressionMode.Decompress))
                 {
-                    using var inflated = new MemoryStream();
-                    using (var zlib = new ZLibStream(new MemoryStream(raw), CompressionMode.Decompress))
-                    {
-                        zlib.CopyTo(inflated);
-                    }
-
-                    data = inflated.ToArray();
-                }
-                catch (Exception ex) when (ex is InvalidDataException or IOException)
-                {
-                    data = raw;
+                    zlib.CopyTo(inflated);
                 }
 
-                if (data.Length > 12 && Encoding.ASCII.GetString(data, 0, 4) == "OTTO")
-                {
-                    fonts.Add(data);
-                }
+                fonts.Add(inflated.ToArray());
             }
 
             return fonts;
         }
 
-        private static IEnumerable<string> Tables(byte[] font)
-        {
-            int count = (font[4] << 8) | font[5];
-            return [.. Enumerable.Range(0, count).Select(i => Encoding.ASCII.GetString(font, 12 + i * 16, 4))];
-        }
+        /// <summary>Whether a font program starts as a CFF table does: version 1.0, and a header of four bytes. A CFF2 table is version 2.0, and an OpenType file starts with its own tag.</summary>
+        private static bool IsCffTable(byte[] font) => font is [1, 0, 4, ..];
 
         [Fact]
-        public async Task ACff2Font_IsEmbeddedAsAStaticCffFont()
+        public async Task ACff2Font_IsEmbeddedAsAStaticCffTable()
         {
             var fonts = EmbeddedCffFonts(await RenderAsync(Html("<p>ABCDEF</p>")));
 
-            var font = Assert.Single(fonts);
-            var tables = Tables(font).ToArray();
-            Assert.Contains("CFF ", tables);
-            Assert.DoesNotContain("CFF2", tables);
-            Assert.DoesNotContain("fvar", tables);
-            Assert.DoesNotContain("HVAR", tables);
+            Assert.True(IsCffTable(Assert.Single(fonts)));
         }
 
         [Fact]
-        public async Task ACff2Font_IsLabelledAsAnOpenTypeFile_NotABareCff()
+        public async Task ACff2Font_IsLabelledAsABareCff_NotAsAnOpenTypeFile()
         {
-            // The static CFF is written inside an OpenType file, so it must not be labelled as a bare CFF stream.
+            // Only the CFF table is written, so the stream must not be labelled as the font file it would be a part of.
             var pdf = Encoding.Latin1.GetString(await RenderAsync(Html("<p>ABCDEF</p>")));
 
-            Assert.Contains("/OpenType", pdf);
-            Assert.DoesNotContain("/CIDFontType0C", pdf);
+            Assert.Contains("/CIDFontType0C", pdf);
+            Assert.DoesNotContain("/OpenType", pdf);
         }
 
         [Fact]
@@ -114,7 +90,7 @@ body {{ font-family: 'VC'; font-size: 24pt; }}
 
             Assert.Equal(2, fonts.Count);
             Assert.NotEqual(fonts[0], fonts[1]);
-            Assert.All(fonts, font => Assert.DoesNotContain("CFF2", Tables(font)));
+            Assert.All(fonts, font => Assert.True(IsCffTable(font)));
         }
 
         [Fact]

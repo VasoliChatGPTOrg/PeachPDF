@@ -73,6 +73,25 @@ namespace PeachDrawing.Text.Tests.Fonts
         }
 
         [Fact]
+        public void Add_TellsAnEndcharThatDrawsTwoOtherGlyphsFromOneThatOnlyEndsTheGlyph()
+        {
+            // At most the width of the glyph stands before an endchar that only ends it.
+            var ordinary = new CffSubrUsage([], _ => []);
+            ordinary.Add([14], 0);
+            ordinary.Add([149, 14], 0);
+            ordinary.Add([139, 139, 139, 139, 21, 14], 0); // the operands of an operator before it are not its own
+            Assert.True(ordinary.Complete);
+            Assert.False(ordinary.ComposesGlyphs);
+
+            // Four operands name an accent and the letter under it; here they are in a subroutine, and the width stands before them.
+            byte[][] localSubrs = [[139, 139, 204, 247, 86, 14]];
+            var composed = new CffSubrUsage([], _ => localSubrs);
+            composed.Add([149, 32, 10], 0);
+            Assert.True(composed.Complete);
+            Assert.True(composed.ComposesGlyphs);
+        }
+
+        [Fact]
         public void Add_ReachesEachFontDictionarysLocalSubroutineThroughASharedGlobalSubroutine()
         {
             // Global subr 0 calls local subr 0 of whichever font dictionary the glyph belongs to.

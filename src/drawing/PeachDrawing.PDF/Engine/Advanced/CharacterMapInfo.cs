@@ -1,7 +1,6 @@
 // Derived from PDFsharp (MIT) - see LICENSE.md
 
 using PeachDrawing.Text;
-using PeachDrawing.Text.Export;
 using PeachDrawing.Text.Shaping;
 using System;
 using System.Collections.Generic;
@@ -164,17 +163,17 @@ internal class CharacterMapInfo
     }
 
     /// <summary>
-    /// The code (CID) that stands for <paramref name="glyphIndex"/> drawn as <paramref name="text"/> when the glyph itself already
-    /// stands for other text. Codes are taken from the top of the 16-bit range down, clear of every glyph index, and the descendant
-    /// font maps them back to the glyph with a <c>/CIDToGIDMap</c> stream. False when the font cannot carry such a map or the
-    /// range is used up, which leaves the glyph with the text drawn last, as before.
+    /// The code that stands for <paramref name="glyphIndex"/> drawn as <paramref name="text"/> when the glyph itself already
+    /// stands for other text. Codes are taken from the top of the 16-bit range down, clear of every glyph index, and the font maps them
+    /// back to the glyph: with a <c>/CIDToGIDMap</c> stream where its descendant is a CIDFontType2, and with a CMap where it is a
+    /// CIDFontType0. False when the range is used up, which leaves the glyph with the text drawn last.
     /// </summary>
     private bool TryGetVariantCid(int glyphIndex, string text, out int cid)
     {
         if (VariantCidByGlyphAndText.TryGetValue((glyphIndex, text), out cid))
             return true;
 
-        if (!VariantsAllowed || _nextVariantCid <= (GlyphIndices.Count == 0 ? 0 : GlyphIndices.Max()))
+        if (_nextVariantCid <= (GlyphIndices.Count == 0 ? 0 : GlyphIndices.Max()))
         {
             cid = 0;
             return false;
@@ -187,26 +186,6 @@ internal class CharacterMapInfo
         return true;
     }
 
-    /// <summary>
-    /// Whether the embedded subset of this font is a TrueType or whole-face program, which a <c>/CIDToGIDMap</c> can remap, rather than
-    /// a compact CFF program, whose CIDs are its charset's and cannot. Decided once, with a trial export of the glyphs drawn so far.
-    /// </summary>
-    private bool VariantsAllowed => _variantsAllowed ??= CanRemapCids();
-
-    private bool CanRemapCids()
-    {
-        try
-        {
-            var trial = TypefaceExporter.ExportSubset(_typeface, new HashSet<int>(GlyphIndices) { 0 }, keepCharacterMap: false);
-            return !(trial.HasCffOutlines && trial.Format == ExportedFontFormat.CompactFontFormat);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    private bool? _variantsAllowed;
     private int _nextVariantCid = 0xFFFF;
 
     /// <summary>The variant code for a glyph drawn as some text its own code does not stand for.</summary>

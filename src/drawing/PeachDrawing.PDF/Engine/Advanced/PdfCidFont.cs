@@ -47,17 +47,13 @@ internal sealed class PdfCidFont : PdfFont
     {
         Elements.SetName(Keys.Type, "/Font");
         Elements.SetName(Keys.Subtype, "/CIDFontType2");
-        PdfDictionary cid = new();
-        cid.Elements.SetString("/Ordering", "Identity");
-        cid.Elements.SetString("/Registry", "Adobe");
-        cid.Elements.SetInteger("/Supplement", 0);
-        Elements.SetValue(Keys.CIDSystemInfo, cid);
+        Elements.SetValue(Keys.CIDSystemInfo, CreateCidSystemInfo());
 
         // Identity for a CIDFontType2 descendant, written explicitly (not left to the /Identity default) -
         // required for PDF/A (ISO 19005-2 §6.2.11.3 / ISO 32000-1 Table 117), which does not allow
         // relying on a key's spec-default value being absent. This is also the semantically correct
-        // value, not just the spec-legal default: OpenTypeFontface.CreateFontSubSet (the only place
-        // this class's embedded font data comes from) never renumbers glyph indices when building a
+        // value, not just the spec-legal default: TypefaceExporter.ExportSubset (the only place this
+        // class's embedded font data comes from) never renumbers glyph indices when building a
         // subset - it keeps every original glyph's slot (zeroing out the ones that go unused), so a
         // CID written into the content stream always equals its own glyph index in the embedded font.
         Elements.SetName(Keys.CIDToGIDMap, "/Identity");
@@ -69,10 +65,26 @@ internal sealed class PdfCidFont : PdfFont
 
     }
 
+    /// <summary>The character collection of every font this engine writes, Adobe-Identity-0: a CID says nothing about the character.</summary>
+    internal static PdfDictionary CreateCidSystemInfo()
+    {
+        PdfDictionary cid = new();
+        cid.Elements.SetString("/Ordering", "Identity");
+        cid.Elements.SetString("/Registry", "Adobe");
+        cid.Elements.SetInteger("/Supplement", 0);
+        return cid;
+    }
+
+    /// <summary>
+    /// Whether this is a CIDFontType0, the descendant for outlines in a CFF table. Which one it is follows from the font program, so it is
+    /// known once <see cref="PrepareForSave"/> has written that.
+    /// </summary>
+    public bool IsCidFontType0 => Elements.GetName(Keys.Subtype) == "/CIDFontType0";
+
     /// <summary>
     /// Writes the <c>/CIDToGIDMap</c> stream a font needs once some glyph is drawn with a code of its own (see
     /// <see cref="CharacterMapInfo.VariantCidToGlyph"/>): every glyph the subset holds keeps its own index as its code, and each variant
-    /// code names the glyph it draws.
+    /// code names the glyph it draws. Only a CIDFontType2 has such a map; <see cref="PdfType0Font"/> does it for a CIDFontType0.
     /// </summary>
     private void WriteCidToGidMap()
     {
@@ -119,24 +131,18 @@ internal sealed class PdfCidFont : PdfFont
         byte[] fontData = subSet.Data.ToArray();
         PdfDictionary fontStream = new(Owner);
         Owner.Internals.AddObject(fontStream);
-        bool isCff = subSet.HasCffOutlines;
-        if (isCff)
+        if (subSet.HasCffOutlines)
         {
             FontDescriptor.Elements[PdfFontDescriptor.Keys.FontFile3] = fontStream.RequiredReference;
-            // A CID-keyed CFF table is the program of a CIDFontType0 descendant, which resolves each CID through the CFF charset.
-            // The subsetter writes that charset as the identity, so the glyph indices the content stream writes are the CIDs,
-            // and CIDToGIDMap, which only a CIDFontType2 has, is dropped.
-            if (subSet.Format == ExportedFontFormat.CompactFontFormat)
+            fontStream.Elements.SetName("/Subtype", subSet.Format == ExportedFontFormat.CompactFontFormat ? "/CIDFontType0C" : "/OpenType");
+            // Outlines in a CFF table belong to a CIDFontType0 descendant (ISO 32000-1, Table 126), which has no CIDToGIDMap. The glyph
+            // indices the content stream writes are its CIDs: the exporter gives a font it cut down the identity for a charset, and a
+            // reader takes the CIDs of a font that is not CID-keyed for glyph indices (9.7.4.2). Only a CID-keyed font that could not be
+            // cut down has other CIDs than the stream writes, so it stays a CIDFontType2 with Identity, which readers draw correctly.
+            if (subSet.IsSubset || !subSet.IsCidKeyed)
             {
                 Elements.SetName(Keys.Subtype, "/CIDFontType0");
                 Elements.Remove(Keys.CIDToGIDMap);
-                fontStream.Elements.SetName("/Subtype", "/CIDFontType0C");
-            }
-            else
-            {
-                // A whole face stays a CIDFontType2 with Identity. Its charset maps glyph indices to names or to CIDs the
-                // content stream does not write, so a CIDFontType0 descendant would not resolve the glyphs the stream draws.
-                fontStream.Elements.SetName("/Subtype", "/OpenType");
             }
         }
         else
@@ -144,7 +150,8 @@ internal sealed class PdfCidFont : PdfFont
             FontDescriptor.Elements[PdfFontDescriptor.Keys.FontFile2] = fontStream.RequiredReference;
             fontStream.Elements["/Length1"] = new PdfInteger(fontData.Length);
         }
-        if (_characterMapInfo.VariantCidToGlyph.Count > 0 && !(isCff && subSet.Format == ExportedFontFormat.CompactFontFormat))
+        bool hasVariantCids = _characterMapInfo.VariantCidToGlyph.Count > 0 && !IsCidFontType0;
+        if (hasVariantCids)
             WriteCidToGidMap();
 
         if (!Owner.Options.NoCompression)
@@ -160,7 +167,7 @@ internal sealed class PdfCidFont : PdfFont
         // here (see /CIDToGIDMap above), and glyph 0 (.notdef) is always part of the subset.
         if (Owner.Options.PdfAConformance is PdfAConformance.PdfA1B or PdfAConformance.PdfA1A)
         {
-            var cids = _characterMapInfo.GlyphIndices.Append(0).Concat(_characterMapInfo.VariantCidToGlyph.Keys).ToArray();
+            var cids = _characterMapInfo.GlyphIndices.Append(0).Concat(hasVariantCids ? _characterMapInfo.VariantCidToGlyph.Keys : []).ToArray();
             var cidSet = new byte[cids.Max() / 8 + 1];
             foreach (var cid in cids)
                 cidSet[cid >> 3] |= (byte)(0x80 >> (cid & 7));

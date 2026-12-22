@@ -2,8 +2,12 @@
 
 using PeachDrawing.Core;
 using PeachDrawing.PDF.Engine.Drawing;
+using PeachDrawing.PDF.Engine.Filters;
 using PeachDrawing.Text;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -63,6 +67,11 @@ internal sealed class PdfType0Font : PdfFont
     {
         base.PrepareForSave();
 
+        // First, because the font program says which kind of descendant it needs, and that says where the variant codes are mapped.
+        _descendantFont.PrepareForSave();
+        bool hasVariantCodes = _characterMapInfo is { VariantCidToGlyph.Count: > 0 };
+        bool mapsCodes = hasVariantCodes && _descendantFont.IsCidFontType0;
+
         // Use GetGlyphIndices to create the widths array.
         Typeface typeface = FontDescriptor._typeface;
         StringBuilder w = new("[");
@@ -78,8 +87,11 @@ internal sealed class PdfType0Font : PdfFont
 
             for (int idx = 0; idx < count; idx++)
                 w.Append(System.Globalization.CultureInfo.InvariantCulture, $"{glyphIndices[idx]}[{glyphWidths[idx]}]");
-            foreach (var variant in _characterMapInfo.VariantCidToGlyph)
-                w.Append(System.Globalization.CultureInfo.InvariantCulture, $"{variant.Key}[{PdfTypefaceMetrics.GlyphWidth(typeface, variant.Value)}]");
+            if (hasVariantCodes && !mapsCodes)
+            {
+                foreach (var variant in _characterMapInfo.VariantCidToGlyph)
+                    w.Append(System.Globalization.CultureInfo.InvariantCulture, $"{variant.Key}[{PdfTypefaceMetrics.GlyphWidth(typeface, variant.Value)}]");
+            }
             w.Append("]");
             _descendantFont.Elements.SetValue(PdfCidFont.Keys.W, new PdfLiteral(w.ToString()));
 
@@ -92,8 +104,51 @@ internal sealed class PdfType0Font : PdfFont
                 _descendantFont.BaseFont = BaseFont;
             }
         }
-        _descendantFont.PrepareForSave();
+        if (mapsCodes)
+            WriteEncoding();
         _toUnicode.PrepareForSave();
+    }
+
+    /// <summary>
+    /// Writes a CMap in place of Identity-H for a font with a CIDFontType0 descendant, once some glyph is drawn with a code of its own (see
+    /// <see cref="CharacterMapInfo.VariantCidToGlyph"/>). Such a descendant has no <c>/CIDToGIDMap</c>, so the codes are told apart here:
+    /// each glyph's own index is the code of its CID, as before, and each variant code stands for the CID of the glyph it draws.
+    /// </summary>
+    private void WriteEncoding()
+    {
+        const int entriesPerBlock = 100; // the most entries one operator of a CMap may list
+        string name = BaseFont[1..7] + "-H"; // the tag of the subset, which no other font of the document has
+
+        var cmap = new StringBuilder("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n");
+        cmap.Append("/CIDSystemInfo <</Registry(Adobe)/Ordering(Identity)/Supplement 0>> def\n");
+        cmap.Append("/CMapName /").Append(name).Append(" def\n/CMapType 1 def\n/WMode 0 def\n");
+        cmap.Append("1 begincodespacerange\n<0000><FFFF>\nendcodespacerange\n");
+
+        var codes = _characterMapInfo.GetGlyphIndices().Select(glyph => KeyValuePair.Create(glyph, glyph)).Concat(_characterMapInfo.VariantCidToGlyph.OrderBy(variant => variant.Key));
+        foreach (var block in codes.Chunk(entriesPerBlock))
+        {
+            cmap.Append(CultureInfo.InvariantCulture, $"{block.Length} begincidchar\n");
+            foreach (var (code, cid) in block)
+                cmap.Append(CultureInfo.InvariantCulture, $"<{code:X4}> {cid}\n");
+            cmap.Append("endcidchar\n");
+        }
+        cmap.Append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend");
+
+        PdfDictionary stream = new(Owner);
+        Owner.Internals.AddObject(stream);
+        stream.Elements.SetName("/Type", "/CMap");
+        stream.Elements.SetName("/CMapName", "/" + name);
+        stream.Elements.SetValue("/CIDSystemInfo", PdfCidFont.CreateCidSystemInfo());
+        stream.Elements.SetInteger("/WMode", 0);
+        byte[] bytes = Encoding.ASCII.GetBytes(cmap.ToString());
+        if (!Owner.Options.NoCompression)
+        {
+            bytes = StreamCompression.Encode(_document.Options, bytes, out var filter);
+            stream.Elements["/Filter"] = new PdfName(filter);
+        }
+        stream.Elements["/Length"] = new PdfInteger(bytes.Length);
+        stream.CreateStream(bytes);
+        Elements[Keys.Encoding] = stream.RequiredReference;
     }
 
     /// <summary>

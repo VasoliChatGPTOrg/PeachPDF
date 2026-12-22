@@ -9,12 +9,13 @@ namespace PeachDrawing.Text.Export
     {
         private readonly byte[] _data;
 
-        internal ExportedFont(byte[] data, bool hasCffOutlines, bool isSubset, ExportedFontFormat format)
+        internal ExportedFont(byte[] data, bool hasCffOutlines, bool isSubset, ExportedFontFormat format, bool isCidKeyed)
         {
             _data = data;
             HasCffOutlines = hasCffOutlines;
             IsSubset = isSubset;
             Format = format;
+            IsCidKeyed = isCidKeyed;
         }
 
         /// <summary>The bytes of the font, in the form <see cref="Format"/> says.</summary>
@@ -27,9 +28,8 @@ namespace PeachDrawing.Text.Export
         public bool HasCffOutlines { get; }
 
         /// <summary>
-        /// Whether the font holds only the glyphs that were asked for. A CID-keyed CFF font is cut down, and so is a face with CFF2
-        /// outlines, which is written afresh. Any other font with CFF outlines is handed over whole, because its outlines cannot be
-        /// cut down.
+        /// Whether the font holds only the glyphs that were asked for. A font with CFF outlines is handed over whole where they cannot be
+        /// cut down, and where it is not CID-keyed and is to keep its character map.
         /// </summary>
         public bool IsSubset { get; }
 
@@ -37,5 +37,11 @@ namespace PeachDrawing.Text.Export
         /// What <see cref="Data"/> is: an OpenType font file, or the bare Compact Font Format table of a CID-keyed CFF font.
         /// </summary>
         public ExportedFontFormat Format { get; }
+
+        /// <summary>
+        /// Whether the CFF outlines are those of a CID-keyed font, which a reader finds by CID and not by glyph index. In a font that was
+        /// cut down the two are the same number; a font handed over whole (<see cref="IsSubset"/>) has the CIDs it came with.
+        /// </summary>
+        public bool IsCidKeyed { get; }
     }
 }

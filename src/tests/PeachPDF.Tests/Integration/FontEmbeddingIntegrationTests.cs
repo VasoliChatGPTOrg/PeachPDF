@@ -17,7 +17,7 @@ namespace PeachPDF.Tests.Integration
     ///
     /// Checks:
     ///   TTF  → /FontFile2 (TrueType key)
-    ///   CFF  → /FontFile3 /Subtype /OpenType  (fix in PdfCidFont.PrepareForSave)
+    ///   CFF  → /FontFile3 /Subtype /CIDFontType0C  (PdfCidFont.PrepareForSave)
     ///   WOFF → converted to OpenType before parsing (fix in HtmlRenderContext.AddFont)
     /// </summary>
     public class FontEmbeddingIntegrationTests
@@ -140,11 +140,11 @@ body {{ font-family: 'TestMultiWeight', serif; font-size: 14pt; }}
             var pdfText = GetPdfText(doc);
 
             // The 400-weight request must use the TTF face (/FontFile2) and the 700-weight request
-            // must use the OTF face (/FontFile3 /OpenType) - both present proves each request picked
+            // must use the OTF face (/FontFile3 /CIDFontType0C) - both present proves each request picked
             // its own declared-weight face rather than colliding on one.
             Assert.Contains("/FontFile2", pdfText);
             Assert.Contains("/FontFile3", pdfText);
-            Assert.Contains("/OpenType", pdfText);
+            Assert.Contains("/CIDFontType0C", pdfText);
         }
 
         // -------------------------------------------------------------------------
@@ -182,11 +182,12 @@ body {{ font-family: 'TestLocalFont', serif; font-size: 14pt; }}
         }
 
         // -------------------------------------------------------------------------
-        // CFF embedding fix: must use /FontFile3 with /OpenType subtype
+        // CFF embedding: must use /FontFile3. The font names its glyphs, as most fonts with CFF outlines do, and is
+        // cut down to a bare, CID-keyed CFF table: /CIDFontType0C.
         // -------------------------------------------------------------------------
 
         [Fact]
-        public async Task CffFont_ViaFontFaceDataUri_EmbedsAs_FontFile3_OpenType()
+        public async Task CffFont_ViaFontFaceDataUri_EmbedsAs_FontFile3_CIDFontType0C()
         {
             var otfBytes = File.ReadAllBytes(BundledFonts.Otf);
             var b64 = Convert.ToBase64String(otfBytes);
@@ -204,7 +205,8 @@ body {{ font-family: 'TestCff', serif; font-size: 14pt; }}
             var pdfText = GetPdfText(doc);
 
             Assert.Contains("/FontFile3", pdfText);
-            Assert.Contains("/OpenType", pdfText);
+            Assert.Contains("/CIDFontType0C", pdfText);
+            Assert.DoesNotContain("/OpenType", pdfText);
         }
 
         // -------------------------------------------------------------------------
@@ -214,7 +216,7 @@ body {{ font-family: 'TestCff', serif; font-size: 14pt; }}
         // -------------------------------------------------------------------------
 
         [Fact]
-        public async Task CffFont_ViaFontFaceDataUri_NoFormatHint_StillEmbedsAs_FontFile3_OpenType()
+        public async Task CffFont_ViaFontFaceDataUri_NoFormatHint_StillEmbedsAs_FontFile3_CIDFontType0C()
         {
             var otfBytes = File.ReadAllBytes(BundledFonts.Otf);
             var b64 = Convert.ToBase64String(otfBytes);
@@ -232,7 +234,7 @@ body {{ font-family: 'TestCffNoFormat', serif; font-size: 14pt; }}
             var pdfText = GetPdfText(doc);
 
             Assert.Contains("/FontFile3", pdfText);
-            Assert.Contains("/OpenType", pdfText);
+            Assert.Contains("/CIDFontType0C", pdfText);
         }
 
         // A CID-keyed CFF is subset to the glyphs drawn, and the stream is the bare CFF table: CIDFontType0C, not OpenType.
@@ -257,30 +259,6 @@ body {{ font-family: 'TestCidCff', serif; font-size: 14pt; }}
             // The document also carries a TrueType fallback font, which keeps its own CIDToGIDMap; only our descendant must not have one.
             var descendant = pdfText.Split("endobj").Single(obj => obj.Contains("/CIDFontType0") && !obj.Contains("/CIDFontType0C"));
             Assert.DoesNotContain("/CIDToGIDMap", descendant);
-        }
-
-        // A whole CFF face keeps its CIDFontType2 descendant and the Identity map: its charset does not address the glyph indices
-        // the content stream writes, so a CIDFontType0 descendant would not resolve them.
-        [Fact]
-        public async Task WholeCffFont_KeepsTheCIDFontType2Descendant()
-        {
-            var b64 = Convert.ToBase64String(File.ReadAllBytes(BundledFonts.Otf));
-
-            var html = $@"<!DOCTYPE html>
-<html><head><style>
-@font-face {{ font-family: 'TestWholeCff'; src: url('data:font/opentype;base64,{b64}') format('opentype'); }}
-body {{ font-family: 'TestWholeCff', serif; font-size: 14pt; }}
-</style></head>
-<body>Hello CFF</body>
-</html>";
-
-            var generator = new PdfGenerator();
-            var doc = await generator.GeneratePdf(html, PageSize.A4);
-            var pdfText = GetPdfText(doc);
-
-            Assert.Contains("/OpenType", pdfText);
-            Assert.Matches(@"/Subtype\s*/CIDFontType2", pdfText);
-            Assert.Matches(@"/CIDToGIDMap\s*/Identity", pdfText);
         }
 
         // -------------------------------------------------------------------------

@@ -21,7 +21,7 @@ using System.Linq;
 
 namespace PeachDrawing.Text.Internal.Fonts.OpenType
 {
-    /// <summary>Builds a static OpenType/CFF font from the glyphs of a face with CFF2 outlines at one location.</summary>
+    /// <summary>Builds a static CFF font from the glyphs of a face with CFF2 outlines at one location.</summary>
     internal static class StaticCffFontBuilder
     {
         // A coordinate is kept to the range whose differences a 16-bit charstring operand holds, so a hostile font cannot overflow one.
@@ -29,7 +29,8 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
 
         /// <summary>
         /// Writes the font: the glyphs in <paramref name="glyphs"/> (and glyph 0) with their outlines and advances at the descriptor's
-        /// location, every other glyph empty, with the tables of <paramref name="face"/> a viewer needs beside the outlines.
+        /// location, every other glyph empty. With <paramref name="keepCharacterMap"/> it is an OpenType font, with the tables of
+        /// <paramref name="face"/> a viewer needs beside the outlines, and without it the bare CFF table.
         /// </summary>
         public static byte[] Build(OpenTypeFontface face, OpenTypeDescriptor descriptor, IEnumerable<int> glyphs, bool keepCharacterMap)
         {
@@ -56,9 +57,13 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 charStrings[glyph] = EncodeGlyph(outline, advances[glyph], out leftBearings[glyph]);
             }
 
+            byte[] cff = BuildCff(charStrings, face.head);
+            if (!keepCharacterMap)
+                return cff;
+
             var tables = new List<(string Tag, byte[] Data)>
             {
-                (TableTagNames.Cff, BuildCff(charStrings)),
+                (TableTagNames.Cff, cff),
                 (TableTagNames.HMtx, BuildHmtx(advances, leftBearings, lastGlyph + 1, glyphCount)),
                 (TableTagNames.MaxP, new byte[] { 0x00, 0x00, 0x50, 0x00, (byte)(glyphCount >> 8), (byte)glyphCount }), // version 0.5
             };
@@ -89,8 +94,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 header[0] = 0x00; header[1] = 0x03; header[2] = 0x00; header[3] = 0x00;
                 return header;
             });
-            if (keepCharacterMap)
-                AddCopy(tables, face, TableTagNames.CMap, table => table);
+            AddCopy(tables, face, TableTagNames.CMap, table => table);
 
             return WriteSfnt(tables);
         }
@@ -237,7 +241,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         private const int SidAdobe = 391; // the first string after the 391 standard ones
         private const int SidIdentity = 392;
 
-        private static byte[] BuildCff(byte[][] charStrings)
+        private static byte[] BuildCff(byte[][] charStrings, FontHeaderTable head)
         {
             int glyphCount = charStrings.Length;
 
@@ -246,13 +250,13 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             byte[] stringIndex = Index([System.Text.Encoding.ASCII.GetBytes("Adobe"), System.Text.Encoding.ASCII.GetBytes("Identity")]);
             byte[] globalSubrs = [0, 0];
             byte[] charStringsIndex = Index(charStrings);
-            byte[] charset = BuildCharset(glyphCount);
-            byte[] fdSelect = BuildFdSelect(glyphCount);
+            byte[] charset = IdentityCharset(glyphCount);
+            byte[] fdSelect = OneFontDictionary(glyphCount);
             byte[] privateDict = [.. Integer(0), 20, .. Integer(0), 21]; // defaultWidthX, nominalWidthX
 
             // The Top DICT and the Font DICT use operands of a fixed size for what is an offset, so their sizes do not depend on the offsets
             // and the layout can be worked out before they are written.
-            int topDictLength = TopDict(glyphCount, 0, 0, 0, 0).Length;
+            int topDictLength = TopDict(glyphCount, head, 0, 0, 0, 0).Length;
             byte[] fontDict = [.. FixedInteger(privateDict.Length), .. FixedInteger(0), 18];
             byte[] fdArray = Index([fontDict]);
 
@@ -264,7 +268,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             int fdArrayAt = charStringsAt + charStringsIndex.Length;
             int privateAt = fdArrayAt + fdArray.Length;
 
-            byte[] topDictIndex = Index([TopDict(glyphCount, charsetAt, fdSelectAt, charStringsAt, fdArrayAt)]);
+            byte[] topDictIndex = Index([TopDict(glyphCount, head, charsetAt, fdSelectAt, charStringsAt, fdArrayAt)]);
             fontDict = [.. FixedInteger(privateDict.Length), .. FixedInteger(privateAt), 18];
             fdArray = Index([fontDict]);
 
@@ -275,10 +279,15 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             ];
         }
 
-        /// <summary>The Top DICT of a CID-keyed font: ROS, CIDCount, and where the charset, FDSelect, CharStrings and FDArray are.</summary>
-        private static byte[] TopDict(int glyphCount, int charset, int fdSelect, int charStrings, int fdArray) =>
+        /// <summary>
+        /// The Top DICT of a CID-keyed font: ROS, the box and the em of the font - the table may be all that is written, without the
+        /// <c>head</c> table that says the same - CIDCount, and where the charset, FDSelect, CharStrings and FDArray are.
+        /// </summary>
+        private static byte[] TopDict(int glyphCount, FontHeaderTable head, int charset, int fdSelect, int charStrings, int fdArray) =>
         [
             .. Integer(SidAdobe), .. Integer(SidIdentity), .. Integer(0), 12, 30,      // ROS
+            .. Integer(head.xMin), .. Integer(head.yMin), .. Integer(head.xMax), .. Integer(head.yMax), 5, // FontBBox
+            .. CffSubsetter.FontMatrixEntry(head.unitsPerEm),                          // FontMatrix
             .. Integer(glyphCount), 12, 34,                                            // CIDCount
             .. FixedInteger(charset), 15,                                              // charset
             .. FixedInteger(fdSelect), 12, 37,                                         // FDSelect
@@ -287,11 +296,11 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         ];
 
         /// <summary>The identity charset: format 2, one range from glyph 1 (glyph 0 is implicit); with no glyph but .notdef, format 0 with no entries.</summary>
-        private static byte[] BuildCharset(int glyphCount) =>
+        internal static byte[] IdentityCharset(int glyphCount) =>
             glyphCount < 2 ? [0] : [2, 0, 1, (byte)((glyphCount - 2) >> 8), (byte)(glyphCount - 2)];
 
         /// <summary>An FDSelect of format 3 that gives every glyph Font DICT 0.</summary>
-        private static byte[] BuildFdSelect(int glyphCount) =>
+        internal static byte[] OneFontDictionary(int glyphCount) =>
             [3, 0, 1, 0, 0, 0, (byte)(glyphCount >> 8), (byte)glyphCount];
 
         /// <summary>A DICT integer in its shortest form.</summary>

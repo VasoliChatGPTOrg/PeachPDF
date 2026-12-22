@@ -1,7 +1,9 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 
 namespace PeachDrawing.Text.Internal.Fonts.OpenType
 {
@@ -22,8 +24,22 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
     /// which is one byte. The subroutines are treated the same way: they are
     /// called by number, so the ones nothing reaches are emptied rather than
     /// removed. Nothing outside those two indexes has to be understood, only
-    /// moved -- the charset, FDSelect and private dictionaries are copied
-    /// across untouched.
+    /// moved -- the FDSelect and private dictionaries are copied across
+    /// untouched.
+    ///
+    /// The result is always CID-keyed, because that is the font program a PDF
+    /// may put under a composite font (ISO 32000-1, Table 126). A font that
+    /// names its glyphs instead -- nearly every OpenType font for a Latin or
+    /// Cyrillic text does -- has its dictionaries rearranged for that: its
+    /// Private dictionary goes to the one font dictionary all its glyphs
+    /// share, and the glyph names, which nothing then refers to, stay behind.
+    ///
+    /// The font's own charset stays behind as well, whichever font it is. In a
+    /// CID-keyed font that is a map from glyphs to CIDs, and in a real one it
+    /// is not the identity: Noto Sans SC gives glyph 0 the CID 1 and goes on
+    /// from there. The PDF addresses the font by glyph id, so every glyph gets
+    /// its own id for a CID; with the original charset a viewer would resolve
+    /// each of them through the wrong table and draw nothing.
     ///
     /// What does have to be understood is where those blocks are pointed at
     /// from, because moving them invalidates every offset in the top
@@ -33,13 +49,32 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
     /// </remarks>
     internal static class CffSubsetter
     {
+        private const int OpVersion = 0;
+        private const int OpNotice = 1;
+        private const int OpFullName = 2;
+        private const int OpFamilyName = 3;
+        private const int OpWeight = 4;
+        private const int OpUniqueId = 13;
+        private const int OpXuid = 14;
         private const int OpCharset = 15;
         private const int OpEncoding = 16;
         private const int OpCharStrings = 17;
         private const int OpPrivate = 18;
         private const int OpSubrs = 19;
+        private const int OpCopyright = 1200;
+        private const int OpFontMatrix = 1207;
+        private const int OpPostScript = 1221;
+        private const int OpBaseFontName = 1222;
+        private const int OpRos = 1230;
+        private const int OpCidCount = 1234;
         private const int OpFdArray = 1236;
         private const int OpFdSelect = 1237;
+
+        /// <summary>The strings every reader has; a string of the font's own follows them.</summary>
+        private const int StandardStringCount = 391;
+
+        /// <summary>The em a font is drawn on when no matrix says otherwise.</summary>
+        internal const int DefaultUnitsPerEm = 1000;
 
         /// <summary>Type 2 endchar: draws nothing.</summary>
         private static readonly byte[] EmptyCharstring = [0x0E];
@@ -51,14 +86,17 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         /// Returns a CFF holding only <paramref name="usedGlyphs"/>, or null
         /// when the font is not one this can rewrite safely.
         /// </summary>
-        public static byte[]? Subset(byte[] cff, IReadOnlyCollection<int> usedGlyphs)
+        /// <param name="cff">The CFF table of a font file.</param>
+        /// <param name="usedGlyphs">The glyphs to keep.</param>
+        /// <param name="unitsPerEm">The em the font file states in its head table.</param>
+        public static byte[]? Subset(byte[] cff, IReadOnlyCollection<int> usedGlyphs, int unitsPerEm = DefaultUnitsPerEm)
         {
             ArgumentNullException.ThrowIfNull(cff);
             ArgumentNullException.ThrowIfNull(usedGlyphs);
 
             try
             {
-                return SubsetCore(cff, usedGlyphs);
+                return SubsetCore(cff, usedGlyphs, unitsPerEm);
             }
             catch (Exception)
             {
@@ -69,7 +107,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             }
         }
 
-        private static byte[]? SubsetCore(byte[] cff, IReadOnlyCollection<int> usedGlyphs)
+        private static byte[]? SubsetCore(byte[] cff, IReadOnlyCollection<int> usedGlyphs, int unitsPerEm)
         {
             if (cff.Length < 4)
                 return null;
@@ -79,7 +117,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
 
             var nameIndex = ReadIndexBytes(cff, ref pos);
             var topDictIndex = CffIndex.Read(cff, ref pos);
-            var stringIndex = ReadIndexBytes(cff, ref pos);
+            var strings = ReadIndexItems(cff, ref pos);
             var globalSubrs = ReadIndexItems(cff, ref pos);
 
             if (topDictIndex.Count < 1)
@@ -87,11 +125,6 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
 
             var topDict = topDictIndex[0].ToArray();
             var entries = ReadDictEntries(topDict);
-
-            // A font with an Encoding is not CID keyed and is rare enough in a
-            // PDF that it is not worth the risk of moving one.
-            if (HasEntry(entries, OpEncoding))
-                return null;
 
             if (!TryGetOffset(entries, topDict, OpCharStrings, out var charStringsOffset))
                 return null;
@@ -105,30 +138,40 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
 
             var isCid = HasEntry(entries, OpFdArray) && HasEntry(entries, OpFdSelect);
 
-            var charsetBytes = isCid ? BuildIdentityCharset(glyphCount) : ReadCharset(cff, entries, topDict, glyphCount);
-            var fdSelectBytes = isCid ? ReadFdSelect(cff, entries, topDict, glyphCount) : null;
-            var fdForGlyph = isCid ? ParseFdSelect(fdSelectBytes!, glyphCount) : null;
-
-            var privates = new List<PrivateBlock>();
-            List<byte[]>? fontDicts = null;
+            byte[] fdSelect;
+            List<byte[]> fontDicts;
 
             if (isCid)
             {
+                fdSelect = ReadFdSelect(cff, entries, topDict, glyphCount);
                 var fdArrayPos = GetOffset(entries, topDict, OpFdArray);
-                var fdArray = CffIndex.Read(cff, ref fdArrayPos);
-                fontDicts = [];
-
-                for (var i = 0; i < fdArray.Count; i++)
-                {
-                    var fontDict = fdArray[i].ToArray();
-                    fontDicts.Add(fontDict);
-                    privates.Add(ReadPrivate(cff, ReadDictEntries(fontDict), fontDict));
-                }
+                fontDicts = ReadIndexItems(cff, ref fdArrayPos);
             }
             else
             {
-                privates.Add(ReadPrivate(cff, entries, topDict));
+                fdSelect = StaticCffFontBuilder.OneFontDictionary(glyphCount);
+                fontDicts = [PrivateEntry(topDict, entries)];
+                (topDict, strings) = KeyByCid(topDict, entries, strings, glyphCount);
+                entries = ReadDictEntries(topDict);
             }
+
+            // A reader of the font file takes the em from its head table, and one of the bare table from its matrix. A font that
+            // states none, or another em than its file, would change its size.
+            if (!HasEntry(entries, OpFontMatrix) && !fontDicts.Exists(fontDict => HasEntry(ReadDictEntries(fontDict), OpFontMatrix)))
+            {
+                topDict = [.. topDict, .. FontMatrixEntry(unitsPerEm)];
+                entries = ReadDictEntries(topDict);
+            }
+            else if (!isCid && !StatesEm(topDict, unitsPerEm))
+            {
+                return null;
+            }
+
+            var fdForGlyph = ParseFdSelect(fdSelect, glyphCount);
+            var privates = new List<PrivateBlock>();
+
+            foreach (var fontDict in fontDicts)
+                privates.Add(ReadPrivate(cff, ReadDictEntries(fontDict), fontDict));
 
             var keep = new bool[glyphCount];
 
@@ -149,8 +192,13 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             for (var gid = 0; gid < glyphCount && usage.Complete; gid++)
             {
                 if (keep[gid])
-                    usage.Add(charStrings[gid], fdForGlyph is null ? 0 : fdForGlyph[gid]);
+                    usage.Add(charStrings[gid], fdForGlyph[gid]);
             }
+
+            // An accented glyph can name the two glyphs it is drawn from by
+            // their characters, which only the glyph names left behind resolve.
+            if (!isCid && (usage.ComposesGlyphs || !usage.Complete))
+                return null;
 
             var newCharStrings = new List<byte[]>(glyphCount);
 
@@ -171,8 +219,79 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             }
 
             return Write(
-                nameIndex, stringIndex, newGlobalSubrs, topDict, entries,
-                charsetBytes, fdSelectBytes, newCharStrings, fontDicts, privates);
+                nameIndex, WriteIndex(strings), newGlobalSubrs, topDict, entries,
+                StaticCffFontBuilder.IdentityCharset(glyphCount), fdSelect, newCharStrings, fontDicts, privates);
+        }
+
+        /// <summary>The FontMatrix entry of a dictionary for glyphs drawn on an em of the given units; nothing for the em every reader assumes.</summary>
+        internal static byte[] FontMatrixEntry(int unitsPerEm)
+        {
+            if (unitsPerEm == DefaultUnitsPerEm)
+                return [];
+
+            // A real number is written as its characters, two to a byte, and ends in 0xF.
+            const byte zero = 139;
+            var digits = (1.0 / unitsPerEm).ToString("0.############", CultureInfo.InvariantCulture)
+                .Select(c => c == '.' ? 0xA : c - '0')
+                .Append(0xF)
+                .ToArray();
+            byte[] scale = [30, .. digits.Chunk(2).Select(pair => (byte)((pair[0] << 4) | (pair.Length > 1 ? pair[1] : 0xF)))];
+
+            return [.. scale, zero, zero, .. scale, zero, zero, 12, OpFontMatrix - 1200];
+        }
+
+        /// <summary>Whether the matrix of a dictionary draws its glyphs on an em of the given units.</summary>
+        private static bool StatesEm(byte[] topDict, int unitsPerEm) =>
+            CffDict.Parse(topDict, 0, topDict.Length).TryGet(OpFontMatrix, out var matrix)
+            && matrix is [_, _, _, var vertical, ..]
+            && Math.Abs((vertical * unitsPerEm) - 1) < 0.001;
+
+        /// <summary>The font dictionary of a font that has none: the entry for the Private dictionary, taken from its top dictionary.</summary>
+        private static byte[] PrivateEntry(byte[] topDict, List<DictEntry> entries) =>
+            TryGetEntry(entries, OpPrivate, out var entry) ? [.. topDict.AsSpan(entry.Start, entry.End - entry.Start), OpPrivate] : [];
+
+        /// <summary>
+        /// The top dictionary of a font that names its glyphs as that of a CID-keyed font, and the strings it still names, the
+        /// copyright notice among them. The offsets are left out, because <see cref="BuildTopDict"/> states them.
+        /// </summary>
+        /// <remarks>
+        /// The unique ids go because a printer may keep the glyphs of a font under them, and this font is no longer the one they stand for.
+        /// </remarks>
+        private static (byte[] TopDict, List<byte[]> Strings) KeyByCid(
+            byte[] topDict, List<DictEntry> entries, List<byte[]> strings, int glyphCount)
+        {
+            var kept = new List<byte[]>();
+            using var dict = new MemoryStream();
+
+            WriteFixedInt(dict, Keep("Adobe"u8.ToArray()));
+            WriteFixedInt(dict, Keep("Identity"u8.ToArray()));
+            WriteFixedInt(dict, 0);
+            WriteOperator(dict, OpRos);
+
+            foreach (var (op, start, end) in entries)
+            {
+                if (op is OpUniqueId or OpXuid or OpPrivate)
+                    continue;
+
+                if (op is OpVersion or OpNotice or OpFullName or OpFamilyName or OpWeight or OpCopyright or OpPostScript or OpBaseFontName
+                    && ReadOperands(topDict, start, end) is [>= StandardStringCount and var sid])
+                    WriteFixedInt(dict, Keep(strings[(int)sid - StandardStringCount]));
+                else
+                    dict.Write(topDict.AsSpan(start, end - start));
+
+                WriteOperator(dict, op);
+            }
+
+            WriteFixedInt(dict, glyphCount);
+            WriteOperator(dict, OpCidCount);
+
+            return (dict.ToArray(), kept);
+
+            int Keep(byte[] text)
+            {
+                kept.Add(text);
+                return StandardStringCount + kept.Count - 1;
+            }
         }
 
         private static List<byte[]> Blank(IReadOnlyList<byte[]> subrs, IReadOnlySet<int> used)
@@ -300,91 +419,6 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             }
         }
 
-        /// <summary>
-        /// The identity charset: glyph <c>i</c> has CID <c>i</c>, for every glyph the font has.
-        /// </summary>
-        /// <remarks>
-        /// A CID-keyed CFF's own charset is a GID-to-CID map, and in a real font it is not the
-        /// identity - Noto Sans SC sends GID 0 to CID 1, and ranges CIDs from there. This subset keeps
-        /// glyph ids where they are, and the PDF addresses the font by those same ids with
-        /// <c>/CIDToGIDMap /Identity</c>, so the two have to agree or a viewer resolves every CID
-        /// through the wrong table and draws nothing. Copying the original charset across - which is
-        /// what this did at first - happens to work only for a font whose charset already is the
-        /// identity.
-        ///
-        /// Format 0 costs two bytes per glyph, uncompressed and well under the size of the outlines it
-        /// sits beside, so there is nothing to gain from the range-compressed formats here.
-        /// </remarks>
-        private static byte[] BuildIdentityCharset(int glyphCount)
-        {
-            var charset = new byte[1 + ((glyphCount - 1) * 2)];
-
-            // Format 0: a plain list of SIDs, one per glyph after the first.
-            charset[0] = 0;
-
-            for (var gid = 1; gid < glyphCount; gid++)
-            {
-                charset[1 + ((gid - 1) * 2)] = (byte)((gid >> 8) & 0xFF);
-                charset[2 + ((gid - 1) * 2)] = (byte)(gid & 0xFF);
-            }
-
-            return charset;
-        }
-
-        private static byte[]? ReadCharset(
-            byte[] cff, List<DictEntry> entries, byte[] dict, int glyphCount)
-        {
-            if (!TryGetEntry(entries, OpCharset, out var entry))
-                return null;
-
-            var operands = ReadOperands(dict, entry.Start, entry.End);
-
-            if (operands.Count == 0)
-                return null;
-
-            var offset = (int)operands[0];
-
-            // 0, 1 and 2 name the predefined charsets rather than an offset.
-            if (offset is 0 or 1 or 2)
-                return null;
-
-            var format = cff[offset];
-            int length;
-
-            switch (format)
-            {
-                case 0:
-                    length = 1 + ((glyphCount - 1) * 2);
-                    break;
-
-                case 1:
-                case 2:
-                    {
-                        var rangeSize = format == 1 ? 3 : 4;
-                        var covered = 1;
-                        var at = offset + 1;
-
-                        while (covered < glyphCount)
-                        {
-                            var left = format == 1
-                                ? cff[at + 2]
-                                : BinaryPrimitives.ReadUInt16BigEndian(cff.AsSpan(at + 2));
-
-                            covered += left + 1;
-                            at += rangeSize;
-                        }
-
-                        length = at - offset;
-                        break;
-                    }
-
-                default:
-                    throw new InvalidOperationException($"Unknown charset format {format}.");
-            }
-
-            return cff.AsSpan(offset, length).ToArray();
-        }
-
         private static byte[] ReadFdSelect(
             byte[] cff, List<DictEntry> entries, byte[] dict, int glyphCount)
         {
@@ -409,10 +443,10 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             List<byte[]> globalSubrs,
             byte[] topDict,
             List<DictEntry> topEntries,
-            byte[]? charset,
-            byte[]? fdSelect,
+            byte[] charset,
+            byte[] fdSelect,
             List<byte[]> charStrings,
-            List<byte[]>? fontDicts,
+            List<byte[]> fontDicts,
             List<PrivateBlock> privates)
         {
             var globalSubrsIndex = WriteIndex(globalSubrs);
@@ -440,39 +474,26 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             // Every offset below is written at a fixed five bytes, so the
             // dictionaries are the same size whatever the offsets turn out to
             // be and one pass settles the layout.
-            var isCid = fontDicts is not null;
-            var hasTopPrivateBlock = !isCid && privateBytes.Length > 0 && privateBytes[0].Length > 0;
-
             const int headerLength = 4;
 
             // Built with placeholder offsets purely to measure: the operands
             // are a fixed width, so the real one is the same size, and the
             // index around it is measured rather than predicted because its
-            // own offsets shrink to fit what they point at. Preserve the
-            // final layout's nullability too: a predefined charset or absent
-            // top-level Private block keeps its original DICT operand bytes.
-            var placeholderTopDict = BuildTopDict(
-                topDict, topEntries,
-                charset is null ? null : 0,
-                HasEntry(topEntries, OpFdSelect) ? 0 : null,
-                0,
-                isCid ? 0 : null,
-                hasTopPrivateBlock ? (0, 0) : null);
+            // own offsets shrink to fit what they point at.
+            var placeholderTopDict = BuildTopDict(topDict, topEntries, 0, 0, 0, 0);
 
             var topDictIndexLength = WriteIndex([placeholderTopDict]).Length;
 
-            var fdArrayPlaceholder = isCid
-                ? WriteIndex(BuildFontDicts(fontDicts!, privates, null)).Length
-                : 0;
+            var fdArrayPlaceholder = WriteIndex(BuildFontDicts(fontDicts, privates, null)).Length;
 
             var at = headerLength + nameIndex.Length + topDictIndexLength
                      + stringIndex.Length + globalSubrsIndex.Length;
 
             var charsetAt = at;
-            at += charset?.Length ?? 0;
+            at += charset.Length;
 
             var fdSelectAt = at;
-            at += fdSelect?.Length ?? 0;
+            at += fdSelect.Length;
 
             var charStringsAt = at;
             at += charStringsIndex.Length;
@@ -488,18 +509,12 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 at += privateBytes[i].Length;
             }
 
-            var fdArrayIndex = isCid ? WriteIndex(BuildFontDicts(fontDicts!, privates, privateAt)) : [];
+            var fdArrayIndex = WriteIndex(BuildFontDicts(fontDicts, privates, privateAt));
 
-            if (isCid && fdArrayIndex.Length != fdArrayPlaceholder)
+            if (fdArrayIndex.Length != fdArrayPlaceholder)
                 throw new InvalidOperationException("The font dictionaries did not settle to a fixed size.");
 
-            var newTopDict = BuildTopDict(
-                topDict, topEntries,
-                charset is null ? null : charsetAt,
-                fdSelect is null ? null : fdSelectAt,
-                charStringsAt,
-                isCid ? fdArrayAt : null,
-                hasTopPrivateBlock ? (privates[0].DictLength, privateAt[0]) : null);
+            var newTopDict = BuildTopDict(topDict, topEntries, charsetAt, fdSelectAt, charStringsAt, fdArrayAt);
 
             if (newTopDict.Length != placeholderTopDict.Length)
                 throw new InvalidOperationException("The top dictionary did not settle to a fixed size.");
@@ -515,17 +530,10 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             stream.Write(WriteIndex([newTopDict]));
             stream.Write(stringIndex);
             stream.Write(globalSubrsIndex);
-
-            if (charset is not null)
-                stream.Write(charset);
-
-            if (fdSelect is not null)
-                stream.Write(fdSelect);
-
+            stream.Write(charset);
+            stream.Write(fdSelect);
             stream.Write(charStringsIndex);
-
-            if (isCid)
-                stream.Write(fdArrayIndex);
+            stream.Write(fdArrayIndex);
 
             foreach (var block in privateBytes)
                 stream.Write(block);
@@ -564,54 +572,35 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             return result;
         }
 
+        /// <summary>The top dictionary with the entries of <paramref name="topDict"/> that are no offsets, then the offsets of what this file wrote.</summary>
         private static byte[] BuildTopDict(
-            byte[] topDict,
-            List<DictEntry> entries,
-            int? charsetAt,
-            int? fdSelectAt,
-            int charStringsAt,
-            int? fdArrayAt,
-            (int Size, int Offset)? privateAt)
+            byte[] topDict, List<DictEntry> entries, int charsetAt, int fdSelectAt, int charStringsAt, int fdArrayAt)
         {
             using var dict = new MemoryStream();
 
             foreach (var (op, start, end) in entries)
             {
-                switch (op)
-                {
-                    case OpCharset when charsetAt is not null:
-                        WriteFixedInt(dict, charsetAt.Value);
-                        break;
+                // A CID-keyed font has no Encoding.
+                if (op is OpCharset or OpEncoding or OpCharStrings or OpFdArray or OpFdSelect)
+                    continue;
 
-                    case OpCharStrings:
-                        WriteFixedInt(dict, charStringsAt);
-                        break;
-
-                    case OpFdArray when fdArrayAt is not null:
-                        WriteFixedInt(dict, fdArrayAt.Value);
-                        break;
-
-                    case OpFdSelect when fdSelectAt is not null:
-                        WriteFixedInt(dict, fdSelectAt.Value);
-                        break;
-
-                    case OpPrivate when privateAt is not null:
-                        WriteFixedInt(dict, privateAt.Value.Size);
-                        WriteFixedInt(dict, privateAt.Value.Offset);
-                        break;
-
-                    default:
-                        dict.Write(topDict.AsSpan(start, end - start));
-                        break;
-                }
-
+                dict.Write(topDict.AsSpan(start, end - start));
                 WriteOperator(dict, op);
             }
 
+            WriteOffsetEntry(charsetAt, OpCharset);
+            WriteOffsetEntry(charStringsAt, OpCharStrings);
+            WriteOffsetEntry(fdArrayAt, OpFdArray);
+            WriteOffsetEntry(fdSelectAt, OpFdSelect);
+
             return dict.ToArray();
+
+            void WriteOffsetEntry(int offset, int op)
+            {
+                WriteFixedInt(dict, offset);
+                WriteOperator(dict, op);
+            }
         }
-
-
 
         /// <summary>
         /// Writes an integer as the five byte form whatever its value, so a

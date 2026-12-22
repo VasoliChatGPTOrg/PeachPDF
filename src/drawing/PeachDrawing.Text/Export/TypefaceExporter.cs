@@ -19,14 +19,17 @@ namespace PeachDrawing.Text.Export
         /// its own, whose visible shapes are its layers, is given a small outline so that a reader can still select it.
         /// The typeface of a variable font at a location (<see cref="Typeface.WithAxes"/>) is written as a static font: its glyphs have
         /// the location's variations applied and carry no hinting instructions, since a PDF cannot embed a variable font.
-        /// A TrueType font is cut down. A CID-keyed CFF font is cut down to a bare CFF table (<see cref="ExportedFont.Format"/> is
-        /// <see cref="ExportedFontFormat.CompactFontFormat"/>), and any other font with CFF outlines is returned whole, which
-        /// <see cref="ExportedFont.IsSubset"/> reports; the glyphs asked for are not looked at then.
-        /// The exception is a variable font with CFF2 outlines, which is always written afresh, whatever its location, as a static
-        /// font with CFF outlines that holds only the glyphs asked for: each outline is drawn at the location and written as a
-        /// charstring of lines and curves over whole-number coordinates, with no hints and no subroutines, in a CID-keyed CFF font
-        /// (a glyph index is its own CID). A font whose glyphs are in an <c>hvgl</c> table (Apple's hierarchical variable fonts, where
-        /// Apple's HVF library can draw them) is written the same way.
+        /// A TrueType font is cut down to a smaller font file. A font with CFF outlines is cut down to a bare CFF table
+        /// (<see cref="ExportedFont.Format"/> is <see cref="ExportedFontFormat.CompactFontFormat"/>), CID-keyed whether or not the
+        /// font itself is, in which a glyph index is its own CID.
+        /// Such a table has no character map, so with <paramref name="keepCharacterMap"/> a font that is not CID-keyed is returned whole
+        /// instead, which <see cref="ExportedFont.IsSubset"/> reports; the glyphs asked for are not looked at then. So is a font whose
+        /// CFF table cannot be cut down safely.
+        /// A variable font with CFF2 outlines is always written afresh, whatever its location, with static CFF outlines and only the
+        /// glyphs asked for: each outline is drawn at the location and written as a charstring of lines and curves over whole-number
+        /// coordinates, with no hints and no subroutines. It is a bare CFF table too, or an OpenType font around one where it keeps its
+        /// character map. A font whose glyphs are in an <c>hvgl</c> table (Apple's hierarchical variable fonts, where Apple's HVF library
+        /// can draw them) is written the same way.
         /// </remarks>
         /// <param name="typeface">The typeface to cut.</param>
         /// <param name="glyphs">The glyph indices to keep.</param>
@@ -66,39 +69,39 @@ namespace PeachDrawing.Text.Export
             if (isCff2)
             {
                 byte[] cff = StaticCffFontBuilder.Build(face, typeface.Face.Descriptor, wanted.Keys, keepCharacterMap);
-                return new ExportedFont(cff, hasCffOutlines: true, isSubset: true, ExportedFontFormat.OpenType);
+                return new ExportedFont(cff, hasCffOutlines: true, isSubset: true,
+                    keepCharacterMap ? ExportedFontFormat.OpenType : ExportedFontFormat.CompactFontFormat, isCidKeyed: true);
             }
 
             if (face.loca == null)
             {
                 // A CFF1 font keeps its outlines in its CFF table, so the glyf/loca subsetting the
                 // branch below does cannot touch it - which used to mean the whole face went into the
-                // PDF. A CID-keyed CFF can be rewritten to hold only the glyphs asked for, and is
-                // emitted as the bare CFF table that is what a CIDFontType0 descendant is defined to
-                // carry (leaving behind the layout and mapping tables, which in a CJK font are
-                // megabytes a viewer never reads). A plain CFF has to stay inside the OpenType file
-                // that holds its mapping, and anything that cannot be taken apart is embedded whole.
-                byte[]? subsetCff = TrySubsetCff(face, wanted.Keys);
+                // PDF. The table can be rewritten to hold only the glyphs asked for, and is emitted as
+                // the bare CFF table that is what a CIDFontType0 descendant is defined to carry
+                // (leaving behind the layout and mapping tables, which in a CJK font are megabytes a
+                // viewer never reads). Anything that cannot be taken apart is embedded whole.
+                bool isCidKeyed = face.cff is { IsCidKeyed: true };
+                byte[]? subsetCff = isCidKeyed || !keepCharacterMap ? TrySubsetCff(face, wanted.Keys) : null;
                 if (subsetCff is not null)
                 {
-                    return new ExportedFont(subsetCff, hasCffOutlines: true, isSubset: true, ExportedFontFormat.CompactFontFormat);
+                    return new ExportedFont(subsetCff, hasCffOutlines: true, isSubset: true, ExportedFontFormat.CompactFontFormat, isCidKeyed: true);
                 }
 
-                return new ExportedFont(face.FontSource.Bytes, hasCffOutlines: true, isSubset: false, ExportedFontFormat.OpenType);
+                return new ExportedFont(face.FontSource.Bytes, hasCffOutlines: true, isSubset: false, ExportedFontFormat.OpenType, isCidKeyed);
             }
 
             OpenTypeFontface subset = face.CreateFontSubSet(wanted, cidFont: !keepCharacterMap, typeface.Face.Variation);
-            return new ExportedFont(subset.FontSource.Bytes, hasCffOutlines: false, isSubset: true, ExportedFontFormat.OpenType);
+            return new ExportedFont(subset.FontSource.Bytes, hasCffOutlines: false, isSubset: true, ExportedFontFormat.OpenType, isCidKeyed: false);
         }
 
         /// <summary>
-        /// Rewrites a CID-keyed CFF table down to the glyphs a document draws, or returns null when it
-        /// cannot be rewritten safely: not CID-keyed, no CFF table, or a font the subsetter cannot take
-        /// apart.
+        /// Rewrites a CFF table down to the glyphs a document draws, or returns null when it cannot be
+        /// rewritten safely: no CFF table the engine can read, or a font the subsetter cannot take apart.
         /// </summary>
         private static byte[]? TrySubsetCff(OpenTypeFontface face, IEnumerable<int> usedGlyphs)
         {
-            if (face.cff is not { IsCidKeyed: true }
+            if (face.cff is not { IsSupported: true }
                 || !face.TableDictionary.TryGetValue("CFF ", out TableDirectoryEntry? entry)
                 || entry is null)
             {
@@ -114,7 +117,7 @@ namespace PeachDrawing.Text.Export
             var cff = new byte[entry.Length];
             Array.Copy(source, entry.Offset, cff, 0, entry.Length);
 
-            return CffSubsetter.Subset(cff, [.. usedGlyphs]);
+            return CffSubsetter.Subset(cff, [.. usedGlyphs], face.head.unitsPerEm);
         }
     }
 }

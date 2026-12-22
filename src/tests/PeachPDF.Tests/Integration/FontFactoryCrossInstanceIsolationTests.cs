@@ -68,10 +68,10 @@ body {{ font-family: 'SharedFamily'; font-size: 14pt; }}
             // A's font is TrueType (glyf) -> embeds as /FontFile2.
             Assert.Contains("/FontFile2", pdfTextA);
 
-            // B's font is OpenType/CFF -> must embed as /FontFile3 /OpenType, NOT silently reuse A's
+            // B's font is OpenType/CFF -> must embed as /FontFile3 /CIDFontType0C, NOT silently reuse A's
             // /FontFile2 TrueType data (the exact collision this fix closes).
             Assert.Contains("/FontFile3", pdfTextB);
-            Assert.Contains("/OpenType", pdfTextB);
+            Assert.Contains("/CIDFontType0C", pdfTextB);
         }
 
         [Fact]

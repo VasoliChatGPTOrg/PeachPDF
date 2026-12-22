@@ -1,6 +1,7 @@
 using PeachDrawing.Text;
 using PeachDrawing.Text.Export;
 using PeachDrawing.Text.Internal.Fonts.OpenType;
+using PeachDrawing.Text.Outlines;
 using PeachPDF.Tests.TestSupport;
 using System.Text;
 
@@ -74,16 +75,53 @@ namespace PeachDrawing.Text.Tests.PublicApi
         }
 
         [Fact]
-        public void ExportSubset_OfAFontWithCffOutlines_HandsOverTheWholeFont()
+        public void ExportSubset_OfAFontWithCffOutlines_ThatKeepsItsCharacterMap_HandsOverTheWholeFont()
         {
             var face = Face(BundledFonts.Otf);
-            var exported = TypefaceExporter.ExportSubset(face, [GlyphOf(face, 'A')], keepCharacterMap: false);
+            var exported = TypefaceExporter.ExportSubset(face, [GlyphOf(face, 'A')], keepCharacterMap: true);
 
             Assert.True(exported.HasCffOutlines);
             Assert.False(exported.IsSubset);
+            Assert.False(exported.IsCidKeyed); // Source Code Pro names its glyphs, as most fonts with CFF outlines do
             Assert.Equal(File.ReadAllBytes(BundledFonts.Otf), exported.Data.ToArray());
             Assert.Equal(ExportedFontFormat.OpenType, exported.Format);
         }
+
+        [Fact]
+        public void ExportSubset_OfAFontWithCffOutlines_KeepsTheAskedForGlyphsAndDropsTheRest()
+        {
+            var face = Face(BundledFonts.Otf);
+            int[] kept = [.. "Ag\u0416\u0161&".Select(c => (int)GlyphOf(face, c))];
+            var dropped = GlyphOf(face, 'B');
+
+            var exported = TypefaceExporter.ExportSubset(face, kept, keepCharacterMap: false);
+
+            Assert.True(exported.HasCffOutlines);
+            Assert.True(exported.IsSubset);
+            Assert.True(exported.IsCidKeyed);
+            Assert.Equal(ExportedFontFormat.CompactFontFormat, exported.Format);
+            Assert.True(exported.Data.Length < File.ReadAllBytes(BundledFonts.Otf).Length / 5, $"{exported.Data.Length} bytes");
+
+            // The glyphs keep their indices, and what they draw is what the font draws, subroutines and all.
+            var subset = new CffTable(exported.Data.ToArray(), tableStart: 0);
+            Assert.True(subset.IsSupported);
+            Assert.True(subset.IsCidKeyed);
+            foreach (int glyph in kept)
+            {
+                Assert.True(face.TryGetOutline((ushort)glyph, out var expected));
+                Assert.True(Type2CharstringInterpreter.TryGetGlyphOutline(subset, glyph, out var actual));
+                Assert.Equal(Points(expected), Points(actual));
+            }
+
+            Assert.Equal([14], subset.CharStrings[dropped].ToArray()); // endchar and nothing else
+        }
+
+        private static OutlinePoint[] Points(GlyphOutline outline) =>
+        [
+            .. outline.Contours.SelectMany(contour => contour.Segments
+                .SelectMany(segment => segment.IsCubic ? new[] { segment.Control1, segment.Control2, segment.End } : [segment.End])
+                .Prepend(contour.Start)),
+        ];
 
         [Fact]
         public void ExportSubset_OfCidKeyedCff_RewritesAndReturnsTheCffTable()
@@ -95,6 +133,7 @@ namespace PeachDrawing.Text.Tests.PublicApi
 
             Assert.True(exported.HasCffOutlines);
             Assert.True(exported.IsSubset);
+            Assert.True(exported.IsCidKeyed);
             Assert.True(subset.IsCidKeyed);
             Assert.True(subset.IsSupported);
             Assert.Equal(ExportedFontFormat.CompactFontFormat, exported.Format);

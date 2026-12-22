@@ -9,9 +9,9 @@ namespace PeachDrawing.Text.Tests.Fonts
 {
     /// <summary>
     /// Embedding a variable font with CFF2 outlines: a PDF cannot embed CFF2, so <see cref="TypefaceExporter.ExportSubset"/> writes the
-    /// glyphs at the typeface's location as a static OpenType font with CFF outlines. The tests read the exported file's tables directly
-    /// (an embedded subset has no name to find it by) and read its outlines back with the engine's own CFF reader and, for one test, load
-    /// the file as a font.
+    /// glyphs at the typeface's location as a static font with CFF outlines: an OpenType font where it keeps its character map, as in
+    /// most of these tests, and otherwise only the CFF table. The tests read the exported file's tables directly (an embedded subset has
+    /// no name to find it by) and read its outlines back with the engine's own CFF reader and, for one test, load the file as a font.
     /// </summary>
     public class Cff2ExportTests
     {
@@ -57,7 +57,7 @@ namespace PeachDrawing.Text.Tests.Fonts
             public CffTable Cff => new(Bytes, Tables["CFF "].Offset);
         }
 
-        private static ExportedFont Export(Typeface typeface, IEnumerable<int> glyphs, bool keepCharacterMap = false) =>
+        private static ExportedFont Export(Typeface typeface, IEnumerable<int> glyphs, bool keepCharacterMap = true) =>
             TypefaceExporter.ExportSubset(typeface, glyphs, keepCharacterMap);
 
         [Fact]
@@ -70,13 +70,14 @@ namespace PeachDrawing.Text.Tests.Fonts
 
             Assert.True(exported.HasCffOutlines);
             Assert.True(exported.IsSubset);
+            Assert.Equal(ExportedFontFormat.OpenType, exported.Format);
             Assert.Equal("OTTO", Encoding.ASCII.GetString(file.Bytes, 0, 4));
-            foreach (var kept in new[] { "CFF ", "head", "hhea", "hmtx", "maxp", "OS/2", "name", "post" })
+            foreach (var kept in new[] { "CFF ", "cmap", "head", "hhea", "hmtx", "maxp", "OS/2", "name", "post" })
             {
                 Assert.Contains(kept, file.Tables.Keys);
             }
 
-            foreach (var dropped in new[] { "CFF2", "fvar", "avar", "HVAR", "STAT", "glyf", "loca", "cmap" })
+            foreach (var dropped in new[] { "CFF2", "fvar", "avar", "HVAR", "STAT", "glyf", "loca" })
             {
                 Assert.DoesNotContain(dropped, file.Tables.Keys);
             }
@@ -95,15 +96,24 @@ namespace PeachDrawing.Text.Tests.Fonts
         }
 
         [Fact]
-        public void TheCharacterMap_IsKeptWhenAsked()
+        public void WithoutTheCharacterMap_OnlyTheCffTableIsWritten()
         {
             var instance = Load().WithAxes([new AxisSetting("wght", 800)]);
 
-            var without = new SfntFile(Export(instance, [GlyphOf('A')], keepCharacterMap: false).Data.ToArray());
+            var without = Export(instance, [GlyphOf('A')], keepCharacterMap: false);
             var with = new SfntFile(Export(instance, [GlyphOf('A')], keepCharacterMap: true).Data.ToArray());
 
-            Assert.DoesNotContain("cmap", without.Tables.Keys);
-            Assert.Contains("cmap", with.Tables.Keys);
+            // A PDF finds the glyphs by their indices and has its own widths, so the table alone is the font program it wants.
+            Assert.Equal(ExportedFontFormat.CompactFontFormat, without.Format);
+            Assert.True(without.HasCffOutlines);
+            Assert.True(without.IsSubset);
+            Assert.True(without.IsCidKeyed);
+            var (offset, length) = with.Tables["CFF "];
+            Assert.Equal(with.Bytes.AsSpan(offset, length).ToArray(), without.Data.ToArray());
+
+            // Nothing else says how large the glyphs are: 50 -60 505 700 FontBBox, the box of the head table. Poppler, for one, takes
+            // from it whether to put a glyph on whole pixels.
+            Assert.True(without.Data.Span.IndexOf((ReadOnlySpan<byte>)[189, 79, 248, 141, 249, 80, 5]) >= 0);
         }
 
         [Fact]

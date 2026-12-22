@@ -42,6 +42,7 @@ PeachDrawing.Text.Compression.BrotliDecompression : static class
   method static Void SetDecompressor(Func<Stream, Stream> decompressor)
 PeachDrawing.Text.Export.ExportedFont : sealed class
   property Boolean HasCffOutlines { get; }
+  property Boolean IsCidKeyed { get; }
   property Boolean IsSubset { get; }
   property ExportedFontFormat Format { get; }
   property ReadOnlyMemory<Byte> Data { get; }

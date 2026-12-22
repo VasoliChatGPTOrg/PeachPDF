@@ -1,0 +1,3 @@
+# An `.otf` font is embedded with only the glyphs a document uses
+
+Before, a font with CFF outlines went into the PDF whole unless it was CID-keyed. Now every such font is cut down, so a document that uses one is smaller, often by a few hundred kilobytes for each face, and a PDF/A-1 file may use them. The pages look the same. `TypefaceExporter.ExportSubset` with `keepCharacterMap: false` returns a bare CFF table for these fonts (`Format` is `CompactFontFormat`), and also for a font with CFF2 outlines, where it used to return an OpenType file. The new `ExportedFont.IsCidKeyed` says whether a reader finds the glyphs by CID. With `keepCharacterMap: true` nothing changed.
