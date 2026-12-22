@@ -128,6 +128,16 @@ namespace PeachDrawing.Core.Tests.Paint
         }
 
         [Fact]
+        public void BoldSynthesis_CountsALetterWithItsAccentOnce()
+        {
+            // No font has a "q" with an accent, so the accent is a glyph of its own. The two are one character nevertheless, and are widened as one.
+            const string text = "aq\u0301b";
+            Assert.Equal(4, Shaper.Shape(Face, text, ShapeSettings.Default).Glyphs.Count);
+
+            Assert.Equal(Measure(text).Width + 3 * Size * TextMeasurement.BoldEmphasis, Measure(text, SyntheticStyle.Bold).Width, 9);
+        }
+
+        [Fact]
         public void BoldSynthesis_DoesNotCountLineFeedsOrCarriageReturns()
         {
             // Two characters survive: the line feed and the carriage return are not measured.

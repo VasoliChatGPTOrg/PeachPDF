@@ -29,6 +29,7 @@ namespace PeachDrawing.Text.Shaping
     /// <param name="LigatureComponentClusterStarts">For a ligature, the cluster start of each of its components in order, which is what tells a later mark which component it belongs to; otherwise <see langword="null"/>.</param>
     /// <param name="AttachedToIndex">For a mark that positioning attached to another glyph, the index of that glyph in the run; otherwise <see langword="null"/>. It is not kept on a run shaped for display in reverse order, where every glyph's offset already accounts for the reversal.</param>
     /// <param name="IsHiddenIgnorable">Whether the glyph stands for a character that is invisible by definition and that the font draws nothing for: any variation selector, and another default-ignorable character (a joiner, a bidi control) the font has no glyph of its own for. Such a glyph takes part in substitution and positioning, so a lookup that matches on it still sees it, and is removed from the run at the end. A font that does map such a character keeps its glyph, which is drawn.</param>
+    /// <param name="EndsUnit">Whether this is the last glyph, in the order they are drawn, of a typographic character unit (CSS Text 3: what a reader takes for one character, such as a letter with its accents). Letter spacing goes after such a glyph only, so that a mark with a glyph of its own stays on its letter.</param>
     public readonly record struct PlacedGlyph(
         int GlyphIndex,
         int ClusterStart,
@@ -39,5 +40,6 @@ namespace PeachDrawing.Text.Shaping
         double YOffset = 0,
         int[]? LigatureComponentClusterStarts = null,
         int? AttachedToIndex = null,
-        bool IsHiddenIgnorable = false);
+        bool IsHiddenIgnorable = false,
+        bool EndsUnit = true);
 }

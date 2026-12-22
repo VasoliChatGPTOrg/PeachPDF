@@ -2085,19 +2085,18 @@ namespace PeachBrackets.Html.Dom
                     if (font.HasVerticalMetrics)
                     {
                         width = 0;
-                        foreach (var rune in text.EnumerateRunes())
-                            width += font.GetVerticalAdvance(rune) + styleSource.ActualLetterSpacing;
+                        foreach (var character in UprightRunCharacters(text))
+                            width += font.GetVerticalAdvance(Rune.GetRuneAt(character, 0)) + styleSource.ActualLetterSpacing;
                     }
                     else
                     {
-                        // A plain rune count, not MeasureUprightRunCharacters: the per-character advance
+                        // A plain count, not MeasureUprightRunCharacters: the per-character advance
                         // here is a flat font.Height step, independent of each character's own measured
                         // size, so running every character through real glyph shaping here just to
                         // discard the result would be pure waste - MeasureUprightRunCharacters stays
                         // reserved for PaintUprightVerticalRun, which does need each character's own
                         // width for centering.
-                        var runeCount = text.EnumerateRunes().Count();
-                        width = runeCount * (font.Height + styleSource.ActualLetterSpacing);
+                        width = UprightRunCharacters(text).Count() * (font.Height + styleSource.ActualLetterSpacing);
                     }
 
                     // The cross-axis (column-thickness) reservation has to come from this same resolved
@@ -2136,7 +2135,7 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Measures each codepoint of an upright vertical-writing-mode run individually - the single
+        /// Measures each character of an upright vertical-writing-mode run individually, each being what a reader takes for one, such as a letter with its accents - the single
         /// shared basis both this file's own <see cref="NaturalWordSize"/> and
         /// <see cref="Paint.FragmentPainter.PaintUprightVerticalRun">FragmentPainter.PaintUprightVerticalRun</see>
         /// iterate to agree on the run's character sequence and count. The down-the-column *advance*
@@ -2147,10 +2146,17 @@ namespace PeachBrackets.Html.Dom
         internal static IEnumerable<(string Text, Rune Rune, Size Size)> MeasureUprightRunCharacters(
             Canvas g, string text, Font font, ShapeSettings? features)
         {
-            foreach (var rune in text.EnumerateRunes())
+            foreach (var character in UprightRunCharacters(text))
+                yield return (character, Rune.GetRuneAt(character, 0), g.MeasureString(character, font, features));
+        }
+
+        /// <summary>The characters an upright run stacks down the column (typographic character units, CSS Writing Modes 4 section 5.1): a combining mark has no cell of its own, it is drawn on its letter.</summary>
+        private static IEnumerable<string> UprightRunCharacters(string text)
+        {
+            for (int index = 0, length; index < text.Length; index += length)
             {
-                var charText = rune.ToString();
-                yield return (charText, rune, g.MeasureString(charText, font, features));
+                length = StringInfo.GetNextTextElementLength(text, index);
+                yield return text.Substring(index, length);
             }
         }
 

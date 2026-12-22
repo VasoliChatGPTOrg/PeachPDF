@@ -569,6 +569,12 @@ namespace PeachBrackets.Html.Dom
             DerivedStyle.ActualFontForCodepoint(codepoint, sizeScale, presentation);
 
         /// <summary>
+        /// The font this box uses for the character at a place of <paramref name="text"/> with its combining marks, and how much of the text it draws. See
+        /// <see cref="DerivedStyle.ActualFontAt"/>.
+        /// </summary>
+        public (Font Font, int Length) ActualFontAt(string text, int index, double sizeScale = 1.0) => DerivedStyle.ActualFontAt(text, index, sizeScale);
+
+        /// <summary>
         /// The font the collapsible space between words is measured and drawn in: <see cref="ActualFont"/>,
         /// unless a family in the stack carries an explicit <c>unicode-range</c> - then U+0020 is resolved like
         /// any other character, so a face whose range excludes it does not supply the gap.

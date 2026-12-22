@@ -66,6 +66,29 @@ public class TextTests
     }
 
     [Fact]
+    public async Task Letter_spacing_goes_after_a_letter_and_its_accent_not_between_them()
+    {
+        // No font has a "q" with an accent, so the accent is a glyph of its own. It is not moved off its letter, and the next letter is moved once.
+        const string text = "q\u0301q";
+        using var plain = await Scene.WithFontAsync();
+        using var spaced = await Scene.WithFontAsync();
+        Assert.Equal(2, plain.Canvas.CountShapedGlyphs(text, SourceSans(plain)));
+
+        plain.Canvas.DrawString(text, SourceSans(plain), PaintColor.FromArgb(255, 0, 0, 0), new PaintPoint(5, 5), new Core.Size(40, 30));
+        spaced.Canvas.DrawString(text, SourceSans(spaced), PaintColor.FromArgb(255, 0, 0, 0), new PaintPoint(5, 5), new Core.Size(70, 30), letterSpacing: 30);
+
+        var width = (int)Math.Ceiling(plain.Canvas.MeasureString("q", SourceSans(plain)).Width);
+        for (var y = 0; y < 50; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                Assert.Equal(plain.Px(5 + x, y), spaced.Px(5 + x, y));
+                Assert.Equal(plain.Px(5 + width + x, y).A > 0, spaced.Px(5 + width + 30 + x, y).A > 0);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Glyphs_can_be_drawn_by_index()
     {
         using var scene = await Scene.WithFontAsync();

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -126,6 +127,17 @@ namespace PeachDrawing.Text.Internal.Text
             // than risk mismatched substitutions.
             if (descriptor.FontFace.cmap.symbol)
                 return glyphs;
+
+            if (ComposeMarks(descriptor, text, glyphs) is { } composed)
+            {
+                // The settings state something for each character of the text; the marks that are part of a letter's glyph now have no glyph to state it for.
+                features = features with
+                {
+                    JoiningForms = Without(features.JoiningForms, composed),
+                    UseCategories = Without(features.UseCategories, composed),
+                    KhmerCategories = Without(features.KhmerCategories, composed),
+                };
+            }
 
             GsubTable? gsub = descriptor.SubstitutionTable;
             if (gsub is null)
@@ -334,6 +346,57 @@ namespace PeachDrawing.Text.Internal.Text
 
             return result;
         }
+
+        /// <summary>
+        /// Draws a letter and the marks after it with the glyph the font has for the one character they are canonically equivalent to, as HarfBuzz's normalization does before it
+        /// substitutes anything. A font with accented letters and no separate accents has no other way to draw them, and in a font with both the accented letter is the better one.
+        /// </summary>
+        /// <returns>The places, in the list as it was, of the marks that are part of a letter's glyph now, or <see langword="null"/> for none.</returns>
+        private static List<int>? ComposeMarks(OpenTypeDescriptor descriptor, string text, List<PlacedGlyph> glyphs)
+        {
+            if (!text.AsSpan().ContainsAnyInRange('\u0300', '\uFFFF'))
+                return null;
+
+            List<int>? composed = null;
+            Span<Rune> sequence = stackalloc Rune[CanonicalComposition.LongestSequence];
+            Span<bool> taken = stackalloc bool[CanonicalComposition.LongestSequence];
+            for (int i = 0, source = 0; i < glyphs.Count; i++, source++)
+            {
+                var count = 0;
+                while (count < sequence.Length && i + count < glyphs.Count
+                    && Rune.TryGetRuneAt(text, glyphs[i + count].ClusterStart, out var rune) && (count == 0 || CanonicalComposition.Extends(rune)))
+                {
+                    sequence[count++] = rune;
+                }
+
+                if (count < 2)
+                    continue;
+
+                var character = CanonicalComposition.Compose(sequence[..count], descriptor.HasGlyph, taken);
+                var letter = i;
+                glyphs[letter] = glyphs[letter] with { GlyphIndex = character == sequence[0] ? glyphs[letter].GlyphIndex : descriptor.CharCodeToGlyphIndex(character) };
+                for (var mark = 1; mark < count; mark++)
+                {
+                    source++;
+                    if (!taken[mark])
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    // The text of the mark goes to the glyph before it, which is another mark when only one after it composes, so that the clusters still follow each other through the whole text.
+                    glyphs[i] = glyphs[i] with { ClusterLength = glyphs[i].ClusterLength + glyphs[i + 1].ClusterLength };
+                    glyphs.RemoveAt(i + 1);
+                    (composed ??= []).Add(source);
+                }
+            }
+
+            return composed;
+        }
+
+        /// <summary>The values that state something for each character, without those of the characters at <paramref name="places"/>.</summary>
+        private static List<T>? Without<T>(IReadOnlyList<T>? values, List<int> places) =>
+            values is null ? null : [.. values.Where((_, place) => !places.Contains(place))];
 
         // An array, not the sorted collection it is built in: this is enumerated once per shaped word, and enumerating a
         // SortedDictionary allocates its enumerator and the stack behind it every time. The factory is static for the same

@@ -217,9 +217,10 @@ namespace PeachDrawing.Text.Layout
     /// <param name="WordSpacing">Extra distance after every space and no-break space, in layout units (CSS <c>word-spacing</c>); zero for none. Both spacings must be finite.</param>
     /// <param name="Fallback">
     /// What to ask for a typeface when <paramref name="Typeface"/> has no glyph for a character (see <see cref="FontSet.CreateFallback"/>), or
-    /// <see langword="null"/> to draw the missing-glyph shape. It is asked once for each user-perceived character the face cannot draw, with
+    /// <see langword="null"/> to draw the missing-glyph shape. It is asked for each user-perceived character the face cannot draw, with
     /// that character's first code point, and answers <see langword="null"/> when it has nothing better; the character and the marks that follow
-    /// it are then set in the typeface it returns, at the run's size. Runs are equal only when their fallbacks are the same delegate, and text in
+    /// it are then set in the typeface it returns, at the run's size. For a letter whose accents the face or the answer lacks, it is also asked with the
+    /// code point of the accented letter, where Unicode has one, and with those of the accents. Runs are equal only when their fallbacks are the same delegate, and text in
     /// runs that differ is shaped and broken separately, so a caller that sets a fallback on many runs should make it once and share it.
     /// </param>
     public readonly record struct RunStyle(Typeface Typeface, double Size, ShapeSettings? Shape = null, Func<System.Text.Rune, Typeface?>? Fallback = null,

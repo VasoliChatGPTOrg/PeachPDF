@@ -285,6 +285,7 @@
     <Compile Include="..\PeachPDF.Tests\TestSupport\SfntByteBuilder.cs" Link="TestSupport\SfntByteBuilder.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticFontTables.cs" Link="TestSupport\SyntheticFontTables.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticUvsFont.cs" Link="TestSupport\SyntheticUvsFont.cs" />
+    <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticCharacterMap.cs" Link="TestSupport\SyntheticCharacterMap.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticFontCollection.cs" Link="TestSupport\SyntheticFontCollection.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\AllocationProbe.cs" Link="TestSupport\AllocationProbe.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\TempDirectory.cs" Link="TestSupport\TempDirectory.cs" />

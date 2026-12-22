@@ -30,7 +30,7 @@ public sealed partial class SkiaCanvas
     public override int CountShapedGlyphs(string str, Font font, ShapeSettings? features = null)
     {
         Guard();
-        return font is NativeSkiaFont native ? native.CountClusters(str) : Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).Glyphs.Count;
+        return font is NativeSkiaFont native ? native.CountClusters(str) : Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).UnitCount;
     }
 
     /// <inheritdoc />
@@ -174,7 +174,7 @@ public sealed partial class SkiaCanvas
                 run.Add(outline, gx, gy, scale, skew);
             }
 
-            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing;
+            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
         }
 
         run.Fill(this, font, color);

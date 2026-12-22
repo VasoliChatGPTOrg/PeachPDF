@@ -477,8 +477,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static string GetFirstLetter(CssBox cssBox)
         {
-            var text = GetElementText(cssBox);
-            return text.Length > 0 ? text[0].ToString() : string.Empty;
+            return System.Globalization.StringInfo.GetNextTextElement(GetElementText(cssBox));
         }
 
         /// <summary>

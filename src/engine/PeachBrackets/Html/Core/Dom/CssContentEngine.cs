@@ -1086,7 +1086,7 @@ namespace PeachBrackets.Html.Dom
         private static string? ExtractFirstLetter(CssBox cssBox)
         {
             var text = ExtractText(cssBox);
-            return string.IsNullOrEmpty(text) ? null : text.Substring(0, 1);
+            return string.IsNullOrEmpty(text) ? null : System.Globalization.StringInfo.GetNextTextElement(text);
         }
 
         private static string? GetTextContent(CssBox box, bool excludePseudoElements)

@@ -71,6 +71,19 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
+        public async Task AccentsWrittenAfterTheLetter_AreIncludedInFirstLetterUnit()
+        {
+            // CSS Pseudo-Elements 4 section 3.2: the first letter is a typographic letter unit, which has the combining marks after it.
+            var (root, _) = await BuildAndLayout(Wrap(
+                "<style>p::first-letter { color: rgb(255,0,0) }</style>" +
+                "<p id='p'>“S\u030Cuma” i more</p>"));
+            var p = FindById(root, "p")!;
+
+            Assert.Equal("“S\u030C", p.Boxes.Single(x => x.IsFirstLetterPseudoElement).Text);
+            Assert.Equal("uma” i more", p.Boxes.Single(x => !x.IsFirstLetterPseudoElement && x.Text != null).Text);
+        }
+
+        [Fact]
         public async Task Idempotent_DoesNotDoubleSplitOnReprocessing()
         {
             var (root, _) = await BuildAndLayout(Wrap(

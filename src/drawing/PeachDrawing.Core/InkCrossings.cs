@@ -65,7 +65,7 @@ namespace PeachDrawing.Core
                         spans.Add(new InkSpan(glyphX + crossings[0].Start * scale, glyphX + crossings[^1].End * scale));
                 }
 
-                penX += (typeface.GetAdvance((ushort)glyphId) + glyph.XAdvanceDelta) * scale + letterSpacing;
+                penX += (typeface.GetAdvance((ushort)glyphId) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
             }
 
             return sawOutline ? MergeSpans(spans) : null;

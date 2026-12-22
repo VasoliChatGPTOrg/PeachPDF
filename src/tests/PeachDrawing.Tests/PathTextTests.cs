@@ -151,6 +151,19 @@ namespace PeachDrawing.Tests
         }
 
         [Fact]
+        public void Layout_LetterSpacing_GoesAfterALetterAndItsAccent_NotBetweenThem()
+        {
+            var (canvas, path) = LinePath(0, 100, 190, 100);
+            using var _ = canvas;
+            var measure = new PathMeasure(path);
+
+            var tight = PathText.Layout(Face, Size, "aq\u0301b", measure);
+            var loose = PathText.Layout(Face, Size, "aq\u0301b", measure, new PathTextOptions(LetterSpacing: 3));
+
+            Assert.Equal([3, 0, 3, 3], loose.Zip(tight, (after, before) => Math.Round(after.Advance - before.Advance, 3)));
+        }
+
+        [Fact]
         public void Layout_EmptyTextOrPath_HasNoGlyphs()
         {
             var (canvas, path) = LinePath(0, 0, 100, 0);

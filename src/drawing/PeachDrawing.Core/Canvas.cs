@@ -751,11 +751,12 @@ namespace PeachDrawing.Core
         public abstract Size MeasureString(string str, Font font, ShapeSettings? features = null);
 
         /// <summary>
-        /// The number of glyphs <paramref name="str"/> shapes into once GSUB substitution is applied -
+        /// The number of glyphs <paramref name="str"/> shapes into once GSUB substitution is applied, a letter
+        /// and its marks counted as one (<see cref="PeachDrawing.Text.Shaping.GlyphRun.UnitCount"/>) -
         /// always &lt;= <paramref name="str"/>'s character count, less whenever a ligature merges more
         /// than one character into a single glyph (single substitution never changes the count). Used
-        /// to size the per-glyph <c>letter-spacing</c> gap count a word's box must reserve (the PDF
-        /// <c>Tc</c> operator adds one gap per glyph actually shown, not per source character), so it
+        /// to size the <c>letter-spacing</c> gap count a word's box must reserve (one gap goes after each
+        /// such glyph, not after each source character), so it
         /// stays in sync with what <see cref="DrawString(string, Font, PaintColor, PaintPoint, Size, double, FontPalette?, ShapeSettings?)"/>
         /// paints for the same text/font/<paramref name="features"/>.
         /// </summary>

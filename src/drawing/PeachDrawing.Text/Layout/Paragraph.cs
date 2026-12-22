@@ -230,8 +230,7 @@ namespace PeachDrawing.Text.Layout
                     // face is asked for them: a stand-in would only change the line's height and cut the shaping around it.
                     if (!IsLineTerminator(Text[i]) && !IsBoxAt(i) && !Rune.IsWhiteSpace(first) && !Rune.IsControl(first)
                         && Rune.GetUnicodeCategory(first) != System.Globalization.UnicodeCategory.Format
-                        && !style.Typeface.TryMapRune(first, out _)
-                        && fallback(first) is { } face)
+                        && StandInFor(Text.AsSpan(i, next - i), style.Typeface, fallback) is { } face)
                     {
                         faces ??= new Typeface?[Text.Length];
                         for (int k = i; k < next; k++)
@@ -245,6 +244,48 @@ namespace PeachDrawing.Text.Layout
             }
 
             return faces;
+        }
+
+        /// <summary>
+        /// The typeface to set a character in that <paramref name="own"/> cannot draw with all its marks, or <see langword="null"/> to leave it there. The fallback is asked with the
+        /// character's first code point if that is what the face lacks; when its answer cannot draw the marks either, or only they are missing, with the accented letter as one
+        /// character and with the marks, because a face that has those has the letter too as a rule.
+        /// </summary>
+        private static Typeface? StandInFor(ReadOnlySpan<char> cluster, Typeface own, Func<Rune, Typeface?> fallback)
+        {
+            if (CanDraw(own, cluster))
+            {
+                return null;
+            }
+
+            Rune.DecodeFromUtf16(cluster, out var first, out int length);
+            Typeface? ofFirst = null;
+            if (!own.TryMapRune(first, out _))
+            {
+                ofFirst = fallback(first);
+                if (ofFirst is null || CanDraw(ofFirst, cluster))
+                {
+                    return ofFirst;
+                }
+            }
+
+            var composed = CombiningSequences.Compose(cluster);
+            if (composed != first && fallback(composed) is { } ofComposed && CanDraw(ofComposed, cluster))
+            {
+                return ofComposed;
+            }
+
+            foreach (var mark in cluster[length..].EnumerateRunes())
+            {
+                if (!DefaultIgnorables.Contains(mark.Value) && fallback(mark) is { } ofMark && CanDraw(ofMark, cluster))
+                {
+                    return ofMark;
+                }
+            }
+
+            return ofFirst;
+
+            static bool CanDraw(Typeface face, ReadOnlySpan<char> characters) => CombiningSequences.IsSupported(characters, rune => face.TryMapRune(rune, out _));
         }
 
         private Atom[] BuildAtoms()

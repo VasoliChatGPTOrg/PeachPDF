@@ -22,7 +22,7 @@ namespace PeachDrawing.Core
         public const double ItalicSkewAngleSinus = 0.34202014332566873304409961468226; // = sin(20 degrees)
 
         /// <summary>
-        /// The fraction of the em size a line widens by, per character, to simulate bold on a face with no
+        /// The fraction of the em size a line widens by, per glyph (a letter and its marks count as one), to simulate bold on a face with no
         /// real bold of its own (the 2% figure XPS 1.0's own documentation gives for the same synthesis).
         /// </summary>
         public const double BoldEmphasis = 0.02;
@@ -40,7 +40,7 @@ namespace PeachDrawing.Core
 
             Debug.Assert(metrics.CellAscent > 0);
 
-            int adjustedLength;
+            int units;
             var height = singleLineHeight;
             int maxWidth;
 
@@ -48,12 +48,11 @@ namespace PeachDrawing.Core
             {
                 // The whole of a word, which is what nearly every call is: nothing to drop, remap or split, so the text
                 // shaped is the text given. None of the builder, per-character strings and closure the general path needs.
-                maxWidth = ShapedWidth(typeface, text, features);
-                adjustedLength = text.Length;
+                (maxWidth, units) = MeasureShaped(typeface, text, features);
             }
             else
             {
-                (maxWidth, adjustedLength, height) = MeasureLines(text, typeface, features, singleLineHeight, lineGapHeight);
+                (maxWidth, units, height) = MeasureLines(text, typeface, features, singleLineHeight, lineGapHeight);
             }
 
             result.Width = maxWidth * size / metrics.UnitsPerEm;
@@ -62,9 +61,9 @@ namespace PeachDrawing.Core
             // Adjust bold simulation.
             if ((synthesis & SyntheticStyle.Bold) == SyntheticStyle.Bold)
             {
-                // Add 2% of the em-size for each character.
+                // Add 2% of the em-size for each character, once for a letter with its marks, as they are drawn.
                 // Unsure how to deal with white space. Currently count as regular character.
-                result.Width += adjustedLength * size * BoldEmphasis;
+                result.Width += units * size * BoldEmphasis;
             }
 
             return result;
@@ -85,13 +84,14 @@ namespace PeachDrawing.Core
         }
 
         /// <summary>
-        /// The width of <paramref name="text"/> shaped as one run, in font design units. GPOS's <c>XAdvanceDelta</c> (kerning)
+        /// The width of <paramref name="text"/> shaped as one run, in font design units, and the number of characters it is drawn as. GPOS's <c>XAdvanceDelta</c> (kerning)
         /// is folded in here, not just applied at paint time - line-breaking, text-align and justification all key off this
         /// value, and it must agree with what a backend's own glyph painter actually paints.
         /// </summary>
-        private static int ShapedWidth(Typeface typeface, string text, ShapeSettings features)
+        private static (int Width, int Units) MeasureShaped(Typeface typeface, string text, ShapeSettings features)
         {
-            var glyphs = Shaper.Shape(typeface, text, features).Glyphs;
+            var run = Shaper.Shape(typeface, text, features);
+            var glyphs = run.Glyphs;
             var width = 0;
 
             for (var i = 0; i < glyphs.Count; i++)
@@ -100,14 +100,14 @@ namespace PeachDrawing.Core
                 width += (int)Math.Round(typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta);
             }
 
-            return width;
+            return (width, run.UnitCount);
         }
 
         /// <summary>Measures text that holds line feeds, tabs or other characters needing handling, one line at a time.</summary>
-        private static (int MaxWidth, int AdjustedLength, double Height) MeasureLines(
+        private static (int MaxWidth, int Units, double Height) MeasureLines(
             string text, Typeface typeface, ShapeSettings features, double singleLineHeight, double lineGapHeight)
         {
-            int adjustedLength = 0;
+            int units = 0;
             var height = singleLineHeight;
             int maxWidth = 0;
             int width = 0;
@@ -126,7 +126,8 @@ namespace PeachDrawing.Core
                 // GPOS's XAdvanceDelta (kerning) must be folded into the measured width here, not
                 // just applied at paint time - line-breaking/text-align/justification all key off
                 // this value, and must agree with what a backend's own glyph painter actually paints.
-                width = ShapedWidth(typeface, lineText.ToString(), features);
+                (width, var lineUnits) = MeasureShaped(typeface, lineText.ToString(), features);
+                units += lineUnits;
                 lineText.Clear();
             }
 
@@ -141,12 +142,10 @@ namespace PeachDrawing.Core
                 }
 
                 int value = rune.Value;
-                adjustedLength++;
 
                 // Handle line feed ( \n)
                 if (value == 10)
                 {
-                    adjustedLength--;
                     pendingNewlineBreak = true;
 
                     continue;
@@ -162,18 +161,14 @@ namespace PeachDrawing.Core
                 // A carriage return is part of a line break the caller has already handled. Any other control character is measured as the
                 // glyph it is drawn with (the font's missing-glyph shape): it must be visible, so it takes room.
                 if (value == 13)
-                {
-                    adjustedLength--;
-
                     continue;
-                }
 
                 lineText.Append(rune);
             }
             FlushLine();
             maxWidth = Math.Max(maxWidth, width);
 
-            return (maxWidth, adjustedLength, height);
+            return (maxWidth, units, height);
         }
     }
 }

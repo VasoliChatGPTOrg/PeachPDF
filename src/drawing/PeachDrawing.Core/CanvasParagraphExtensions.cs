@@ -99,7 +99,7 @@ namespace PeachDrawing.Core
                 }
 
                 penX += advance is null
-                    ? (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing
+                    ? (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0)
                     : advance(i);
             }
 

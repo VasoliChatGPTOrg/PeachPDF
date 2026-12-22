@@ -92,7 +92,7 @@ namespace PeachDrawing
                     }
                 }
 
-                penX += (typeface.GetAdvance((ushort)glyphId) + glyph.XAdvanceDelta) * scale + letterSpacing;
+                penX += (typeface.GetAdvance((ushort)glyphId) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
             }
 
             // No geometry at all means the font produced no outlines (a CID-keyed CFF or bitmap font) -

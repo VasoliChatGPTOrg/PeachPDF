@@ -4,6 +4,7 @@ using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Fragments;
 using PeachBrackets.Html.Utils;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace PeachBrackets.Html.Paint
@@ -434,25 +435,26 @@ namespace PeachBrackets.Html.Paint
             // it's shortened; only how much of it is drawn does.
             var anchorF = Forward(TrailingEdge(wf.Rect, isVertical, isRtl), isRtl);
 
-            // Rune (not raw char) boundaries - growing the candidate one char at a time can land exactly
+            // Whole characters as a reader sees them (not raw chars) - growing the candidate one char at a time can land exactly
             // inside a surrogate pair (an emoji, an astral-plane CJK Extension ideograph), producing a
             // malformed lone-surrogate candidate that both measures and (if it survives as the final
-            // KeptText) paints as a replacement-glyph instead of cutting cleanly between codepoints.
-            var runeLengths = new List<int>();
-            foreach (var rune in text.EnumerateRunes()) runeLengths.Add(rune.Utf16SequenceLength);
-            if (isRtl) runeLengths.Reverse(); // grow the candidate from the end of the string inward
+            // KeptText) paints as a replacement-glyph instead of cutting cleanly between codepoints, and
+            // between a letter and its accent, which leaves the letter without it.
+            var lengths = new List<int>();
+            for (var index = 0; index < text.Length; index += lengths[^1]) lengths.Add(StringInfo.GetNextTextElementLength(text, index));
+            if (isRtl) lengths.Reverse(); // grow the candidate from the end of the string inward
 
-            var cumulative = new List<int>(runeLengths.Count);
+            var cumulative = new List<int>(lengths.Count);
             var acc = 0;
-            foreach (var runeLength in runeLengths) { acc += runeLength; cumulative.Add(acc); }
+            foreach (var length in lengths) { acc += length; cumulative.Add(acc); }
 
-            // Binary search rather than growing one rune at a time: a real shaped measurement
+            // Binary search rather than growing one character at a time: a real shaped measurement
             // (g.MeasureString, GSUB/GPOS) is not O(1), so remeasuring every growing prefix/suffix from
-            // scratch is O(runeCount) calls each doing O(charsSoFar) shaping work - quadratic in the
+            // scratch is O(characters) calls each doing O(charsSoFar) shaping work - quadratic in the
             // word's own length. Longer text is monotonically no narrower than a leading/trailing
             // sub-run of it under any real font's shaping (ligatures narrow a multi-glyph sequence
             // relative to summing its glyphs separately, never relative to a strict prefix/suffix of the
-            // same run), so bisecting the candidate rune count is safe and cuts this to O(log runeCount)
+            // same run), so bisecting the candidate's length is safe and cuts this to O(log characters)
             // measurements.
             var lo = 0;
             var hi = cumulative.Count - 1;

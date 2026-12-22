@@ -112,7 +112,7 @@ a group that holds nothing is not written.
   text is not selectable.
 - **`SvgTextMode.Text`** - selectable, searchable `<text>`, with each character placed at the position the shaper chose and a
   subset of the font embedded in the document as an `@font-face`. A run a viewer could not reproduce that way - ligatures,
-  reordering, color or bitmap glyphs, or a font that cannot be embedded as an OpenType subset - is still written as outlines, so
+  reordering, accents that are glyphs of their own (a viewer keeps an accent at the place of its letter), color or bitmap glyphs, or a font that cannot be embedded as an OpenType subset - is still written as outlines, so
   the text always looks right.
 
 `Canvas.InvisibleText` is honored in text mode (the text is written transparent, so it can be selected over content drawn

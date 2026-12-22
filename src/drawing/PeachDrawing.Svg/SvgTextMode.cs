@@ -11,7 +11,7 @@ public enum SvgTextMode
 
     /// <summary>
     /// Text is written as selectable <c>&lt;text&gt;</c> with each character placed at the position the shaper chose, in a subset of the
-    /// font embedded in the document as an <c>@font-face</c>. A run the viewer could not reproduce that way - ligatures, complex scripts,
+    /// font embedded in the document as an <c>@font-face</c>. A run the viewer could not reproduce that way - ligatures, complex scripts, accents that are glyphs of their own,
     /// colour or bitmap glyphs, a font that cannot be embedded as OpenType - is still written as outlines.
     /// </summary>
     Text = 1,

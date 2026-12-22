@@ -14,7 +14,8 @@ namespace PeachPDF.Tests.Integration
 {
     /// <summary>
     /// Where the glyphs of a family without an italic or a bold face land when the style is simulated: at the places layout
-    /// gave them, kerned and marked like the glyphs of the face itself, and each run with its own slant and no other.
+    /// gave them, kerned and marked like the glyphs of the face itself, and each run with its own slant and no other. Letter
+    /// spacing is written the way the widening of a simulated bold is, so it is looked at here too.
     /// </summary>
     public class SimulatedStyleTextPlacementTests
     {
@@ -67,6 +68,30 @@ namespace PeachPDF.Tests.Integration
 
             // The word after it starts where it did against the last letter of the word: the gap is the font's own space.
             Assert.Equal(regular[^1].X + 6 * Size * 0.02, bold[^1].X, 2);
+        }
+
+        [Fact]
+        public async Task LetterWithAnAccentOfItsOwn_InASimulatedBold_IsWidenedAsOneCharacter()
+        {
+            // No font has a "q" with a caron, so the caron is a glyph of its own. A Tc would push it off its letter.
+            const double Emphasis = Size * 0.02;
+            var regular = GlyphPlaces(await RenderAsync("<p>aq&#x30C;b</p>"));
+            var bold = GlyphPlaces(await RenderAsync("<p><b>aq&#x30C;b</b></p>"));
+
+            Assert.Equal(new[] { 0, Emphasis, Emphasis, 2 * Emphasis }, bold.Zip(regular, (after, before) => Math.Round(after.X - before.X, 2)));
+        }
+
+        [Theory]
+        [InlineData("<p style='letter-spacing:5pt'>aq&#x30C;b</p>", 0)]
+        [InlineData("<p style='letter-spacing:5pt'><b>aq&#x30C;b</b></p>", 0.24)]
+        [InlineData("<p style='letter-spacing:5pt'><em>aq&#x30C;b</em></p>", 0)]
+        public async Task LetterSpacing_GoesAfterALetterAndItsAccent_NotBetweenThem(string spaced, double emphasis)
+        {
+            var plain = GlyphPlaces(await RenderAsync("<p>aq&#x30C;b</p>"));
+            var places = GlyphPlaces(await RenderAsync(spaced));
+
+            Assert.Equal(new[] { 0, 5 + emphasis, 5 + emphasis, 10 + 2 * emphasis }, places.Zip(plain, (after, before) => Math.Round(after.X - before.X, 2)));
+            Assert.Equal(plain.Select(glyph => glyph.Y), places.Select(glyph => glyph.Y));
         }
 
         [Fact]

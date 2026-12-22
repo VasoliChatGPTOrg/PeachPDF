@@ -650,9 +650,9 @@ namespace PeachBrackets.Html.Dom
             return FontFamilyResolver.Resolve(HtmlContainer!.RenderContext, fontFamily, fsize * HtmlContainer.RenderContext.LayoutUnitsPerPoint, st, weight, stretch, obliqueSkewSinus, variations);
         }
 
-        internal Font? GetCachedFontForCodepoint(string fontFamily, double fsize, PaintFontStyle st, System.Text.Rune codepoint, double? weight = null, double? stretch = null, double? obliqueSkewSinus = null, EmojiPresentation presentation = EmojiPresentation.NoPreference, string? variations = null)
+        internal Font? GetCachedFontForCodepoint(string fontFamily, double fsize, PaintFontStyle st, string sequence, double? weight = null, double? stretch = null, double? obliqueSkewSinus = null, EmojiPresentation presentation = EmojiPresentation.NoPreference, string? variations = null)
         {
-            return FontFamilyResolver.Resolve(HtmlContainer!.RenderContext, fontFamily, fsize * HtmlContainer.RenderContext.LayoutUnitsPerPoint, st, codepoint, weight, stretch, obliqueSkewSinus, presentation, variations);
+            return FontFamilyResolver.Resolve(HtmlContainer!.RenderContext, fontFamily, fsize * HtmlContainer.RenderContext.LayoutUnitsPerPoint, st, sequence, weight, stretch, obliqueSkewSinus, presentation, variations);
         }
 
         internal PaintColor GetActualColor(string colorStr)

@@ -37,5 +37,24 @@ namespace PeachDrawing.Text.Shaping
                 return advance;
             }
         }
+
+        /// <summary>
+        /// How many typographic character units the glyphs make, which is how often letter spacing is added: as many as there are glyphs, less those that another glyph of the
+        /// same unit follows (see <see cref="PlacedGlyph.EndsUnit"/>).
+        /// </summary>
+        public int UnitCount
+        {
+            get
+            {
+                var count = 0;
+                for (var i = 0; i < Glyphs.Count; i++)
+                {
+                    if (Glyphs[i].EndsUnit)
+                        count++;
+                }
+
+                return count;
+            }
+        }
     }
 }

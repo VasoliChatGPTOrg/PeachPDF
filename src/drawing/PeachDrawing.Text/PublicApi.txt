@@ -630,6 +630,7 @@ PeachDrawing.Text.Shaping.FeatureSetting : struct
 PeachDrawing.Text.Shaping.GlyphRun : sealed class
   property Double Advance { get; }
   property IReadOnlyList<PlacedGlyph> Glyphs { get; }
+  property Int32 UnitCount { get; }
   property Typeface Typeface { get; }
 PeachDrawing.Text.Shaping.LigatureSet : enum Int32
   Common = 1
@@ -650,12 +651,13 @@ PeachDrawing.Text.Shaping.NumeralSet : enum Int32
   StackedFractions = 32
   TabularNums = 8
 PeachDrawing.Text.Shaping.PlacedGlyph : struct
-  ctor(Int32 GlyphIndex, Int32 ClusterStart, Int32 ClusterLength, Double XAdvanceDelta = 0, Double YAdvanceDelta = 0, Double XOffset = 0, Double YOffset = 0, Int32[] LigatureComponentClusterStarts = null, Nullable<Int32> AttachedToIndex = null, Boolean IsHiddenIgnorable = False)
+  ctor(Int32 GlyphIndex, Int32 ClusterStart, Int32 ClusterLength, Double XAdvanceDelta = 0, Double YAdvanceDelta = 0, Double XOffset = 0, Double YOffset = 0, Int32[] LigatureComponentClusterStarts = null, Nullable<Int32> AttachedToIndex = null, Boolean IsHiddenIgnorable = False, Boolean EndsUnit = True)
   method Boolean Equals(Object obj)
   method Boolean Equals(PlacedGlyph other)
   method Int32 GetHashCode()
   method String ToString()
-  method Void Deconstruct(out Int32 GlyphIndex, out Int32 ClusterStart, out Int32 ClusterLength, out Double XAdvanceDelta, out Double YAdvanceDelta, out Double XOffset, out Double YOffset, out Int32[] LigatureComponentClusterStarts, out Nullable<Int32> AttachedToIndex, out Boolean IsHiddenIgnorable)
+  method Void Deconstruct(out Int32 GlyphIndex, out Int32 ClusterStart, out Int32 ClusterLength, out Double XAdvanceDelta, out Double YAdvanceDelta, out Double XOffset, out Double YOffset, out Int32[] LigatureComponentClusterStarts, out Nullable<Int32> AttachedToIndex, out Boolean IsHiddenIgnorable, out Boolean EndsUnit)
+  property Boolean EndsUnit { get; init; }
   property Boolean IsHiddenIgnorable { get; init; }
   property Double XAdvanceDelta { get; init; }
   property Double XOffset { get; init; }
@@ -887,6 +889,10 @@ PeachDrawing.Text.Unicode.CaseMapper : static class
   method static String ToTitle(String text, String language, out Int32[] sourceIndices)
   method static String ToUpper(String text, String language = null)
   method static String ToUpper(String text, String language, out Int32[] sourceIndices)
+PeachDrawing.Text.Unicode.CombiningSequences : static class
+  method static Boolean IsSupported(ReadOnlySpan<Char> sequence, Func<Rune, Boolean> hasGlyph)
+  method static Int32 LengthAt(String text, Int32 index)
+  method static Rune Compose(ReadOnlySpan<Char> sequence)
 PeachDrawing.Text.Unicode.ComplexContextBreaking : enum Int32
   Dictionary = 0
   GeneralCategory = 1

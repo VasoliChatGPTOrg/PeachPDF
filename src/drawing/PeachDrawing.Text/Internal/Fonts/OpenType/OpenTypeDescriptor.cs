@@ -362,6 +362,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             if (features.ReverseForDisplay)
                 ReverseGlyphsForDisplay(glyphs, text);
 
+            CharacterUnits.Mark(glyphs, text);
             return glyphs;
         }
 

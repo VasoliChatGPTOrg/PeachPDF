@@ -115,6 +115,8 @@ namespace PeachDrawing.Core
             double pen = 0;
             double left = double.PositiveInfinity, right = double.NegativeInfinity, top = double.NegativeInfinity, bottom = double.PositiveInfinity;
             var fullScale = scale;
+            // What the glyphs of the character reached so far (a letter and its marks) have in common.
+            var (continuesUnit, isDrawn, isSpace) = (false, false, false);
 
             for (var i = 0; i < run.Glyphs.Count; i++)
             {
@@ -160,29 +162,27 @@ namespace PeachDrawing.Core
                     }
                 }
 
-                // Spacing follows each cluster's last glyph; a space adds the word spacing too.
-                var next = i + 1 < run.Glyphs.Count ? run.Glyphs[i + 1] : (PlacedGlyph?)null;
-                var endsCluster = next is null || next.Value.ClusterStart != glyph.ClusterStart;
-                var spacing = 0.0;
-                if (endsCluster && !glyph.IsHiddenIgnorable)
-                {
-                    spacing = letterSpacing;
-                    if (glyph.ClusterStart < shaped.Length && shaped[glyph.ClusterStart] == ' ')
-                        spacing += wordSpacing;
-                }
+                // Spacing follows the last glyph of each character, the mark of an accented letter; a space adds the word spacing too.
+                isDrawn |= !glyph.IsHiddenIgnorable;
+                isSpace |= glyph.ClusterStart < shaped.Length && shaped[glyph.ClusterStart] == ' ';
+                var spacing = glyph.EndsUnit && isDrawn ? isSpace ? letterSpacing + wordSpacing : letterSpacing : 0;
 
                 var clusterWidth = advance + spacing;
-                if (clusters.Count > 0 && clusters[^1].Start == glyph.ClusterStart)
+                var clusterEnd = glyph.ClusterStart + Math.Max(1, glyph.ClusterLength);
+                if (clusters.Count > 0 && (continuesUnit || clusters[^1].Start == glyph.ClusterStart))
                 {
                     var previous = clusters[^1];
-                    clusters[^1] = previous with { Width = previous.Width + clusterWidth };
+                    clusters[^1] = new TextRunCluster(Math.Min(previous.Start, glyph.ClusterStart), Math.Max(previous.End, clusterEnd), previous.X, previous.Width + clusterWidth);
                 }
                 else
                 {
-                    clusters.Add(new TextRunCluster(glyph.ClusterStart, glyph.ClusterStart + Math.Max(1, glyph.ClusterLength), pen, clusterWidth));
+                    clusters.Add(new TextRunCluster(glyph.ClusterStart, clusterEnd, pen, clusterWidth));
                 }
 
                 pen += clusterWidth;
+                continuesUnit = !glyph.EndsUnit;
+                if (glyph.EndsUnit)
+                    (isDrawn, isSpace) = (false, false);
             }
 
             result.Width = pen;

@@ -2662,12 +2662,13 @@ namespace PeachBrackets.Svg
         /// <summary>
         /// The per-character font choice for a run: <paramref name="primary"/> when it has a glyph for the character, else the first
         /// family of the authored list that covers it, else a system fallback - the same "first available font that can render this
-        /// character" rule HTML text uses (<see cref="FontFamilyResolver"/>). Whitespace and control characters never leave the primary
+        /// character" rule HTML text uses (<see cref="FontFamilyResolver"/>), for a letter together with its combining marks as well. Where
+        /// no font can draw all of them, the font of the letter is taken. Whitespace and control characters never leave the primary
         /// font. Results are memoised per character.
         /// </summary>
-        private Func<System.Text.Rune, Font> CreateFontFallback(FontContext font, Font primary)
+        private Func<string, Font> CreateFontFallback(FontContext font, Font primary)
         {
-            var cache = new Dictionary<int, Font>();
+            var cache = new Dictionary<string, Font>();
             // The resolver may hand back a distinct Font instance for the same face per character; one instance per face keeps the
             // renderer's reference comparison ("same font as the previous glyph") meaningful, so a run in one fallback font stays one batch.
             var faces = new Dictionary<string, Font> { [primary.FaceKey] = primary };
@@ -2679,24 +2680,28 @@ namespace PeachBrackets.Svg
                 ? FontMetricMeasurement.Ratio(primary, FontSizeAdjustGrammar.ToFontMetric(primaryAdjust.Metric), pixelsPerPoint)
                 : null;
 
-            return rune =>
+            return characters =>
             {
-                if (System.Text.Rune.IsWhiteSpace(rune) || System.Text.Rune.IsControl(rune) || primary.HasGlyph(rune))
+                var letter = System.Text.Rune.GetRuneAt(characters, 0);
+                if (System.Text.Rune.IsWhiteSpace(letter) || System.Text.Rune.IsControl(letter)
+                    || PeachDrawing.Text.Unicode.CombiningSequences.IsSupported(characters, primary.HasGlyph))
                     return primary;
 
-                if (cache.TryGetValue(rune.Value, out var cached))
+                if (cache.TryGetValue(characters, out var cached))
                     return cached;
 
-                // Each fallback face is adjusted on its own (the per-face ratio), starting from the unadjusted size.
-                var fallback = FontFamilyResolver.Resolve(_renderContext, font.Family, baseSize, fontStyle, rune, font.Weight, font.Stretch,
-                    font.ObliqueSkewSinus, PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference, variations);
-                fallback = ApplySizeAdjust(font, fallback, baseSize, primaryRatio,
-                    adjusted => FontFamilyResolver.Resolve(_renderContext, font.Family, adjusted, fontStyle, rune, font.Weight, font.Stretch,
-                        font.ObliqueSkewSinus, PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference, variations)) ?? primary;
+                var fallback = Find(characters) ?? (primary.HasGlyph(letter) ? primary : Find(letter.ToString())) ?? primary;
                 if (!faces.TryGetValue(fallback.FaceKey, out var canonical))
                     faces[fallback.FaceKey] = canonical = fallback;
-                return cache[rune.Value] = canonical;
+                return cache[characters] = canonical;
             };
+
+            // Each fallback face is adjusted on its own (the per-face ratio), starting from the unadjusted size.
+            Font? Find(string characters) => ApplySizeAdjust(font, FindAt(characters, baseSize), baseSize, primaryRatio, adjusted => FindAt(characters, adjusted));
+
+            Font? FindAt(string characters, double size) =>
+                FontFamilyResolver.Resolve(_renderContext, font.Family, size, fontStyle, characters, font.Weight, font.Stretch,
+                    font.ObliqueSkewSinus, PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference, variations);
         }
 
         /// <summary>Realizes <paramref name="font"/> the way a text run does, so a measurement is taken from the very face the run would use.</summary>

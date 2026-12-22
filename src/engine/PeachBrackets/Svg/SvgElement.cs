@@ -348,10 +348,10 @@ namespace PeachBrackets.Svg
         public FontPalette? Palette { get; set; }
 
         /// <summary>
-        /// The font for one character of this run: <see cref="Font"/> when it covers the character, else the font-family list's next
-        /// covering family or a system fallback. Null when the run has no font.
+        /// The font for one character of this run, or for a letter with the combining marks after it: <see cref="Font"/> when it can draw them, else the font-family
+        /// list's next family that can or a system fallback. Null when the run has no font.
         /// </summary>
-        public System.Func<System.Text.Rune, Font>? FontFor { get; set; }
+        public System.Func<string, Font>? FontFor { get; set; }
 
         /// <summary>The resolved <c>text-decoration-thickness</c> in user units; null for <c>auto</c> (the fixed 1-unit line).</summary>
         public double? TextDecorationThickness { get; set; }

@@ -60,6 +60,16 @@ namespace PeachDrawing.Tests
         }
 
         [Fact]
+        public void Measure_LetterSpacing_GoesAfterALetterAndItsAccent_NotBetweenThem()
+        {
+            var tight = InkCrossings.Measure(Face, "q\u0301q", Scale, 3, 5, 0, ShapeSettings.Default)!;
+            var loose = InkCrossings.Measure(Face, "q\u0301q", Scale, 3, 5, 10, ShapeSettings.Default)!;
+
+            Assert.Equal(2, tight.Count);
+            Assert.Equal(tight[1].Start + 10, loose[1].Start, 6);
+        }
+
+        [Fact]
         public void Measure_ARunOfSpaces_IsUnknownNotEmpty() =>
             Assert.Null(InkCrossings.Measure(Face, "   ", Scale, 3, 5, 0, ShapeSettings.Default));
 

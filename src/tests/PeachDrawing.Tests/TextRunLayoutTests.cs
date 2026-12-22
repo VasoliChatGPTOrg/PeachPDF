@@ -29,6 +29,33 @@ public class TextRunLayoutTests
     }
 
     [Fact]
+    public void ALetterWithAnAccentOfItsOwn_IsSpacedAsOneCharacter()
+    {
+        // No font has a "q" with an accent, so the accent is a glyph of its own; the space goes after the two, not between them (CSS Text 3 §8.2).
+        const string text = "aq\u0301b";
+        var plain = TextRunLayout.Create(Font, text);
+        var spaced = TextRunLayout.Create(Font, text, letterSpacing: 3);
+
+        Assert.Equal([0, 1, 3, 4], spaced.Boundaries);
+        Assert.Equal(plain.CaretX(1) + 3, spaced.CaretX(1), 3);
+        Assert.Equal(plain.CaretX(3) + 2 * 3, spaced.CaretX(3), 3);
+        Assert.Equal(plain.Width + 3 * 3, spaced.Width, 3);
+        Assert.Equal(TextRunMeasure.Measure(Font, text).Width + 3 * 3, TextRunMeasure.Measure(Font, text, letterSpacing: 3).Width, 3);
+
+        using var canvas = new RasterRenderContext().CreateCanvas(10, 10);
+        Assert.Equal(3, canvas.CountShapedGlyphs(text, Font));
+    }
+
+    [Fact]
+    public void ASpaceWithAMark_TakesTheWordSpacingOnce()
+    {
+        var plain = TextRunMeasure.Measure(Font, "a \u0301b").Width;
+
+        Assert.Equal(plain + 7, TextRunMeasure.Measure(Font, "a \u0301b", wordSpacing: 7).Width, 3);
+        Assert.Equal(plain + 3 * 3, TextRunMeasure.Measure(Font, "a \u0301b", letterSpacing: 3).Width, 3);
+    }
+
+    [Fact]
     public void TheEmSquareIsSharedBetweenAscentAndDescentInTheFontsProportion()
     {
         var metrics = TextRunMeasure.Measure(Font, "x");

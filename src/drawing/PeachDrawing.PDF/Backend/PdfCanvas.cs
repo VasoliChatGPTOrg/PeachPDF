@@ -278,7 +278,7 @@ public sealed class PdfCanvas : Canvas
     {
         // Real production fonts always resolve a typeface (PdfCanvasFont.Typeface never returns null);
         // only a test double's font stub can, and this PDF-writing path never sees one of those.
-        return Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).Glyphs.Count;
+        return Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).UnitCount;
     }
 
     /// <inheritdoc />

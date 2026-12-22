@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Text;
 using PeachDrawing.Text.Unicode;
 using PeachDrawing.Core;
 
@@ -46,8 +48,20 @@ namespace PeachBrackets.Html.Utils
         /// <paramref name="presentation"/> is the emoji/text presentation the character was asked to be
         /// drawn in - see <see cref="Emoji.Resolve"/>.
         /// </summary>
-        internal static Font? Resolve(RenderContext renderContext, string fontFamilyList, double fsize, PaintFontStyle style, System.Text.Rune codepoint, double? weight = null, double? stretch = null, double? obliqueSkewSinus = null, PeachDrawing.Text.Unicode.EmojiPresentation presentation = PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference, string? variations = null)
+        internal static Font? Resolve(RenderContext renderContext, string fontFamilyList, double fsize, PaintFontStyle style, System.Text.Rune codepoint, double? weight = null, double? stretch = null, double? obliqueSkewSinus = null, PeachDrawing.Text.Unicode.EmojiPresentation presentation = PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference, string? variations = null) =>
+            Resolve(renderContext, fontFamilyList, fsize, style, codepoint.ToString(), weight, stretch, obliqueSkewSinus, presentation, variations);
+
+        /// <summary>
+        /// The same for a letter with the combining marks after it, which are set in one font (CSS Fonts 4 §5.3, cluster matching): the first family wins whose face can draw all of
+        /// <paramref name="sequence"/>, and it can when it has the marks as well as when it has the one character that the letter and its marks are canonically equivalent to
+        /// (<see cref="CombiningSequences.IsSupported"/>). A family that has the letter only is passed over, and so the letter does not lose its accent. Returns null when no font at all draws
+        /// the whole sequence.
+        /// </summary>
+        internal static Font? Resolve(RenderContext renderContext, string fontFamilyList, double fsize, PaintFontStyle style, string sequence, double? weight = null, double? stretch = null, double? obliqueSkewSinus = null, EmojiPresentation presentation = EmojiPresentation.NoPreference, string? variations = null)
         {
+            var letter = Rune.GetRuneAt(sequence, 0);
+            var composite = CombiningSequences.Compose(sequence);
+
             // With a presentation request (CSS font-variant-emoji, or an explicit U+FE0E/U+FE0F), CSS Fonts 4
             // §5.3's cluster matching order applies: a family whose font supports the requested sequence
             // wins; failing that, system fallback is asked for a font that does; and only when no font
@@ -60,32 +74,51 @@ namespace PeachBrackets.Html.Utils
                 if (family.IsQuotedGenericSpelling && !renderContext.IsRegisteredFontFamily(family.Name))
                     continue;
 
-                var font = renderContext.GetFontForCodepoint(family.Name, fsize, style, codepoint, weight, stretch, obliqueSkewSinus, variations);
+                var font = InFamily(family.Name);
 
-                if (font is null || !font.HasGlyph(codepoint))
+                if (font is null)
                     continue;
 
-                if (presentation == PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference || font.MatchesEmojiPresentation(codepoint, presentation))
+                if (presentation == EmojiPresentation.NoPreference || font.MatchesEmojiPresentation(letter, presentation))
                     return font;
 
                 firstCoveringFont ??= font;
             }
 
-            if (presentation != PeachDrawing.Text.Unicode.EmojiPresentation.NoPreference)
+            if (presentation != EmojiPresentation.NoPreference)
             {
-                var matchingFallback = renderContext.GetSystemFallbackFontForCodepoint(fsize, style, codepoint, weight, stretch, obliqueSkewSinus, presentation, variations);
-                if (matchingFallback is not null && matchingFallback.HasGlyph(codepoint))
+                if (InSystem(presentation) is { } matchingFallback)
                     return matchingFallback;
 
                 if (firstCoveringFont is not null)
                     return firstCoveringFont;
             }
 
-            var fallbackFont = renderContext.GetSystemFallbackFontForCodepoint(fsize, style, codepoint, weight, stretch, obliqueSkewSinus, variations: variations);
-            if (fallbackFont is not null && fallbackFont.HasGlyph(codepoint))
-                return fallbackFont;
+            return InSystem(EmojiPresentation.NoPreference);
 
-            return null;
+            // The face of a family that draws the whole sequence. The files of a family may share the characters out among them by unicode-range, the letters of English in one and those of
+            // Central Europe in another, and what a file has but is not declared for is not in the family. So the file that the family gives for every character of the sequence comes first,
+            // or for the accented letter; then the file of the letter, if it has marks for which the family gives another one, because they are declared for several.
+            Font? InFamily(string family)
+            {
+                var ofLetter = FontFor(letter);
+                if (sequence.Length == letter.Utf16SequenceLength)
+                    return ofLetter?.HasGlyph(letter) == true ? ofLetter : null;
+
+                return new[] { ofLetter, composite != letter ? FontFor(composite) : null }.FirstOrDefault(font => Draws(font, rune => FontFor(rune)?.FaceKey == font!.FaceKey))
+                    ?? (Draws(ofLetter, rune => FontFor(rune) is not null) ? ofLetter : null);
+
+                bool Draws(Font? font, System.Func<Rune, bool> isDeclared) => font is not null && CombiningSequences.IsSupported(sequence, rune => font.HasGlyph(rune) && isDeclared(rune));
+
+                Font? FontFor(Rune rune) => renderContext.GetFontForCodepoint(family, fsize, style, rune, weight, stretch, obliqueSkewSinus, variations);
+            }
+
+            // The registered fonts can be asked for one character only. The composed letter comes first, so that a text looks the same however its accents are written; then the letter, whose other
+            // occurrences are set in that font; then the marks, because a font that has them is likely to have the letter too.
+            Font? InSystem(EmojiPresentation wanted) =>
+                sequence.EnumerateRunes().Where(rune => !DefaultIgnorables.Contains(rune.Value) || rune == letter).Prepend(composite).Distinct()
+                    .Select(asked => renderContext.GetSystemFallbackFontForCodepoint(fsize, style, asked, weight, stretch, obliqueSkewSinus, wanted, variations))
+                    .FirstOrDefault(font => font is not null && CombiningSequences.IsSupported(sequence, font.HasGlyph));
         }
     }
 }

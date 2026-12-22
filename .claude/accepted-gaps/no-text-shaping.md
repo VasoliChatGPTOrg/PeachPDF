@@ -125,8 +125,9 @@ per-word treatment HTML text gets).
     refuses to recompose when the first part is a combining mark, which it always is here) -
     confirmed empirically against a real font, which shapes KA+`U+17BE` into 3 glyphs through real
     HarfBuzz, not the 1 or 2 a font's own direct `cmap` coverage of `U+17BE` alone would suggest.
-    This port has no general Unicode shaping-time normalization pass at all (not Khmer-specific - no
-    USE or Arabic-family port here decomposes/recomposes at shaping time either), so these five
+    This port composes a letter with the marks after it at shaping time (`CanonicalComposition`), but it
+    takes no character apart, for no script: a font that has the parts of a character and not the
+    character itself gives it to the next font of the list. So these five
     codepoints classify and shape as their own single nominal glyph instead - a font whose glyph
     program actually expects the decomposed two-piece sequence renders differently for these five
     signs specifically; a font with its own direct coverage of the composed codepoint (the common

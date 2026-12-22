@@ -84,7 +84,7 @@ internal sealed class Win2dGlyphMaskCache
         var designToLayout = font.Size / unitsPerEm * layoutUnitsPerPoint;
         double advance = 0;
         foreach (var glyph in glyphs)
-            advance += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * designToLayout + letterSpacing;
+            advance += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * designToLayout + (glyph.EndsUnit ? letterSpacing : 0);
 
         var pixelsPerEmX = font.Size * layoutUnitsPerPoint * deviceScaleX;
         var pixelsPerEmY = font.Size * layoutUnitsPerPoint * deviceScaleY;
@@ -110,7 +110,7 @@ internal sealed class Win2dGlyphMaskCache
         {
             var x = translateX + ((pen + (glyph.XOffset * designToLayout)) * deviceScaleX) - left;
             var y = baseline - (glyph.YOffset * designToLayout * deviceScaleY) - top;
-            pen += ((typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * designToLayout) + letterSpacing;
+            pen += ((typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * designToLayout) + (glyph.EndsUnit ? letterSpacing : 0);
 
             var ix = (int)Math.Floor(x);
             var iy = (int)Math.Floor(y);

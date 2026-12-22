@@ -90,7 +90,7 @@ namespace PeachBrackets.Html.Paint
                 // epsilon does. Without this, a fully-clipped (invisible on screen, but present in the
                 // content stream and text-extraction layer) duplicate of the word painted on the page it
                 // just left. See GitHub issue #113.
-                var invisible = clip.Width <= VisibilityClipEpsilon || clip.Height <= VisibilityClipEpsilon;
+                var invisible = IsClippedAway(word, wordFragment.Rect, clip);
 #if DEBUG
                 TraceWord(wordFragment, clip, drawn: !invisible);
 #endif
@@ -141,6 +141,27 @@ namespace PeachBrackets.Html.Paint
                 }
                 RememberPaintedWord(g, word, wordFragment.Rect);
             }
+        }
+
+        /// <summary>
+        /// Whether a clip leaves nothing to draw of a word. An accent that no font draws together with its letter is a word of its own and takes no room on its line, so no clip leaves
+        /// any width of it: it is drawn where the place it stands at is visible. So is every other glyph without an advance.
+        /// </summary>
+        /// <param name="word">the word</param>
+        /// <param name="rect">its fragment rectangle</param>
+        /// <param name="visible">what the clip leaves of that rectangle</param>
+        private static bool IsClippedAway(CssRect word, Rect rect, Rect visible)
+        {
+            var hasWidth = visible.Width > VisibilityClipEpsilon;
+            var hasHeight = visible.Height > VisibilityClipEpsilon;
+            if (hasWidth && hasHeight)
+                return false;
+
+            var standsInTheClip = word.OwnerBox.WritingMode.Value.IsVertical()
+                ? hasWidth && rect.Height <= VisibilityClipEpsilon
+                : hasHeight && rect.Width <= VisibilityClipEpsilon;
+            return !standsInTheClip || (word.FirstLineText ?? word.Text) is not { } text
+                || text.EnumerateRunes().All(static rune => Rune.IsWhiteSpace(rune) || DefaultIgnorables.Contains(rune.Value));
         }
 
         /// <summary>The last word <see cref="PaintWordSequence"/> drew on this page, in the space it was drawn in.</summary>
@@ -667,22 +688,20 @@ namespace PeachBrackets.Html.Paint
             var hasVerticalMetrics = font.HasVerticalMetrics;
             var hasVerticalOrigin = font.HasVerticalOrigin;
 
-            // Each character here paints as its own single-glyph DrawString call (unlike the horizontal/
+            // Each character here paints as its own DrawString call (unlike the horizontal/
             // sideways branches' one whole-word call), so the whole-word logicalText (mismatched length
             // against a 1-character text) can't be handed through as-is - CharacterMapInfo.AddShapedText's remap
             // needs a per-character logical source instead. logicalText is already positionally aligned
-            // with `text` (see CharacterMapInfo.AddShapedText's own remarks) - the i-th rune painted from `text`
-            // corresponds directly to logicalText's i-th rune, no reversal needed here.
-            Rune[]? logicalRunes = logicalText != null && logicalText.Length == text.Length && logicalText != text
-                ? [.. logicalText.EnumerateRunes()]
-                : null;
+            // with `text` (see CharacterMapInfo.AddShapedText's own remarks) - what is painted from a place of `text`
+            // corresponds directly to the same place of logicalText, no reversal needed here.
+            var hasLogicalText = logicalText != null && logicalText.Length == text.Length && logicalText != text;
 
             var index = 0;
             var uprightPlacements = EnumerateUprightGlyphPlacements(g, text, font, rect, baselineAdjust, styleSource.ActualLetterSpacing, wordFeatures).ToList();
             PaintUprightTextEmphasis(g, styleSource, uprightPlacements);
             foreach (var placement in uprightPlacements)
             {
-                var charLogicalText = logicalRunes != null ? logicalRunes[index].ToString() : null;
+                var charLogicalText = hasLogicalText ? logicalText!.Substring(index, placement.CharText.Length) : null;
 
                 // A VORG-shifted anchor can push the painted span past the reserved cell even when the
                 // line-height fallback advance is in play (its "advance already equals the full painted
@@ -703,7 +722,7 @@ namespace PeachBrackets.Html.Paint
                     PaintTextStroke(g, styleSource, font, placement.CharText, new PaintPoint(placement.X, placement.Y), wordFeatures);
                 }
 
-                index++;
+                index += placement.CharText.Length;
             }
         }
 
@@ -716,7 +735,7 @@ namespace PeachBrackets.Html.Paint
         /// actually sits.
         /// </summary>
         /// <param name="g">the device used to measure each character</param>
-        /// <param name="text">the run's text - each returned placement is one Unicode scalar of it</param>
+        /// <param name="text">the run's text - each returned placement is one character of it, with its combining marks</param>
         /// <param name="font">the run's resolved font</param>
         /// <param name="rect">the run's own physical footprint - the column it stacks down</param>
         /// <param name="baselineAdjust">the ascent correction <see cref="DrawWordGlyphs"/> already resolved for this run's font</param>

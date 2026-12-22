@@ -19,6 +19,7 @@ using PeachBrackets.Html.Paint;
 using PeachBrackets.Html.Utils;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -498,9 +499,12 @@ namespace PeachBrackets.Svg
             /// <summary>Set on a glyph of wrapped text that did not fit in the shape (or box) the text is laid out in; it is not painted.</summary>
             public bool Omitted;
 
-            /// <summary>Settable (not <c>init</c>) so bidi L4 mirroring can rewrite an RTL glyph's
+            /// <summary>The character, with the combining marks after it once <see cref="JoinClusters"/> has run. Settable (not <c>init</c>) so bidi L4 mirroring can rewrite an RTL glyph's
             /// character to its mirror-image codepoint in place (see <c>ApplyBidiReordering</c>).</summary>
             public required string Glyph { get; set; }
+
+            /// <summary>Set by <see cref="FlattenRun"/> on a combining mark, joiner or variation selector: it belongs to the character before it.</summary>
+            public bool ContinuesCluster { get; init; }
 
             /// <summary>
             /// This glyph's true logical-order source character, when <see cref="Glyph"/> was rewritten
@@ -616,24 +620,17 @@ namespace PeachBrackets.Svg
         /// </summary>
         private static void RenderText(Canvas g, SvgDocument document, SvgTextElement text, double opacity)
         {
-            var glyphs = new List<GlyphInfo>();
             var textPaths = new List<(SvgTextElement Run, double ParentOpacity)>();
             var overrides = new List<EmbeddingSpan>();
-            FlattenRun(text, 1.0, glyphs, textPaths, overrides);
+
+            // writing-mode is resolved once from the <text> root, not per descendant run: unlike
+            // text-orientation (genuinely meaningful per nested <tspan>, see IsUprightGlyph), a
+            // change of pen-advance axis mid-text has no defined real-world meaning to preserve.
+            var isVertical = IsVerticalWritingMode(text.WritingMode);
+            var glyphs = FlattenText(text, textPaths, overrides, joinScripts: !isVertical);
 
             if (glyphs.Count > 0)
             {
-                // writing-mode is resolved once from the <text> root, not per descendant run: unlike
-                // text-orientation (genuinely meaningful per nested <tspan>, see IsUprightGlyph), a
-                // change of pen-advance axis mid-text has no defined real-world meaning to preserve.
-                var isVertical = IsVerticalWritingMode(text.WritingMode);
-
-                // Arabic-family joining/Devanagari USE shaping runs are horizontal-tb-only (see
-                // ResolveComplexScriptRuns's own remarks) - must run before LayoutGlyphs, which reads
-                // GlyphInfo.ShapingRunFirst to decide per-run vs per-glyph measurement.
-                if (!isVertical)
-                    ResolveComplexScriptRuns(glyphs);
-
                 LayoutTextBlock(g, text, glyphs, overrides, isVertical);
                 PaintGlyphs(g, document, glyphs, opacity, isVertical, text.WritingMode == WritingMode.SidewaysLr);
 
@@ -680,7 +677,7 @@ namespace PeachBrackets.Svg
                 : BaseDirection.Ltr;
 
             // paragraphText is a UTF-16 string (a surrogate pair - any astral character, e.g. U+10800
-            // and above - is two code units), but glyphs is exactly one GlyphInfo per Rune (FlattenRun),
+            // and above - is two code units), but glyphs is one GlyphInfo per Rune or cluster (FlattenText),
             // so paragraphText.Length can exceed glyphs.Count. Bidi.Analyze returns one level
             // per UTF-16 code unit of its input, and overrides (built by FlattenRun) are expressed in
             // glyph ordinals - both need translating against a per-glyph UTF-16 start-offset map before/
@@ -793,7 +790,7 @@ namespace PeachBrackets.Svg
                                 // The pre-mirror value is this glyph's true logical-order source - captured
                                 // before Glyph itself is overwritten below.
                                 gi.LogicalGlyph = gi.Glyph;
-                                gi.Glyph = mirrored.ToString();
+                                gi.Glyph = mirrored.ToString() + gi.Glyph[rune.Utf16SequenceLength..];
                                 // LayoutGlyphs classified IsUpright from the pre-mirror codepoint; a mirror
                                 // pair could in principle have differing Vertical_Orientation classes (most
                                 // real mirror pairs - brackets, parens - don't, but nothing guarantees it),
@@ -858,6 +855,66 @@ namespace PeachBrackets.Svg
         }
 
         /// <summary>
+        /// The units a text element's characters are placed and painted as, in document order: a run of a joined script (when <paramref name="joinScripts"/>, which horizontal text
+        /// asks for: it has to be done before <see cref="LayoutGlyphs"/>, which measures such a run as a whole), a character with its combining marks, or a character.
+        /// </summary>
+        private static List<GlyphInfo> FlattenText(SvgTextElement text, List<(SvgTextElement Run, double ParentOpacity)> textPaths, List<EmbeddingSpan> overrides, bool joinScripts)
+        {
+            var glyphs = new List<GlyphInfo>();
+            FlattenRun(text, 1.0, glyphs, textPaths, overrides);
+            if (joinScripts)
+                ResolveComplexScriptRuns(glyphs);
+            JoinClusters(glyphs, overrides);
+            return glyphs;
+        }
+
+        /// <summary>
+        /// Makes one unit of a character and the combining marks, joiners and variation selectors after it (a typographic character, SVG 2 §11.5), so that they are measured, turned
+        /// and painted together: on its own a mark is a missing glyph in a font that has the accented letter but not the accent. The <c>x</c>, <c>y</c> and <c>rotate</c> given for
+        /// a mark are passed over, and its <c>dx</c> and <c>dy</c> move the next unit, as the specification asks. The members of a shaping run are painted together already.
+        /// </summary>
+        private static void JoinClusters(List<GlyphInfo> glyphs, List<EmbeddingSpan> overrides)
+        {
+            if (!glyphs.Exists(static gi => gi.ContinuesCluster && gi.ShapingRunFirst is null))
+                return;
+
+            var units = new List<GlyphInfo>(glyphs.Count);
+            var unitStarts = new int[glyphs.Count + 1];
+            double dx = 0, dy = 0;
+            for (var i = 0; i < glyphs.Count; i++)
+            {
+                var gi = glyphs[i];
+                if (gi.ContinuesCluster && units.Count > 0 && gi.ShapingRunFirst is null && units[^1].ShapingRunFirst is null
+                    && ReferenceEquals(units[^1].Run, gi.Run) && ReferenceEquals(units[^1].Font, gi.Font))
+                {
+                    units[^1].Glyph += gi.Glyph;
+                    dx += gi.Dx ?? 0;
+                    dy += gi.Dy ?? 0;
+                    unitStarts[i + 1] = units.Count;
+                    continue;
+                }
+
+                if (dx != 0)
+                    gi.Dx = (gi.Dx ?? 0) + dx;
+                if (dy != 0)
+                    gi.Dy = (gi.Dy ?? 0) + dy;
+                (dx, dy) = (0, 0);
+                units.Add(gi);
+                unitStarts[i + 1] = units.Count;
+            }
+
+            for (var i = 0; i < overrides.Count; i++)
+            {
+                var span = overrides[i];
+                var start = unitStarts[span.Start];
+                overrides[i] = span with { Start = start, Length = unitStarts[span.Start + span.Length] - start };
+            }
+
+            glyphs.Clear();
+            glyphs.AddRange(units);
+        }
+
+        /// <summary>
         /// Flattens a run's subtree into <paramref name="glyphs"/> in document order (a <c>&lt;textPath&gt;</c>
         /// descendant is collected into <paramref name="textPaths"/> instead), then assigns this run's own
         /// per-character position lists to the characters it contributed - innermost-wins, since a nested
@@ -881,12 +938,18 @@ namespace PeachBrackets.Svg
                 switch (item)
                 {
                     case SvgTextFragment fragment when run.Font is { } font:
-                        foreach (var rune in fragment.Text.EnumerateRunes())
+                        for (int index = 0, length; index < fragment.Text.Length; index += length)
                         {
-                            // A combining mark, joiner or variation selector stays in its base character's font so the cluster still shapes together.
-                            var continuesCluster = glyphs.Count > 0 && ReferenceEquals(glyphs[^1].Run, run) && IsClusterContinuation(rune);
-                            var glyphFont = continuesCluster ? glyphs[^1].Font : run.FontFor?.Invoke(rune) ?? font;
-                            glyphs.Add(new GlyphInfo { Glyph = rune.ToString(), Run = run, Font = glyphFont, Opacity = opacityFactor });
+                            // A combining mark, joiner or variation selector stays in its base character's font so the cluster still shapes together: the font is chosen for all of it.
+                            length = StringInfo.GetNextTextElementLength(fragment.Text, index);
+                            var cluster = fragment.Text.Substring(index, length);
+                            var continuesCluster = glyphs.Count > 0 && ReferenceEquals(glyphs[^1].Run, run) && IsClusterContinuation(System.Text.Rune.GetRuneAt(cluster, 0));
+                            var glyphFont = continuesCluster ? glyphs[^1].Font : run.FontFor?.Invoke(cluster) ?? font;
+                            foreach (var rune in cluster.EnumerateRunes())
+                            {
+                                glyphs.Add(new GlyphInfo { Glyph = rune.ToString(), Run = run, Font = glyphFont, Opacity = opacityFactor, ContinuesCluster = continuesCluster });
+                                continuesCluster = true;
+                            }
                         }
                         break;
 
@@ -1026,7 +1089,8 @@ namespace PeachBrackets.Svg
             var pos = 0;
             while (pos < count)
             {
-                var isArabicParticipant = ArabicJoining.TypeOf(codepoints[pos]) != ArabicJoiningType.U;
+                // Every combining mark counts as transparent to joining, those over Latin letters too: a run starts at a letter, not at a mark (or joiner) of the character before it.
+                var isArabicParticipant = !glyphs[pos].ContinuesCluster && ArabicJoining.TypeOf(codepoints[pos]) is not (ArabicJoiningType.U or ArabicJoiningType.T);
                 var isUseParticipant = !isArabicParticipant && resolvedScripts[pos] == "Devanagari";
 
                 if (!isArabicParticipant && !isUseParticipant)
@@ -2450,10 +2514,8 @@ namespace PeachBrackets.Svg
 
             // Flatten the textPath's own text plus nested <tspan>s (a nested <textPath> is out of scope and
             // dropped). Each glyph carries its owning run (font/paint) and its assigned dx/dy/rotate.
-            var glyphs = new List<GlyphInfo>();
-            var ignoredTextPaths = new List<(SvgTextElement, double)>();
             var overrides = new List<EmbeddingSpan>();
-            FlattenRun(run, 1.0, glyphs, ignoredTextPaths, overrides);
+            var glyphs = FlattenText(run, [], overrides, joinScripts: false);
             if (glyphs.Count == 0)
                 return null;
 
@@ -3100,16 +3162,13 @@ namespace PeachBrackets.Svg
         {
             Rect? result = null;
 
-            var glyphs = new List<GlyphInfo>();
             var textPaths = new List<(SvgTextElement Run, double ParentOpacity)>();
             var overrides = new List<EmbeddingSpan>();
-            FlattenRun(text, 1.0, glyphs, textPaths, overrides);
+            var isVertical = IsVerticalWritingMode(text.WritingMode);
+            var glyphs = FlattenText(text, textPaths, overrides, joinScripts: !isVertical);
 
             if (glyphs.Count > 0)
             {
-                var isVertical = IsVerticalWritingMode(text.WritingMode);
-                if (!isVertical)
-                    ResolveComplexScriptRuns(glyphs);
                 LayoutTextBlock(g, text, glyphs, overrides, isVertical);
                 foreach (var gi in glyphs)
                 {

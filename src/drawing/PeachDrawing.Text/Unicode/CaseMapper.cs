@@ -218,29 +218,13 @@ namespace PeachDrawing.Text.Unicode
                 latin && primary.Equals("lt", StringComparison.OrdinalIgnoreCase));
         }
 
-        private static int CombiningClassOf(int codePoint)
-        {
-            var ranges = CaseMappingData.CombiningClasses;
-            var low = 0;
-            var high = ranges.Length - 1;
-            while (low <= high)
-            {
-                var mid = (low + high) / 2;
-                if (codePoint < ranges[mid].First) high = mid - 1;
-                else if (codePoint > ranges[mid].Last) low = mid + 1;
-                else return ranges[mid].Class;
-            }
-
-            return 0;
-        }
-
         /// <summary>The After_Soft_Dotted context: a soft-dotted letter before the character, with nothing of class 0 or 230 (above) between.</summary>
         private static bool IsAfterSoftDotted(string text, int index)
         {
             for (var i = index; i > 0;)
             {
                 var rune = PreviousRune(text, ref i);
-                var combiningClass = CombiningClassOf(rune.Value);
+                var combiningClass = CanonicalComposition.CombiningClassOf(rune.Value);
                 if (combiningClass is 0 or 230) return SoftDotted.Value.Contains(rune.Value);
             }
 
@@ -255,7 +239,7 @@ namespace PeachDrawing.Text.Unicode
             {
                 Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var length);
                 i += length;
-                var combiningClass = CombiningClassOf(rune.Value);
+                var combiningClass = CanonicalComposition.CombiningClassOf(rune.Value);
                 if (combiningClass is 0 or 230) return combiningClass == 230;
             }
 
@@ -268,7 +252,7 @@ namespace PeachDrawing.Text.Unicode
             for (var i = index; i > 0;)
             {
                 var rune = PreviousRune(text, ref i);
-                var combiningClass = CombiningClassOf(rune.Value);
+                var combiningClass = CanonicalComposition.CombiningClassOf(rune.Value);
                 if (combiningClass is 0 or 230) return rune.Value == 'I';
             }
 
@@ -282,7 +266,7 @@ namespace PeachDrawing.Text.Unicode
             {
                 Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var length);
                 i += length;
-                var combiningClass = CombiningClassOf(rune.Value);
+                var combiningClass = CanonicalComposition.CombiningClassOf(rune.Value);
                 if (rune.Value == 0x0307) return true;
                 if (combiningClass is 0 or 230) return false;
             }

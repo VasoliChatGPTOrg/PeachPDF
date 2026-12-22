@@ -454,6 +454,20 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             Assert.Equal("C", tocBox.Text);
         }
 
+        [Theory]
+        [InlineData("S\u030Cuma", "S\u030C")] // the accent is written after its letter
+        [InlineData("\U0001D400 one", "\U0001D400")] // a letter of two code units
+        public async Task ApplyContent_TargetTextFirstLetterMode_ResolvesAWholeLetter(string text, string letter)
+        {
+            var container = await BuildContainer($"<div id=\"ch2\">{text}</div><div id=\"toc\"></div>");
+            var tocBox = DomUtils.GetBoxById(container.Root, "toc")!;
+            tocBox.Content = "target-text(url(#ch2), first-letter)";
+
+            CssContentEngine.ApplyContent(tocBox);
+
+            Assert.Equal(letter, tocBox.Text);
+        }
+
         [Fact]
         public async Task ApplyContent_TargetTextBeforeModeWithNoBeforePseudoElement_ReturnsEmpty()
         {

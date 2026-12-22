@@ -87,7 +87,7 @@ internal sealed partial class ColorGlyphPainter
                 PaintGlyph(glyph.GlyphIndex, glyphX, glyph.YOffset * _scale);
             }
 
-            penX += (_typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * _scale + _letterSpacing;
+            penX += (_typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * _scale + (glyph.EndsUnit ? _letterSpacing : 0);
         }
 
         bool hasSelectableGlyph = false;
@@ -127,7 +127,7 @@ internal sealed partial class ColorGlyphPainter
                 // A GSUB Multiple Substitution's second and later output glyphs deliberately own no
                 // source characters: the first output carries the original cluster once, rather than
                 // every painted expansion glyph making extraction repeat it.
-                penX += (_typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * _scale + _letterSpacing;
+                penX += (_typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * _scale + (glyph.EndsUnit ? _letterSpacing : 0);
             }
         }
         finally

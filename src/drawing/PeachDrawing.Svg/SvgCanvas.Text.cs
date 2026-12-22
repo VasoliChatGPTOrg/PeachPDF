@@ -25,7 +25,7 @@ public sealed partial class SvgCanvas
 
     /// <inheritdoc/>
     public override int CountShapedGlyphs(string str, Font font, ShapeSettings? features = null) =>
-        Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).Glyphs.Count;
+        Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).UnitCount;
 
     /// <inheritdoc/>
     public override void MeasureString(string str, Font font, double maxWidth, out int charFit, out double charFitWidth)
@@ -144,7 +144,7 @@ public sealed partial class SvgCanvas
                 uses.Add(new GlyphUse(GlyphId(typeface, glyph.GlyphIndex, outline, scale, skew), gx, gy));
             }
 
-            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing;
+            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
         }
 
         EmitGlyphs(uses, font, color);
@@ -327,7 +327,7 @@ public sealed partial class SvgCanvas
     /// <summary>
     /// Writes the run as <c>&lt;text&gt;</c> when a viewer can reproduce it from the characters and per-character positions alone: every
     /// character is one glyph in reading order, the font's character map gives that glyph, and the font exports as an embeddable OpenType
-    /// subset. False (the caller writes outlines) for anything else, such as ligatures, reordering, colour or bitmap glyphs.
+    /// subset. False (the caller writes outlines) for anything else, such as ligatures, reordering, accents with a glyph of their own, colour or bitmap glyphs.
     /// </summary>
     private bool TryWriteText(string str, Font font, PaintColor color, double originX, double baselineY, double letterSpacing,
         IReadOnlyList<PlacedGlyph> glyphs, double scale)
@@ -340,7 +340,8 @@ public sealed partial class SvgCanvas
         {
             var c = str[i];
             var glyph = glyphs[i];
-            if (c < 0x20 || char.IsSurrogate(c) || glyph.ClusterStart != i || glyph.ClusterLength != 1 || glyph.IsHiddenIgnorable ||
+            // A letter and the marks after it are one character to a viewer, which takes the position of the letter for all of them (SVG 2 §11.5).
+            if (c < 0x20 || char.IsSurrogate(c) || glyph.ClusterStart != i || glyph.ClusterLength != 1 || glyph.IsHiddenIgnorable || !glyph.EndsUnit ||
                 !typeface.TryMapRune(new System.Text.Rune(c), out var mapped) || mapped != glyph.GlyphIndex)
             {
                 return false;
@@ -368,7 +369,7 @@ public sealed partial class SvgCanvas
             xs.Append(N(penX + glyph.XOffset * scale));
             ys.Append(N(baselineY - glyph.YOffset * scale));
             anyOffsetY |= glyph.YOffset != 0;
-            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing;
+            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
         }
 
         var sb = new StringBuilder("<text x=\"").Append(xs).Append("\" y=\"").Append(anyOffsetY ? ys.ToString() : N(baselineY))

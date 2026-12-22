@@ -366,7 +366,7 @@ namespace PeachBrackets.Html.TextGeometry
                 var glyphs = Shaper.Shape(face, visual, features).Glyphs;
                 foreach (var glyph in glyphs)
                 {
-                    var advance = (face.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + spacing;
+                    var advance = (face.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? spacing : 0);
                     if (glyph.ClusterLength <= 0)
                     {
                         // A glyph added after the first output of its source: it widens the character before the cluster it is anchored at.

@@ -31,7 +31,7 @@ public sealed partial class Win2dCanvas
     public override int CountShapedGlyphs(string str, Font font, ShapeSettings? features = null)
     {
         Guard();
-        return font is DirectWriteFont dw ? dw.CountClusters(str, features) : Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).Glyphs.Count;
+        return font is DirectWriteFont dw ? dw.CountClusters(str, features) : Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).UnitCount;
     }
 
     /// <inheritdoc />
@@ -181,7 +181,7 @@ public sealed partial class Win2dCanvas
                 run.Add(outline, gx, gy, scale, skew);
             }
 
-            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing;
+            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? letterSpacing : 0);
         }
 
         run.Fill(font, color);

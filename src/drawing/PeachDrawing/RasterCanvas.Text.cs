@@ -23,7 +23,7 @@ public sealed partial class RasterCanvas
     // one of those.
     /// <inheritdoc/>
     public override int CountShapedGlyphs(string str, Font font, ShapeSettings? features = null) =>
-        Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).Glyphs.Count;
+        Shaper.Shape(font.Typeface!, str, features ?? ShapeSettings.Default).UnitCount;
 
     /// <inheritdoc/>
     public override void MeasureString(string str, Font font, double maxWidth, out int charFit, out double charFitWidth) =>
@@ -110,7 +110,7 @@ public sealed partial class RasterCanvas
                 AddGlyph(contours, outline, penX + glyph.XOffset * scale, baselineY - glyph.YOffset * scale, scale, skew, tolerance);
             }
 
-            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + spacing;
+            penX += (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? spacing : 0);
         }
 
         var paint = PaintSource.FromColor(color);

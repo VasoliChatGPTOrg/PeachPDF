@@ -130,6 +130,61 @@ namespace PeachDrawing.Text.Tests.Layout
             Assert.Equal([0x65, 0x78], asked);
         }
 
+        /// <summary>The bundled Latin font without a glyph for some characters, as most of its makers leave out the combining marks.</summary>
+        private static Typeface LatinWithout(params int[] characters) =>
+            TypefaceFixtures.FromBytes(SyntheticCharacterMap.Without(File.ReadAllBytes(BundledFonts.Ttf), rune => characters.Contains(rune.Value)));
+
+        [Fact]
+        public void ALetterWhoseAccentTheFaceCannotDraw_GoesToTheFallbackWithIt()
+        {
+            // The face has the "e", but neither the accent nor an "é", and so the letter alone would lose its accent (CSS Fonts 4 §5.3, cluster matching).
+            var own = LatinWithout(0x0301, 'é');
+            var whole = TypefaceFixtures.Shared(BundledFonts.Ttf);
+
+            var layout = Lay(new RunStyle(own, 20, null, _ => whole), "ae\u0301b");
+
+            Assert.Equal([(new TextRange(0, 1), own), (new TextRange(1, 3), whole), (new TextRange(3, 4), own)], layout.Lines[0].Runs.Select(run => (run.Range, run.Style.Typeface)));
+        }
+
+        [Fact]
+        public void ALetterTheFaceHasWithItsAccent_StaysInTheFace()
+        {
+            var own = LatinWithout(0x0301);
+            var asked = new List<int>();
+
+            var layout = Lay(new RunStyle(own, 20, null, rune => { asked.Add(rune.Value); return null; }), "e\u0301");
+
+            Assert.Empty(asked);
+            Assert.Same(own, Assert.Single(layout.Lines[0].Runs).Style.Typeface);
+        }
+
+        [Fact]
+        public void AnAnswerWithoutTheAccent_GivesWayToOneThatHasTheAccentedLetter()
+        {
+            var bare = LatinWithout(0x0301, 'é');
+            var whole = TypefaceFixtures.Shared(BundledFonts.Ttf);
+            var asked = new List<int>();
+            var style = new RunStyle(new Fonts().HebrewFace, 20, null, rune => { asked.Add(rune.Value); return rune.Value == 'é' ? whole : bare; });
+
+            var layout = Lay(style, "e\u0301");
+
+            Assert.Equal(['e', 'é'], asked);
+            Assert.Same(whole, Assert.Single(layout.Lines[0].Runs).Style.Typeface);
+        }
+
+        [Fact]
+        public void AnAccentNoFaceHas_LeavesTheLetterInTheFirstAnswer()
+        {
+            var bare = LatinWithout(0x0301, 'é');
+            var asked = new List<int>();
+            var style = new RunStyle(new Fonts().HebrewFace, 20, null, rune => { asked.Add(rune.Value); return bare; });
+
+            var layout = Lay(style, "e\u0301");
+
+            Assert.Equal(['e', 'é', 0x0301], asked);
+            Assert.Same(bare, Assert.Single(layout.Lines[0].Runs).Style.Typeface);
+        }
+
         [Fact]
         public void CreateFallback_AnswersForACoveredCharacter_AndSetsTheQueryOnTheMatch()
         {

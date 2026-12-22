@@ -2887,7 +2887,7 @@ namespace PeachBrackets.Html.Parse
         /// <summary>
         /// Splits <paramref name="textBox"/>'s text at the CSS1 §1.2 "first letter" boundary (skipping
         /// leading whitespace, then any leading run of Unicode punctuation categories Ps/Pe/Pi/Pf/Po
-        /// immediately followed by one more character), inserting a new box holding that first-letter
+        /// immediately followed by one more character with its combining marks), inserting a new box holding that first-letter
         /// substring as <paramref name="textBox"/>'s preceding sibling and truncating
         /// <paramref name="textBox"/> to the remainder. The new box's <see cref="CssBox.ParentBox"/> is
         /// <paramref name="textBox"/>'s own real structural parent (so it inherits normally, e.g. bold
@@ -2914,8 +2914,9 @@ namespace PeachBrackets.Html.Parse
             while (idx < text.Length && IsFirstLetterPunctuation(text[idx]))
                 idx++;
 
+            // The letter is what the reader takes for one: with its accents, whatever number of characters it is written with.
             if (idx < text.Length)
-                idx++;
+                idx += StringInfo.GetNextTextElementLength(text, idx);
 
             var firstLetterText = text[letterStart..idx];
             var remainder = text[idx..];

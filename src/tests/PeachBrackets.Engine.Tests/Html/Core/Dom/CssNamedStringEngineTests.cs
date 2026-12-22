@@ -121,12 +121,15 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             Assert.Equal("Hello World", box.NamedStrings["heading"].Value); // Whitespace normalized
         }
 
-        [Fact]
-        public void ApplyStringSet_WithContentFirstLetter_IncludesFirstLetter()
+        [Theory]
+        [InlineData("Hello World", "H")]
+        [InlineData("S\u030Cuma", "S\u030C")] // the accent is written after its letter
+        [InlineData("", "")]
+        public void ApplyStringSet_WithContentFirstLetter_IncludesFirstLetter(string text, string letter)
         {
             // Arrange
             var box = CreateTestBox();
-            box.Text = "Hello World";
+            box.Text = text;
             box.StringSet = "initial content(first-letter)";
 
             // Act
@@ -134,7 +137,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             // Assert
             Assert.Single(box.NamedStrings);
-            Assert.Equal("H", box.NamedStrings["initial"].Value);
+            Assert.Equal(letter, box.NamedStrings["initial"].Value);
         }
 
         [Fact]

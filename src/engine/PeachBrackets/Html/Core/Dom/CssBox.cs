@@ -2558,10 +2558,11 @@ namespace PeachBrackets.Html.Dom
 
             while (runStart < text.Length)
             {
+                // An accent is no lowercase letter, but it goes with its letter.
                 var isLower = char.IsLower(text[runStart]);
-                var runEnd = runStart + 1;
+                var runEnd = runStart + CombiningSequences.LengthAt(text, runStart);
                 while (runEnd < text.Length && char.IsLower(text[runEnd]) == isLower)
-                    runEnd++;
+                    runEnd += CombiningSequences.LengthAt(text, runEnd);
 
                 runs.Add((runStart, runEnd - runStart, isLower));
                 runStart = runEnd;
@@ -2748,8 +2749,8 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Splits <paramref name="text"/> into maximal runs of consecutive codepoints that resolve to the
-        /// same face (via <see cref="DerivedStyle.ActualFontForCodepoint"/>) <i>and</i> - only under a
+        /// Splits <paramref name="text"/> into maximal runs of consecutive characters, each with its combining marks, that
+        /// resolve to the same face (via <see cref="DerivedStyle.ActualFontAt"/>) <i>and</i> - only under a
         /// vertical writing mode whose <c>text-orientation</c> resolves to <c>mixed</c> - the same
         /// effective Unicode <c>Vertical_Orientation</c> (<see cref="IsEffectivelyUpright"/>), and adds
         /// one <see cref="CssRectWord"/> per run, each marked <see cref="CssRect.UsesPerCodepointFont"/>
@@ -2765,35 +2766,36 @@ namespace PeachBrackets.Html.Dom
                 originalText = text;
 
             var checkOrientation = IsVerticalMixedOrientation();
-            var emojiMode = ActualFontVariantEmoji.ToEmojiMode();
 
             var index = 0;
             var first = true;
 
             while (index < text.Length)
             {
-                Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out var consumed);
-                var faceKey = ActualFontForCodepoint(rune, fontSizeScale, Emoji.ResolveAt(emojiMode, text, index)).FaceKey;
+                Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out _);
+                var (font, length) = ActualFontAt(text, index, fontSizeScale);
                 var upright = checkOrientation && IsEffectivelyUpright(rune);
                 var start = index;
-                index += consumed;
+                index += length;
 
                 while (index < text.Length)
                 {
-                    Rune.DecodeFromUtf16(text.AsSpan(index), out var next, out var nextConsumed);
+                    Rune.DecodeFromUtf16(text.AsSpan(index), out var next, out var nextLength);
                     // A Default_Ignorable_Code_Point never splits a run: it draws nothing, so which face
                     // "owns" it is meaningless, and letting it start a fragment of its own would cut a
                     // word in two around an invisible character (and separate a ZWJ from the sequence it
                     // joins). It stays with the run it is inside - see NeedsPerCodepointFont.
                     if (!DefaultIgnorables.Contains(next.Value))
                     {
-                        if (ActualFontForCodepoint(next, fontSizeScale, Emoji.ResolveAt(emojiMode, text, index)).FaceKey != faceKey)
+                        (var nextFont, nextLength) = ActualFontAt(text, index, fontSizeScale);
+                        if (nextFont.FaceKey != font.FaceKey)
                             break;
+                        // The marks take the orientation of their letter.
                         if (checkOrientation && IsEffectivelyUpright(next) != upright)
                             break;
                     }
 
-                    index += nextConsumed;
+                    index += nextLength;
                 }
 
                 var fragText = text.Substring(start, index - start);
@@ -2896,10 +2898,12 @@ namespace PeachBrackets.Html.Dom
             }
 
             var font = ActualFont;
+            Func<Rune, bool>? hasGlyph = null;
             var emojiMode = ActualFontVariantEmoji.ToEmojiMode();
             for (var index = 0; index < text.Length;)
             {
                 Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out var consumed);
+                var length = CombiningSequences.LengthAt(text, index);
 
                 // A Default_Ignorable_Code_Point (variation selector, ZWJ, a bidi control) is *expected*
                 // to have no glyph, so an uncovered one is not a reason to go looking for another face -
@@ -2908,7 +2912,9 @@ namespace PeachBrackets.Html.Dom
                 // instead (OpenTypeDescriptor.DropHiddenIgnorables).
                 if (!DefaultIgnorables.Contains(rune.Value))
                 {
-                    if (!font.HasGlyph(rune))
+                    // A font without a glyph for a mark can still have one for the letter with it.
+                    var isSupported = length == consumed ? font.HasGlyph(rune) : CombiningSequences.IsSupported(text.AsSpan(index, length), hasGlyph ??= font.HasGlyph);
+                    if (!isSupported)
                         return true;
 
                     // A character asked to be drawn in a presentation (font-variant-emoji, or a U+FE0E/U+FE0F
@@ -2919,7 +2925,7 @@ namespace PeachBrackets.Html.Dom
                         return true;
                 }
 
-                index += consumed;
+                index += length;
             }
 
             return false;
@@ -2927,7 +2933,7 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The font a word/fragment is measured and painted with: its per-codepoint face (resolved from its
-        /// first <see cref="Rune"/>) when <see cref="CssRect.UsesPerCodepointFont"/>, otherwise the box's
+        /// first <see cref="Rune"/> and the combining marks after it) when <see cref="CssRect.UsesPerCodepointFont"/>, otherwise the box's
         /// own <see cref="DerivedStyle.ActualFont"/>, or one of its scaled faces when
         /// <see cref="CssRect.ScaledFontKind"/> names one (a synthesized small-caps run, or a synthesized
         /// sub/superscript). <paramref name="styleSource"/> is the box whose font applies -
@@ -2954,10 +2960,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (word.UsesPerCodepointFont && ((word as CssRectWord)?.PreMirrorText ?? word.OriginalText ?? word.Text) is { Length: > 0 } text)
             {
-                Rune.DecodeFromUtf16(text, out var rune, out _);
-                // The presentation is re-derived from the word's own first character and the selector
-                // after it, exactly as EmitPerCodepointFragments derived it when it chose the split.
-                return styleSource.ActualFontForCodepoint(rune, word.FontSizeScale, Emoji.ResolveAt(styleSource.ActualFontVariantEmoji.ToEmojiMode(), text, 0));
+                // Its first character with its marks, and the selector after it, are what EmitPerCodepointFragments chose the split by.
+                return styleSource.ActualFontAt(text, 0, word.FontSizeScale).Font;
             }
 
             return word.ScaledFontKind switch

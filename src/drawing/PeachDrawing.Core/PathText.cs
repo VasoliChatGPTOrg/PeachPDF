@@ -121,7 +121,7 @@ namespace PeachDrawing.Core
             for (var i = 0; i < advances.Length; i++)
             {
                 var glyph = run.Glyphs[i];
-                advances[i] = (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + options.LetterSpacing;
+                advances[i] = (typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? options.LetterSpacing : 0);
                 total += advances[i];
             }
 

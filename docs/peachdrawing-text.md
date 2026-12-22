@@ -149,6 +149,11 @@ foreach (PlacedGlyph glyph in run.Glyphs)
 - A ligature is one glyph whose cluster covers the matched characters. A variation selector, and another invisible character
   (a joiner, a bidi control) that the font has no glyph for, takes part in substitution and positioning, so a lookup that
   matches on it still sees it, and is removed from the result at the end; a font that does map such a character keeps its glyph.
+- A letter that is written with combining marks after it is drawn with the glyph of the accented letter where the font has one (Unicode's canonical composition, whatever
+  the order of the marks): `s` and `U+030C` give the glyph of `š`, with a cluster of both characters. Marks that compose with nothing the font has keep glyphs of their own.
+- `PlacedGlyph.EndsUnit` is false for a glyph that another one of the same character follows, in the order they are drawn: a letter whose accent is a glyph of its own. Letter
+  spacing, and whatever else is added between characters, goes after the glyphs where it is true; `GlyphRun.UnitCount` counts them. The characters are the
+  typographic character units of CSS Text, which are grapheme clusters.
 - Explicit features (`FeatureSetting`) are substitution and positioning features named by tag. A value of 0 switches the feature off, also
   one that applies by default (`liga`, `kern`, `mark`, `ccmp`, `locl`); where a tag is listed twice, the last entry counts. Two things
   stay with the script: the `ccmp` and `locl` that a joining, Universal Shaping Engine or Khmer run applies before its own reordering, and
@@ -457,11 +462,12 @@ foreach (LineBox line in layout.Lines)
   widest line when only forced breaks end one.
 - **`TextRuler.WidthOf`** measures one piece of text in one face without building a paragraph.
 
-- **Font fallback.** Text is set in the typeface of its run. When `RunStyle.Fallback` is set, it is asked (once for each user-perceived character the
+- **Font fallback.** Text is set in the typeface of its run. When `RunStyle.Fallback` is set, it is asked (for each user-perceived character the
   face cannot draw, with the character's first code point) for a typeface to stand in, and the character and the marks that follow it are set in that
-  face at the run's size; without one, or where it answers `null`, the face's missing-glyph shape is drawn. `FontSet.CreateFallback(query)` makes one
+  face at the run's size. A face that has a letter without its accents cannot draw it, unless it has the accented letter as one character; the fallback is then
+  asked with the code points of that character and of the accents too, so that a letter and its accents always come from one face. Without one, or where it answers `null`, the face's missing-glyph shape is drawn. `FontSet.CreateFallback(query)` makes one
   from the families of a set, choosing the family whose coverage best fits the character's script.
-- **Spacing and justification.** `RunStyle.LetterSpacing` and `WordSpacing` add distance after every glyph and every space; both count in where lines
+- **Spacing and justification.** `RunStyle.LetterSpacing` and `WordSpacing` add distance after every character (once for a letter and its accents, and once for a ligature) and every space; both count in where lines
   break and in the caret positions, and letter spacing turns off the optional ligatures of the text it is on. `TextAlign.Justify` shares the room a line
   has left between its opportunities so that it fills the width, equally, in every line that is not the last (nor ends in a forced break);
   `ParagraphStyle.TextJustify` says where the opportunities are: `Auto` (the spaces and the boundaries next to a Han, Hiragana, Katakana, Bopomofo or Yi
@@ -591,6 +597,16 @@ for empty text; the pieces are the text between neighboring boundaries.
 
 ```csharp
 int[] clusters = Segmenter.FindGraphemeBoundaries("e\u0301\U0001F1FA\U0001F1F8");   // [0, 2, 6]
+```
+
+`CombiningSequences` answers what a caller that picks a font for each character has to know about a letter with accents. `LengthAt` gives the length of the character at an index with
+its combining marks, `Compose` the one character they are canonically equivalent to, and `IsSupported` whether a font can draw all of them, with the marks or with the composed character:
+
+```csharp
+string text = "s\u030Cuma";
+int length = CombiningSequences.LengthAt(text, 0);                       // 2
+Rune composed = CombiningSequences.Compose(text.AsSpan(0, length));      // š
+bool drawn = CombiningSequences.IsSupported(text.AsSpan(0, length), face.HasGlyph);
 ```
 
 ### Case conversion

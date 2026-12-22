@@ -94,6 +94,27 @@ public class SvgTextTests
         Assert.Equal(Gap(scene.Drawn().ElementAt(0)) + 10, Gap(scene.Drawn().ElementAt(1)), 2);
     }
 
+    [Theory]
+    [InlineData(SvgTextMode.Outlines)]
+    [InlineData(SvgTextMode.Text)] // written as outlines too: a viewer takes the position of the letter for its accent, whatever the text says
+    public async Task LetterSpacingGoesAfterALetterAndItsAccentNotBetweenThem(SvgTextMode mode)
+    {
+        // No font has a "q" with an accent, so the accent is a glyph of its own; it stays over its letter.
+        const string text = "q\u0301q";
+        using var scene = await SvgScene.WithFontAsync(options: new SvgComposerOptions { TextMode = mode });
+        var font = scene.Context.GetFont("Source Sans 3", 30, PaintFontStyle.Regular)!;
+        Assert.Equal(2, scene.Canvas.CountShapedGlyphs(text, font));
+        scene.Canvas.DrawString(text, font, PaintColor.Black, new PaintPoint(0, 0), Measure(scene, text, font));
+        scene.Canvas.DrawString(text, font, PaintColor.Black, new PaintPoint(0, 0), Measure(scene, text, font), letterSpacing: 10);
+
+        var (tight, loose) = (Places(scene.Drawn().ElementAt(0)), Places(scene.Drawn().ElementAt(1)));
+        Assert.Equal(3, tight.Length);
+        Assert.Equal([0, 0, 10], loose.Zip(tight, (after, before) => Math.Round(after - before, 2)));
+
+        static double[] Places(XElement run) =>
+            [.. run.Elements().Select(glyph => double.Parse(Attr(glyph, "x"), System.Globalization.CultureInfo.InvariantCulture))];
+    }
+
     [Fact]
     public async Task TextIsDrawnInLayoutUnitsSoTheSamePointSizeIsTwiceAsBigAtTwoUnitsToThePoint()
     {

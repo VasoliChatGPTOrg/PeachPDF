@@ -118,7 +118,7 @@ internal sealed partial class PdfGraphicsRenderer
         bool isColorFont = font.Typeface.HasColorGlyphs && !invisible;
         IReadOnlyList<PlacedGlyph>? colorGlyphs = isColorFont ? Shaper.Shape(font.Typeface, s, features).Glyphs : null;
         double width = colorGlyphs is not null && CanMeasureAsSingleShapedRun(s)
-            ? MeasureShapedRunWidth(s, font, colorGlyphs)
+            ? MeasureShapedRunWidth(font, colorGlyphs)
             : _gfx.MeasureString(s, font, features).Width;
 
         if (!isColorFont)
@@ -178,15 +178,19 @@ internal sealed partial class PdfGraphicsRenderer
             Debug.Assert(realizedFont is not null);
             int[]? codes = realizedFont.AddShapedText(s, features, logicalText);
 
-            IReadOnlyList<PlacedGlyph>? shapedGlyphs = null;
-            bool hasGposDeltas = false;
-            shapedGlyphs = Shaper.Shape(font.Typeface, s, features).Glyphs;
+            var run = Shaper.Shape(font.Typeface, s, features);
+            IReadOnlyList<PlacedGlyph> shapedGlyphs = run.Glyphs;
             RequireNoMissingGlyphsForPdfA(shapedGlyphs, font);
+
+            // The Tc operator adds its spacing after every glyph shown. In a run where a letter and its mark are glyphs of their own it would push the mark off the letter and
+            // count twice, so such a run is placed glyph by glyph too.
+            int units = run.UnitCount;
+            bool placesEachGlyph = units < shapedGlyphs.Count && _gfxState.RealizedCharSpace != 0;
             for (var glyphIndex = 0; glyphIndex < shapedGlyphs.Count; glyphIndex++)
             {
                 var glyph = shapedGlyphs[glyphIndex];
                 if (glyph.XAdvanceDelta != 0 || glyph.YAdvanceDelta != 0 || glyph.XOffset != 0 || glyph.YOffset != 0)
-                    hasGposDeltas = true;
+                    placesEachGlyph = true;
             }
 
             // The glyph ids as the hex string literal of a CID-keyed font, written once: this used to go through a StringBuilder,
@@ -205,7 +209,7 @@ internal sealed partial class PdfGraphicsRenderer
                 //verticalOffset = font.Size * PdfConstants.BoldEmphasis / 2;
             }
 
-            double laidOutEndX = x + width + (shapedGlyphs?.Count ?? 0) * letterSpacing;
+            double laidOutEndX = x + width + units * letterSpacing;
             bool shownAtPen = isOnlySpaces
                 && TryShowAtPen(x, y + verticalOffset, text, font, contentLengthAtEntry);
 
@@ -216,9 +220,9 @@ internal sealed partial class PdfGraphicsRenderer
             string? actualText = null;
             if (!shownAtPen)
             {
-                for (var i = 0; i < shapedGlyphs!.Count; i++)
+                for (var i = 0; i < shapedGlyphs.Count; i++)
                 {
-                    if (shapedGlyphs![i].ClusterLength <= 0)
+                    if (shapedGlyphs[i].ClusterLength <= 0)
                     {
                         actualText = logicalText is not null && logicalText.Length == s.Length ? logicalText : s;
                         break;
@@ -235,7 +239,7 @@ internal sealed partial class PdfGraphicsRenderer
                 double skewSinus = italicSimulation ? font.ObliqueSkewSinus ?? PdfConstants.ItalicSkewAngleSinus : 0;
                 var baseline = new PaintPoint(x, y + verticalOffset);
 
-                if (hasGposDeltas)
+                if (placesEachGlyph)
                 {
                     // At least one glyph carries a nonzero GPOS delta (kerning's XAdvanceDelta/
                     // XOffset, or mark positioning's XOffset/YOffset - see GposPositioner) that a
@@ -243,7 +247,7 @@ internal sealed partial class PdfGraphicsRenderer
                     // individually positioned Td+Tj instead of one Tj over the whole run - the
                     // common case (no GPOS deltas) never reaches this branch, so existing output is
                     // otherwise byte-for-byte unchanged.
-                    DrawPositionedGlyphs(shapedGlyphs!, font, baseline, laidOutEndX, skewSinus, codes);
+                    DrawPositionedGlyphs(shapedGlyphs, font, baseline, laidOutEndX, skewSinus, codes);
                 }
                 else
                 {
@@ -269,23 +273,21 @@ internal sealed partial class PdfGraphicsRenderer
         return true;
     }
 
-    private static double MeasureShapedRunWidth(string text, TypefaceFont font, IReadOnlyList<PlacedGlyph> glyphs)
+    private static double MeasureShapedRunWidth(TypefaceFont font, IReadOnlyList<PlacedGlyph> glyphs)
     {
         int designWidth = 0;
+        int units = 0;
         for (int i = 0; i < glyphs.Count; i++)
         {
             PlacedGlyph glyph = glyphs[i];
             designWidth += (int)Math.Round(font.Typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta);
+            if (glyph.EndsUnit)
+                units++;
         }
 
         double width = designWidth * font.Size / font.Typeface.Metrics.UnitsPerEm;
         if ((font.SyntheticStyle & SyntheticStyle.Bold) != 0)
-        {
-            int characterCount = 0;
-            foreach (Rune _ in text.EnumerateRunes())
-                characterCount++;
-            width += characterCount * font.Size * PdfConstants.BoldEmphasis;
-        }
+            width += units * font.Size * PdfConstants.BoldEmphasis;
 
         return width;
     }
@@ -359,8 +361,8 @@ internal sealed partial class PdfGraphicsRenderer
             // FontHelper.MeasureString/PdfCanvas.GetTextOutline's identical advance math.
             // Each glyph is placed by an absolute Td, so the Tc character-spacing operator cannot move the next
             // one: what it stands for - letter-spacing, and the extra width of a simulated bold - has to be part
-            // of the pen advance, as layout counts both in the word's width.
-            penX += (font.Typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + _gfxState.RealizedCharSpace;
+            // of the pen advance, as layout counts both in the word's width: once for a letter with its marks.
+            penX += (font.Typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + (glyph.EndsUnit ? _gfxState.RealizedCharSpace : 0);
             (lastGlyphX, lastGlyphY) = (glyphX, glyphY);
         }
 

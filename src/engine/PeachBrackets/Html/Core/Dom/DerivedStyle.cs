@@ -103,6 +103,7 @@ namespace PeachBrackets.Html.Dom
             internal (double SizeScale, double BaselineShift)? _subSuperscriptSynthesis;
             internal Font? _subSuperscriptFont;
             internal Dictionary<(int Codepoint, double Scale, EmojiPresentation Presentation), Font>? _codepointFontCache;
+            internal Dictionary<(string Sequence, double Scale, EmojiPresentation Presentation), (Font Font, int Length)>? _sequenceFontCache;
             internal double?[]? _fontRatioCache;
             internal FontPalette? _actualFontPalette;
             internal bool _actualFontPaletteResolved;
@@ -2077,13 +2078,52 @@ namespace PeachBrackets.Html.Dom
             if (Shaping._codepointFontCache is not null && Shaping._codepointFontCache.TryGetValue(cacheKey, out var cached))
                 return cached;
 
+            var font = FindFont(codepoint.ToString(), sizeScale, presentation) ?? (sizeScale == 1.0 ? ActualFont : ActualSmallCapsFont);
+
+            (Shaping._codepointFontCache ??= [])[cacheKey] = font;
+            return font;
+        }
+
+        /// <summary>
+        /// The font this box uses for the character at a place of <paramref name="text"/> together with the combining marks after it, and how many UTF-16 code units of the text it draws.
+        /// A letter and its marks are set in one font (CSS Fonts 4 §5.3, cluster matching), so a font of the stack that has the letter without its accent gives way to one that can draw both.
+        /// Where no font at all can, the longest beginning that one can draw is what the length covers, and the marks after it are matched on their own. Splitting a word into runs of one font,
+        /// measuring a run and painting it all ask here, so they agree.
+        /// </summary>
+        public (Font Font, int Length) ActualFontAt(string text, int index, double sizeScale = 1.0)
+        {
+            var presentation = Emoji.ResolveAt(ActualFontVariantEmoji.ToEmojiMode(), text, index);
+            Rune.DecodeFromUtf16(text.AsSpan(index), out var letter, out var letterLength);
+            var length = CombiningSequences.LengthAt(text, index);
+            if (length == letterLength)
+                return (ActualFontForCodepoint(letter, sizeScale, presentation), length);
+
+            var cacheKey = (text.Substring(index, length), sizeScale, presentation);
+            if (Shaping._sequenceFontCache is not null && Shaping._sequenceFontCache.TryGetValue(cacheKey, out var cached))
+                return cached;
+
+            Font? font;
+            while ((font = FindFont(text.Substring(index, length), sizeScale, presentation)) is null && length > letterLength)
+            {
+                Rune.DecodeLastFromUtf16(text.AsSpan(index, length), out _, out var last);
+                length -= last;
+            }
+
+            var found = font is not null ? (font, length) : (ActualFontForCodepoint(letter, sizeScale, presentation), letterLength);
+            (Shaping._sequenceFontCache ??= [])[cacheKey] = found;
+            return found;
+        }
+
+        /// <summary>The font for one character, or for a letter with its marks, at its adjusted size; null when no font has it.</summary>
+        private Font? FindFont(string sequence, double sizeScale, EmojiPresentation presentation)
+        {
             // Fallback faces start from the unadjusted size: font-size-adjust is applied per face below, not inherited
             // from the primary's already-adjusted size.
             var size = GetEmHeight() * sizeScale;
             // Resolve against the full authored font-family stack (not the cascade-collapsed single family)
             // so a codepoint the first family can't supply falls back to a later one.
             var family = Style.Font.FontFamilyList ?? Style.Font.FontFamily!;
-            var font = Owner.GetCachedFontForCodepoint(family, size, GetActualFontStyleFlags(), codepoint, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, presentation, ActualFontVariationSettings);
+            var font = Owner.GetCachedFontForCodepoint(family, size, GetActualFontStyleFlags(), sequence, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, presentation, ActualFontVariationSettings);
 
             if (font is not null && SizeAdjust is { } adjust)
             {
@@ -2094,13 +2134,10 @@ namespace PeachBrackets.Html.Dom
 
                 if (adjustedSize > 0 && Math.Abs(adjustedSize - size) > 1e-9)
                 {
-                    font = Owner.GetCachedFontForCodepoint(family, adjustedSize, GetActualFontStyleFlags(), codepoint, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, presentation, ActualFontVariationSettings) ?? font;
+                    font = Owner.GetCachedFontForCodepoint(family, adjustedSize, GetActualFontStyleFlags(), sequence, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, presentation, ActualFontVariationSettings) ?? font;
                 }
             }
 
-            font ??= sizeScale == 1.0 ? ActualFont : ActualSmallCapsFont;
-
-            (Shaping._codepointFontCache ??= [])[cacheKey] = font;
             return font;
         }
 
