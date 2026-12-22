@@ -245,11 +245,13 @@ public sealed class PdfPageText
                 continue;
             }
 
+            // An accent that is a glyph of its own is drawn back over its letter, before the spacing that follows the letter and as far back as a wide letter begins.
+            bool isMark = IsMark(g.Text);
             Vector2 delta = g.Start - lastEnd;
-            float along = open ? Vector2.Dot(delta, dir) - lastTracking : 0;      // what the file's own spacing explains is not a gap
+            float along = open ? Vector2.Dot(delta, dir) - (isMark ? 0 : lastTracking) : 0;      // what the file's own spacing explains is not a gap
             float across = open ? Math.Abs(delta.X * -dir.Y + delta.Y * dir.X) : 0;
             float reference = Math.Max(size, lastSize);
-            bool sameLine = open && across <= 0.6f * reference && along >= -0.6f * reference && Vector2.Dot(glyphDir, dir) > 0.7f;
+            bool sameLine = open && across <= 0.6f * reference && along >= (isMark ? -1.5f : -0.6f) * reference && Vector2.Dot(glyphDir, dir) > 0.7f;
 
             if (open && !sameLine)
             {
@@ -271,6 +273,9 @@ public sealed class PdfPageText
                 var p1 = g.Start + advance * ((k + 1) / (float)g.Text.Length);
                 Add(g.Text[k], Bounds(p0, p1, g.Up));
             }
+            // The letter still ends where it did, and the next glyph is no gap after the accent.
+            if (sameLine && isMark && Vector2.Dot(g.End - lastEnd, dir) <= 0) continue;
+
             if (!open) dir = glyphDir;
             open = true;
             lastEnd = g.End;
@@ -280,6 +285,16 @@ public sealed class PdfPageText
 
         if (open) lines.Add(new PdfTextRange(lineStart, text.Length - lineStart));
         return new PdfPageText(text.ToString(), [.. rects], [.. lineOf], lines);
+    }
+
+    /// <summary>Whether a glyph stands for combining marks only, which belong to the letter it is drawn on.</summary>
+    private static bool IsMark(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)) return false;
+        }
+        return true;
     }
 
     /// <summary>The axis-aligned box of a glyph from its baseline start and end and its up vector.</summary>

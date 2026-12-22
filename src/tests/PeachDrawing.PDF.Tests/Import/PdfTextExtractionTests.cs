@@ -178,6 +178,26 @@ namespace PeachDrawing.PDF.Tests.Import
             Assert.Equal(f.X + 2.5, i.X, 3);
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData("4 Tc ")]
+        public void AnAccentDrawnOverItsLetter_IsNotFollowedByASpace(string spacing)
+        {
+            // The accent has no width of its own; the file moves the pen 3 pt back to draw it, over the letter that is 5 pt wide, and on again.
+            var widths = Enumerable.Range(32, 224).Select(code => code == '`' ? "0" : "500");
+            var cmap = TestPdf.Stream("", "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <60> <0301> endbfchar");
+            var font = "<< /Type /Font /Subtype /TrueType /BaseFont /Arial /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 /Widths [" + string.Join(" ", widths) + "] /ToUnicode 6 0 R >>";
+            var back = spacing.Length == 0 ? 300 : 700;
+            var source = PdfPageSource.Open(TestPdf.Build($"BT /F1 10 Tf {spacing}10 40 Td [(a) {back} (`) -300 (b)] TJ ( c) Tj ET", resources: "/Font << /F1 5 0 R >>",
+                extraObjects: [font, cmap]));
+
+            var accented = source.GetText(0);
+
+            Assert.Equal("a\u0301b c", accented.Text);
+            Assert.Equal(12, accented.GetBounds(1, 1)[0].X, 3);
+            Assert.Equal(spacing.Length == 0 ? 15 : 19, accented.GetBounds(2, 1)[0].X, 3);
+        }
+
         [Fact]
         public void BadPageNumbers_Throw()
         {
