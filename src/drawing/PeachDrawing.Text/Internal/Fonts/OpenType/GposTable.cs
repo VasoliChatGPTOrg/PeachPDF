@@ -132,6 +132,10 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
     internal sealed class GposPairAdjustmentSubtable
     {
         public required CoverageTable Coverage { get; init; }
+
+        /// <summary>Whether the subtable has values for the second glyph of a pair (a `valueFormat2` other than 0), in which case that glyph does not begin the next pair.</summary>
+        public bool HasSecondValues { get; init; }
+
         public GposPairValueRecord[][]? PairSets { get; init; }
         public ClassDefTable? ClassDef1 { get; init; }
         public ClassDefTable? ClassDef2 { get; init; }
@@ -182,6 +186,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
     {
         public required IReadOnlyList<GposPairAdjustmentSubtable> Subtables { get; init; }
         public ushort LookupFlag { get; init; }
+        public int? MarkFilteringSetIndex { get; init; }
     }
 
     /// <summary>
@@ -446,56 +451,27 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 var lookupIndices = new SortedSet<int>();
                 try
                 {
-
-                int scriptOffset = FindScript(scriptTagPreference);
-                if (scriptOffset < 0)
-                    return lookupIndices;
-
-                _face.Position = scriptOffset;
-                int defaultLangSysOffset = _face.ReadUShort();
-                if (defaultLangSysOffset == 0)
-                    return lookupIndices;
-
-                _face.Position = scriptOffset + defaultLangSysOffset;
-                _face.ReadUShort(); // lookupOrder - reserved, always 0
-                int requiredFeatureIndex = _face.ReadUShort();
-                int featureIndexCount = _face.ReadUShort();
-                var featureIndices = new int[featureIndexCount];
-                for (int i = 0; i < featureIndexCount; i++)
-                    featureIndices[i] = _face.ReadUShort();
-
-                var featureRecords = ReadFeatureRecords();
-
-                void CollectFeature(int featureIndex)
-                {
-                    if (featureIndex < 0 || featureIndex >= featureRecords.Length)
-                        return;
-                    var (tag, offset) = featureRecords[featureIndex];
-                    if (!featureTags.Contains(tag))
-                        return;
-
-                    // A FeatureVariations record that applies at this table's location replaces the feature's lookups; the tag stays.
-                    if (_substitutions is not null && _substitutions.TryGetValue(featureIndex, out var replacement))
+                    foreach ((int featureIndex, string tag, int offset) in ReadScriptFeatures(scriptTagPreference))
                     {
-                        foreach (int lookupIndex in replacement)
-                            lookupIndices.Add(lookupIndex);
-                        return;
+                        if (!featureTags.Contains(tag))
+                            continue;
+
+                        // A FeatureVariations record that applies at this table's location replaces the feature's lookups; the tag stays.
+                        if (_substitutions is not null && _substitutions.TryGetValue(featureIndex, out var replacement))
+                        {
+                            foreach (int lookupIndex in replacement)
+                                lookupIndices.Add(lookupIndex);
+                            continue;
+                        }
+
+                        _face.Position = offset;
+                        _face.ReadUShort(); // featureParams offset - ignored
+                        int lookupIndexCount = _face.ReadUShort();
+                        for (int i = 0; i < lookupIndexCount; i++)
+                            lookupIndices.Add(_face.ReadUShort());
                     }
 
-                    _face.Position = offset;
-                    _face.ReadUShort(); // featureParams offset - ignored
-                    int lookupIndexCount = _face.ReadUShort();
-                    for (int i = 0; i < lookupIndexCount; i++)
-                        lookupIndices.Add(_face.ReadUShort());
-                }
-
-                const int noRequiredFeature = 0xFFFF;
-                if (requiredFeatureIndex != noRequiredFeature)
-                    CollectFeature(requiredFeatureIndex);
-                foreach (int featureIndex in featureIndices)
-                    CollectFeature(featureIndex);
-
-                return lookupIndices;
+                    return lookupIndices;
                 }
                 catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentOutOfRangeException or OverflowException)
                 {
@@ -503,6 +479,57 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                     return [];
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether the script that <see cref="GetActiveLookupIndices"/> would take for these preferences has the feature <paramref name="featureTag"/>, be it
+        /// one without a single lookup. A damaged script or feature list has none.
+        /// </summary>
+        public bool HasFeature(IReadOnlyList<string> scriptTagPreference, string featureTag)
+        {
+            lock (_face.SyncRoot)
+            {
+                try
+                {
+                    return ReadScriptFeatures(scriptTagPreference).Exists(feature => feature.Tag == featureTag);
+                }
+                catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentOutOfRangeException or OverflowException)
+                {
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>The features of the default language system of the script <see cref="FindScript"/> takes, the required one first, each with its place in the feature list and the offset of its table. Callers must already hold `lock (_face.SyncRoot)`.</summary>
+        private List<(int Index, string Tag, int Offset)> ReadScriptFeatures(IReadOnlyList<string> scriptTagPreference)
+        {
+            var features = new List<(int, string, int)>();
+            int scriptOffset = FindScript(scriptTagPreference);
+            if (scriptOffset < 0)
+                return features;
+
+            _face.Position = scriptOffset;
+            int defaultLangSysOffset = _face.ReadUShort();
+            if (defaultLangSysOffset == 0)
+                return features;
+
+            _face.Position = scriptOffset + defaultLangSysOffset;
+            _face.ReadUShort(); // lookupOrder - reserved, always 0
+            int requiredFeatureIndex = _face.ReadUShort(); // 0xFFFF for none, which is past the end of any feature list
+            int featureIndexCount = _face.ReadUShort();
+            var featureIndices = new int[featureIndexCount + 1];
+            featureIndices[0] = requiredFeatureIndex;
+            for (int i = 1; i <= featureIndexCount; i++)
+                featureIndices[i] = _face.ReadUShort();
+
+            var featureRecords = ReadFeatureRecords();
+            foreach (int featureIndex in featureIndices)
+            {
+                if (featureIndex < featureRecords.Length)
+                    features.Add((featureIndex, featureRecords[featureIndex].Tag, featureRecords[featureIndex].Offset));
+            }
+
+            return features;
         }
 
         public GposSingleAdjustmentLookup? GetSingleAdjustmentLookup(int lookupListIndex)
@@ -827,7 +854,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 }
 
                 return subtables.Count > 0
-                    ? new GposPairAdjustmentLookup { Subtables = subtables, LookupFlag = header.LookupFlag }
+                    ? new GposPairAdjustmentLookup { Subtables = subtables, LookupFlag = header.LookupFlag, MarkFilteringSetIndex = header.MarkFilteringSetIndex }
                     : null;
             }
         }
@@ -864,7 +891,12 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                     pairSets[i] = records;
                 }
 
-                return new GposPairAdjustmentSubtable { Coverage = CoverageTable.Read(_face, coverageOffset), PairSets = pairSets };
+                return new GposPairAdjustmentSubtable
+                {
+                    Coverage = CoverageTable.Read(_face, coverageOffset),
+                    HasSecondValues = valueFormat2 != 0,
+                    PairSets = pairSets,
+                };
             }
 
             if (format == 2)
@@ -888,6 +920,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 return new GposPairAdjustmentSubtable
                 {
                     Coverage = CoverageTable.Read(_face, coverageOffset),
+                    HasSecondValues = valueFormat2 != 0,
                     ClassDef1 = ClassDefTable.Read(_face, classDef1Offset),
                     ClassDef2 = ClassDefTable.Read(_face, classDef2Offset),
                     Class2Count = class2Count,

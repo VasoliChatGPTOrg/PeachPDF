@@ -167,7 +167,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         }
 
         // AddTable's per-tag field assignment, keyed by DirectoryEntry.Tag. A tag with no entry here
-        // (e.g. kern) is recorded in TableDictionary but has no dedicated typed field.
+        // (e.g. kern, read only when a run asks for Kerning) is recorded in TableDictionary but has no dedicated typed field.
         static readonly FrozenDictionary<string, Action<OpenTypeFontface, OpenTypeFontTable>> TableAssigners =
             new Dictionary<string, Action<OpenTypeFontface, OpenTypeFontTable>>
             {
@@ -775,6 +775,32 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             lock (face.SyncRoot)
             {
                 return cache.GetOrAdd(key, factory);
+            }
+        }
+
+        private KernTable? _kerning;
+        private volatile bool _kerningRead;
+
+        /// <summary>The font's old kerning table (<c>kern</c>), or <see langword="null"/> when it has none. The kerning of its <c>GPOS</c> table comes before it.</summary>
+        internal KernTable? Kerning
+        {
+            get
+            {
+                if (!_kerningRead)
+                {
+                    lock (SyncRoot)
+                    {
+                        if (!_kerningRead)
+                        {
+                            _kerning = TableDictionary.TryGetValue(TableTagNames.Kern, out var entry)
+                                ? KernTable.TryRead(_fontSource.Bytes, entry.Offset, entry.Length)
+                                : null;
+                            _kerningRead = true;
+                        }
+                    }
+                }
+
+                return _kerning;
             }
         }
 

@@ -20,7 +20,7 @@ dotnet add package PeachDrawing.Text
 - **Fonts:** TrueType, OpenType (`glyf` and CFF), WOFF and WOFF2 loading; TrueType/OpenType collections; installed-font
   discovery on Windows, macOS, iOS (through CoreText, including Apple's hierarchical variable fonts), Linux (through fontconfig) and Android; CSS Fonts 4 face matching by weight, width and
   style; `unicode-range` and glyph-coverage fallback.
-- **Shaping:** GSUB and GPOS (ligatures, kerning, mark attachment, contextual lookups), Arabic and Syriac joining, the
+- **Shaping:** GSUB and GPOS (ligatures, kerning, mark attachment, contextual lookups), the old `kern` table of a font without GPOS kerning, Arabic and Syriac joining, the
   Universal Shaping Engine for Devanagari, Bengali, Gujarati and Tamil, Khmer's own separate coeng/subjoined-consonant
   shaping, default-ignorable handling, and `cmap` format 14 variation sequences.
 - **Outlines and color:** glyph outlines for `glyf`, CFF and CFF2, COLR v0 and v1 with CPAL, CBDT/CBLC and sbix bitmaps, and the SVG documents of the `SVG ` table.

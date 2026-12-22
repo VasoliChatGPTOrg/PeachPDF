@@ -354,8 +354,9 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         public IReadOnlyList<PlacedGlyph> Shape(string text, ShapeSettings features)
         {
             List<PlacedGlyph> glyphs = GsubShaper.Shape(this, text, features);
-            GposPositioner.Apply(this, glyphs, features);
-            ZeroMarkAdvances(glyphs, text);
+            if (!GposPositioner.Apply(this, glyphs, features))
+                KernTablePositioner.Apply(this, glyphs, text, features);
+            ZeroMarkAdvances(glyphs, text, features.ReverseForDisplay);
             DropHiddenIgnorables(glyphs);
 
             if (features.ReverseForDisplay)
@@ -365,32 +366,40 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         }
 
         /// <summary>
-        /// A non-spacing mark takes no room of its own: when positioning did not attach it to a base, its advance is taken away and the glyph is drawn back
-        /// over the base it follows, as HarfBuzz's fallback does (zeroing by the font's own glyph classes when it has them, else by the character's Unicode
-        /// category). Without this a combining mark in a font with no mark positioning is set as a letter of its own.
+        /// A non-spacing mark takes no room of its own (zeroing by the font's own glyph classes when it has them, else by the character's Unicode category), so its
+        /// advance is taken away. When positioning did not attach it to a base, the glyph is also drawn back over the base it follows, as HarfBuzz's fallback does; in a
+        /// run that is still to be reversed (<paramref name="reversed"/>) the pen stands at the left of the base already. Without this a combining mark in a font with no
+        /// mark positioning, or in one that gives all its glyphs the same width, is set as a letter of its own.
         /// </summary>
-        private void ZeroMarkAdvances(List<PlacedGlyph> glyphs, string text)
+        private void ZeroMarkAdvances(List<PlacedGlyph> glyphs, string text, bool reversed)
         {
             var gdef = FontFace.gdef?.Table;
-            for (var i = 0; i < glyphs.Count; i++)
+            for (var i = 1; i < glyphs.Count; i++)
             {
                 var glyph = glyphs[i];
-                if (glyph.AttachedToIndex is not null || glyph.ClusterLength <= 0 || glyph.IsHiddenIgnorable || glyph.ClusterStart >= text.Length)
-                    continue;
-
-                var glyphClass = gdef?.GetGlyphClass((ushort)glyph.GlyphIndex) ?? 0;
-                var isMark = glyphClass != 0
-                    ? glyphClass == 3
-                    : Rune.TryGetRuneAt(text, glyph.ClusterStart, out var rune) && Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.NonSpacingMark;
-                if (!isMark || i == 0)
+                if (glyph.IsHiddenIgnorable || !IsMark(glyph, text))
                     continue;
 
                 var width = GlyphIndexToWidth(glyph.GlyphIndex) + glyph.XAdvanceDelta;
                 if (width == 0)
                     continue;
 
-                glyphs[i] = glyph with { XAdvanceDelta = glyph.XAdvanceDelta - width, XOffset = glyph.XOffset - width };
+                var back = glyph.AttachedToIndex is null && !reversed ? width : 0;
+                glyphs[i] = glyph with { XAdvanceDelta = glyph.XAdvanceDelta - width, XOffset = glyph.XOffset - back };
+                AttachedMarks.Follow(glyphs, i, -back, 0, -width, gdef);
             }
+        }
+
+        /// <summary>Whether a glyph is a non-spacing mark: by the font's own glyph classes when it has one for the glyph, else by the Unicode category of its character. A glyph that stands for no character of its own is none.</summary>
+        internal bool IsMark(PlacedGlyph glyph, string text)
+        {
+            if (glyph.ClusterLength <= 0 || glyph.ClusterStart >= text.Length)
+                return false;
+
+            var glyphClass = FontFace.gdef?.Table?.GetGlyphClass((ushort)glyph.GlyphIndex) ?? 0;
+            return glyphClass != 0
+                ? glyphClass == 3
+                : Rune.TryGetRuneAt(text, glyph.ClusterStart, out var rune) && Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.NonSpacingMark;
         }
 
         /// <summary>
@@ -489,7 +498,9 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         /// Arabic text (a two-dot combining mark landing tens of points away from its own letter) rather
         /// than by reasoning about the math in the abstract - see this fix's own recent-fixes entry.
         /// Fixed by resolving each glyph's desired absolute X position before reversing - an unattached
-        /// glyph's own interval-mirror position, or (recursively, for a glyph with
+        /// glyph's own interval-mirror position plus its own offset (the interval is mirrored, an offset is
+        /// not: a font states a placement in the x direction of the page, whichever way the text runs), or
+        /// (recursively, for a glyph with
         /// <see cref="PlacedGlyph.AttachedToIndex"/> set) its base's own resolved position plus the same
         /// relative offset it had from that base in logical order, which is a purely geometric
         /// relationship reversal must not disturb - then, after reversing, assigning each glyph whatever
@@ -582,7 +593,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             }
             else
             {
-                result = totalWidth - logicalAbsX - advance[i];
+                result = totalWidth - naturalPos[i] - advance[i] + glyph.XOffset;
             }
 
             desiredX[i] = result;

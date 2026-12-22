@@ -1,4 +1,6 @@
 using PeachDrawing.Text.Internal.Fonts.OpenType;
+using PeachDrawing.Text.Shaping;
+using System.Collections.Generic;
 
 namespace PeachDrawing.Text.Internal.Text
 {
@@ -14,7 +16,7 @@ namespace PeachDrawing.Text.Internal.Text
     {
         private const ushort IgnoreBaseGlyphs = 0x0002;
         private const ushort IgnoreLigatures = 0x0004;
-        private const ushort IgnoreMarks = 0x0008;
+        internal const ushort IgnoreMarks = 0x0008;
         private const ushort UseMarkFilteringSet = 0x0010;
         private const ushort MarkAttachmentTypeShift = 8;
 
@@ -45,6 +47,22 @@ namespace PeachDrawing.Text.Internal.Text
                 default: // 0 unclassified, 4 Component (never used to define lookupFlag filtering)
                     return true;
             }
+        }
+
+        /// <summary>
+        /// The first glyph at or after <paramref name="from"/> that participates in a pair, or -1 when no such glyph is left. A glyph that stands for an invisible
+        /// character and leaves the run at the end never does: what it stands between are neighbours on the page. It allocates nothing, because the search for
+        /// pairs asks for every glyph of every run.
+        /// </summary>
+        public static int NextInPair(List<PlacedGlyph> glyphs, int from, ushort lookupFlag, GdefTable? gdef, CoverageTable? markFilteringSet)
+        {
+            for (int i = from; i < glyphs.Count; i++)
+            {
+                if (!glyphs[i].IsHiddenIgnorable && Participates((ushort)glyphs[i].GlyphIndex, lookupFlag, gdef, markFilteringSet))
+                    return i;
+            }
+
+            return -1;
         }
     }
 }

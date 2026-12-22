@@ -17,7 +17,8 @@ mark-attachment/cursive base search alike (see
 (single/pair adjustment - kerning), 3 (cursive attachment, a direct port of real HarfBuzz's own
 main-direction formula - see `GposPositioner.TryApplyCursivePair`), 4/5/6 (mark-to-base/mark-to-ligature/
 mark-to-mark attachment), and 7/8 (context/chained context positioning), unwrapping Type 9 (Extension
-Positioning) (see `PeachPDF.Text.GposPositioner`, `PeachPDF.Fonts.OpenType.GposTable`); per-language
+Positioning) (see `PeachPDF.Text.GposPositioner`, `PeachPDF.Fonts.OpenType.GposTable`); the old `kern` table
+for a font whose GPOS table does not kern the run's script (see `KernTablePositioner`, `KernTable`); per-language
 GSUB feature selection (a script's language-specific `LangSys`, chosen via the element's
 nearest-ancestor `lang`/`xml:lang` - see `CssBox.Language` - resolved to an OpenType language tag via
 a curated `PeachPDF.Text.OpenTypeLanguageTags` table); Arabic/Syriac-family joining-form resolution -
