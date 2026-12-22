@@ -37,6 +37,7 @@ namespace PeachPDF.Rendering
                 HideWindowUI = value.HideWindowUI,
                 FitWindow = value.FitWindow,
                 CenterWindow = value.CenterWindow,
+                ReadsRightToLeft = value.ReadsRightToLeft,
                 PrintScaling = value.PrintScaling is { } scaling ? (PeachDrawing.PDF.PdfPrintScaling)(int)scaling : null,
                 Duplex = value.Duplex is { } duplex ? (PeachDrawing.PDF.PdfDuplex)(int)duplex : null,
             };

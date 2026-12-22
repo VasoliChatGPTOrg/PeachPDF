@@ -98,6 +98,12 @@ namespace PeachPDF
         /// <summary>Centre the viewer's window on the screen.</summary>
         public bool CenterWindow { get; set; }
 
+        /// <summary>
+        /// The text is read from right to left, as in Hebrew and Arabic books and in vertical writing, so a viewer that shows two pages beside each other
+        /// puts the earlier one on the right (ISO 32000-1, Table 150, <c>Direction</c>). It changes neither the pages nor their numbers.
+        /// </summary>
+        public bool ReadsRightToLeft { get; set; }
+
         /// <summary>How the print dialog scales the pages; null leaves it to the viewer.</summary>
         public PdfPrintScaling? PrintScaling { get; set; }
 

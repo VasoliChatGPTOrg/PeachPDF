@@ -1043,6 +1043,7 @@ namespace PeachPDF
                 HideWindowUI = configured?.HideWindowUI ?? false,
                 FitWindow = configured?.FitWindow ?? false,
                 CenterWindow = configured?.CenterWindow ?? false,
+                ReadsRightToLeft = configured?.ReadsRightToLeft ?? false,
                 PrintScaling = configured?.PrintScaling ?? script.PrintScaling,
                 Duplex = configured?.Duplex ?? script.Duplex,
             };

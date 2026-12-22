@@ -80,6 +80,16 @@ public class PdfViewerSettingsTests
         Assert.Matches(@"/Duplex\s*/DuplexFlipLongEdge", pdf);
         Assert.DoesNotContain("/HideMenubar", pdf);
         Assert.DoesNotContain("/CenterWindow", pdf);
+        Assert.DoesNotContain("/Direction", pdf);
+    }
+
+    [Fact]
+    public void ADocumentReadFromRightToLeft_SaysSoToTheViewer()
+    {
+        var pdf = Write(o => o.Viewer = new PdfViewerOptions { ReadsRightToLeft = true }, pages: 3);
+
+        Assert.Contains("/ViewerPreferences", pdf);
+        Assert.Matches(@"/Direction\s*/R2L", pdf);
     }
 
     [Theory]

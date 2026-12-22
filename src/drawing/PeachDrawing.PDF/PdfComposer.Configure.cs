@@ -323,6 +323,7 @@ public sealed partial class PdfComposer
             if (viewer.HideWindowUI) elements.SetBoolean("/HideWindowUI", true);
             if (viewer.FitWindow) elements.SetBoolean("/FitWindow", true);
             if (viewer.CenterWindow) elements.SetBoolean("/CenterWindow", true);
+            if (viewer.ReadsRightToLeft) elements.SetName("/Direction", "/R2L");
             if (viewer.PrintScaling is { } scaling)
                 elements.SetName("/PrintScaling", scaling == PdfPrintScaling.None ? "/None" : "/AppDefault");
             if (viewer.Duplex is { } duplex)

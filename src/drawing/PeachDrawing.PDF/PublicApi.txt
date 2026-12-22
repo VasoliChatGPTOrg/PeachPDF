@@ -657,6 +657,7 @@ PeachDrawing.PDF.PdfViewerOptions : sealed class
   property Boolean HideMenubar { get; set; }
   property Boolean HideToolbar { get; set; }
   property Boolean HideWindowUI { get; set; }
+  property Boolean ReadsRightToLeft { get; set; }
   property PdfDuplex? Duplex { get; set; }
   property PdfPrintScaling? PrintScaling { get; set; }
 PeachDrawing.PDF.PdfXConformance : enum Int32

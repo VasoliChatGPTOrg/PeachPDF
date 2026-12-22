@@ -95,6 +95,21 @@ namespace PeachPDF.Tests.PdfBackendTests
             Assert.Null(((PeachPDF.PdfEncryptionOptions?)null).ToEngine());
         }
 
+        [Fact]
+        public void ViewerOptions_MapsEveryProperty()
+        {
+            // Every flag is set and every choice has its second value, so a property the mapping leaves out keeps another value than its original.
+            var original = new PeachPDF.PdfViewerOptions();
+            foreach (var property in typeof(PeachPDF.PdfViewerOptions).GetProperties())
+                property.SetValue(original, Nullable.GetUnderlyingType(property.PropertyType) is { } choice ? Enum.ToObject(choice, 1) : true);
+
+            var mapped = original.ToEngine()!;
+
+            foreach (var property in typeof(PeachDrawing.PDF.PdfViewerOptions).GetProperties())
+                Assert.True(property.GetValue(mapped) is { } value && Convert.ToInt32(value) == 1, property.Name);
+            Assert.Null(((PeachPDF.PdfViewerOptions?)null).ToEngine());
+        }
+
         private static string Describe(Type enumType) =>
             string.Join(",", Enum.GetNames(enumType).Select(n => n + "=" + Convert.ToInt64(Enum.Parse(enumType, n))));
     }
