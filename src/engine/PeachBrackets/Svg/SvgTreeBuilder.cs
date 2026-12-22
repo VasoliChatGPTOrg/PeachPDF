@@ -2225,7 +2225,7 @@ namespace PeachBrackets.Svg
             var languageSystemTag = inherited.LanguageSystemTag;
             if (!string.IsNullOrEmpty(languageOverrideAttr) && !languageOverrideAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase))
             {
-                if (languageOverrideAttr.Equals("normal", StringComparison.OrdinalIgnoreCase))
+                if (languageOverrideAttr.Equals("normal", StringComparison.OrdinalIgnoreCase) || languageOverrideAttr.Equals("initial", StringComparison.OrdinalIgnoreCase))
                     languageSystemTag = null;
                 else if (FontLanguageOverrideGrammar.Resolve(languageOverrideAttr) is { } overrideTag)
                     languageSystemTag = overrideTag;
@@ -2869,7 +2869,8 @@ namespace PeachBrackets.Svg
             run.LetterSpacing = runFont.LetterSpacing;
             run.WordSpacing = runFont.WordSpacing;
             run.ShapingFeatures = new ShapeSettings(
-                runFont.OptimizeSpeed && runFont.LigaturesNormal ? LigatureSet.Required : runFont.Ligatures,
+                TextShapingFeatureResolver.ApplyLetterSpacing(
+                    runFont.OptimizeSpeed && runFont.LigaturesNormal ? LigatureSet.Required : runFont.Ligatures, runFont.LetterSpacing),
                 resolvedCaps, runFont.Numeric, runFont.EastAsian,
                 TextShapingFeatureResolver.ToFeatureSettings(DerivedStyle.MergeExplicitFeatures(runFont.FeatureSettings,
                     FontVariantAlternatesResolver.Resolve(runFont.FontVariantAlternates, FirstFamily(runFont.Family), _fontFeatureValues))),

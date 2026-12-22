@@ -1508,9 +1508,27 @@ namespace PeachBrackets.Html.Dom
         /// a separate <c>no-contextual</c>) leaves contextual alternates on, and vice versa - each
         /// axis is resolved independently rather than as one all-or-nothing default.
         /// </summary>
-        public LigatureSet ActualFontVariantLigatures =>
-            Shaping._actualFontVariantLigatures ??= TextShapingFeatureResolver.ResolveLigatures(
-                TextShapingFeatureResolver.ApplyTextRendering(Style.Font.FontVariantLigatures, Style.Font.TextRendering.Value));
+        /// <remarks>
+        /// Letter spacing takes the optional ones away again, whatever this property asks for (see
+        /// <see cref="TextShapingFeatureResolver.ApplyLetterSpacing"/>).
+        /// </remarks>
+        public LigatureSet ActualFontVariantLigatures
+        {
+            get
+            {
+                if (Shaping._actualFontVariantLigatures is { } cached) return cached;
+
+                MeasureLetterSpacing();
+
+                var resolved = TextShapingFeatureResolver.ApplyLetterSpacing(
+                    TextShapingFeatureResolver.ResolveLigatures(
+                        TextShapingFeatureResolver.ApplyTextRendering(Style.Font.FontVariantLigatures, Style.Font.TextRendering.Value)),
+                    ActualLetterSpacing);
+
+                Shaping._actualFontVariantLigatures = resolved;
+                return resolved;
+            }
+        }
 
 
         /// <summary>
@@ -1675,16 +1693,9 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
-        // Combines font-feature-settings and font-variant-alternates into one tag-deduplicated list, an
-        // alternates entry always replacing a feature-settings entry for the same tag (CSS Fonts 4 §6.8:
-        // "a value in font-variant-alternates takes precedence over the value in font-feature-settings")
-        // - done here, as a merge step, rather than by adding the open-ended ssNN/cvNN/salt/swsh/ornm/nalt/
-        // hist tag set to GsubShaper's own fixed ReservedTags (which only covers the closed enum-backed
-        // tag sets the other font-variant-* longhands produce). Deduplicating here also sidesteps a subtler
-        // ordering hazard in GsubShaper.GetActiveLookupIndices: a bare concatenation would let a
-        // feature-settings entry with value >= 2 (routed through its own customAltIndexByTag pass, which
-        // always overwrites last) silently outlast a same-tag alternates entry with value 1 (routed through
-        // defaultTags), regardless of which one was actually appended later.
+        // Combines font-variant-alternates and font-feature-settings into one list with one entry for a tag, the
+        // feature-settings entry where both have one: font-feature-settings is resolved after font-variant and all of
+        // its longhands (CSS Fonts 4 §7.2).
         internal static IReadOnlyList<(string Tag, int Value)> MergeExplicitFeatures(
             IReadOnlyList<(string Tag, int Value)> featureSettings, IReadOnlyList<(string Tag, int Value)> alternates)
         {
@@ -1692,8 +1703,8 @@ namespace PeachBrackets.Html.Dom
             if (featureSettings.Count == 0) return alternates;
 
             var merged = new Dictionary<string, int>(featureSettings.Count + alternates.Count);
-            foreach (var (tag, value) in featureSettings) merged[tag] = value;
             foreach (var (tag, value) in alternates) merged[tag] = value;
+            foreach (var (tag, value) in featureSettings) merged[tag] = value;
 
             var result = new List<(string, int)>(merged.Count);
             foreach (var pair in merged) result.Add((pair.Key, pair.Value));

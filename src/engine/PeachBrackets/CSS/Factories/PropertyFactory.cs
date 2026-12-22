@@ -30,6 +30,8 @@ namespace PeachBrackets.Css
         // serialization query) only; CreateShorthand/GetLonghands/IsShorthand still work.
         private readonly HashSet<string> _logicalShorthands = [with(StringComparer.OrdinalIgnoreCase)];
 
+        private readonly HashSet<(string Shorthand, string Longhand)> _onlyReset = [];
+
         private readonly FrozenDictionary<string, LonghandCreator> _fonts;
 
         // @property descriptors (syntax / initial-value / inherits). Their values have no fixed CSS grammar
@@ -219,38 +221,39 @@ namespace PeachBrackets.Css
                 PropertyNames.FlexDirection,
                 PropertyNames.FlexWrap);
 
-            // CSS Fonts 4 §7.7 "Reset Implicitly": the font-variant-* longhands (and
-            // font-feature-settings) reset to their initial value whenever `font` is set, even though
-            // none of them can be written as part of `font`'s own shorthand syntax -
-            // ShorthandProperty.Export does exactly that for any longhand in this list the grammar
-            // didn't extract a value for. font-size-adjust/font-palette are on the same spec list but
-            // aren't listed here yet (pre-existing, not introduced by this change).
             AddShorthand(PropertyNames.Font, () => new FontProperty(),
                 PropertyNames.FontFamily,
                 PropertyNames.FontSize,
                 PropertyNames.FontStretch,
                 PropertyNames.FontStyle,
                 PropertyNames.FontVariantCaps,
-                PropertyNames.FontVariantLigatures,
-                PropertyNames.FontVariantNumeric,
-                PropertyNames.FontVariantEastAsian,
-                PropertyNames.FontVariantPosition,
-                PropertyNames.FontVariantEmoji,
-                PropertyNames.FontVariantAlternates,
-                PropertyNames.FontKerning,
-                PropertyNames.FontOpticalSizing,
-                PropertyNames.FontVariationSettings,
                 PropertyNames.FontWeight,
                 PropertyNames.LineHeight);
+            // CSS Fonts 4 §2.7 "Reset Implicitly": set back to their initial values whenever `font` is set, even though none of
+            // them can be written as part of it. font-palette and font-synthesis-* are not among them.
+            AddOnlyReset(PropertyNames.Font,
+                PropertyNames.FontFeatureSettings,
+                PropertyNames.FontKerning,
+                PropertyNames.FontLanguageOverride,
+                PropertyNames.FontOpticalSizing,
+                PropertyNames.FontSizeAdjust,
+                PropertyNames.FontVariantAlternates,
+                PropertyNames.FontVariantEastAsian,
+                PropertyNames.FontVariantEmoji,
+                PropertyNames.FontVariantLigatures,
+                PropertyNames.FontVariantNumeric,
+                PropertyNames.FontVariantPosition,
+                PropertyNames.FontVariationSettings);
             AddShorthand(PropertyNames.FontSynthesis, () => new FontSynthesisProperty(),
                 PropertyNames.FontSynthesisWeight,
                 PropertyNames.FontSynthesisStyle,
                 PropertyNames.FontSynthesisSmallCaps,
                 PropertyNames.FontSynthesisPosition);
-            // font-variant is a real shorthand (see FontVariantProperty) over the 4 longhands below
-            // plus font-feature-settings; the @font-face `font-variant` descriptor is a separate,
-            // unrelated, never-cascaded registration (FontFaceVariantProperty, added to _fontsBuilder
-            // directly below, since AddShorthand has no `font: true` flag).
+            // font-variant is a real shorthand (see FontVariantProperty) over the longhands below, and
+            // not over font-feature-settings, which it does not reset (CSS Fonts 4 §6.11); the
+            // @font-face `font-variant` descriptor is a separate, unrelated, never-cascaded
+            // registration (FontFaceVariantProperty, added to _fontsBuilder directly below, since
+            // AddShorthand has no `font: true` flag).
             AddShorthand(PropertyNames.FontVariant, () => new FontVariantProperty(),
                 PropertyNames.FontVariantCaps,
                 PropertyNames.FontVariantLigatures,
@@ -258,8 +261,7 @@ namespace PeachBrackets.Css
                 PropertyNames.FontVariantEastAsian,
                 PropertyNames.FontVariantPosition,
                 PropertyNames.FontVariantEmoji,
-                PropertyNames.FontVariantAlternates,
-                PropertyNames.FontFeatureSettings);
+                PropertyNames.FontVariantAlternates);
             AddShorthand(PropertyNames.WebkitTextStroke, () => new WebkitTextStrokeProperty(),
                 PropertyNames.WebkitTextStrokeWidth,
                 PropertyNames.WebkitTextStrokeColor);
@@ -543,6 +545,16 @@ namespace PeachBrackets.Css
             AddShorthand(name, creator, longhands);
             _logicalShorthands.Add(name);
         }
+
+        // Longhands a registered shorthand sets back to their initial values and has no syntax for.
+        private void AddOnlyReset(string shorthand, params string[] longhands)
+        {
+            _mappingsBuilder[shorthand] = [.. _mappingsBuilder[shorthand], .. longhands];
+            foreach (var longhand in longhands) _onlyReset.Add((shorthand, longhand));
+        }
+
+        /// <summary>Whether <paramref name="shorthand"/> sets <paramref name="longhand"/> back to its initial value and has no way to state another.</summary>
+        internal bool IsOnlyReset(string shorthand, string longhand) => _onlyReset.Contains((shorthand, longhand));
 
         private void AddLonghand(string name, LonghandCreator creator, bool animatable = false, bool font = false)
         {

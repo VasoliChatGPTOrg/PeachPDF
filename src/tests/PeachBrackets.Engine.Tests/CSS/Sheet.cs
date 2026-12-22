@@ -737,12 +737,12 @@ h1 { color: blue }");
         {
             var decl = ParseDeclarations("font: bold 1em/2em monospace; content: \" (\" attr(href) \")\"");
             Assert.NotNull(decl);
-            // 16 longhands the `font` shorthand expands to (font-family, font-size, font-stretch,
-            // font-style, font-variant-caps, font-variant-ligatures, font-variant-numeric,
-            // font-variant-east-asian, font-variant-position, font-variant-emoji,
-            // font-variant-alternates, font-kerning, font-optical-sizing, font-variation-settings,
-            // font-weight, line-height) + content.
-            Assert.Equal(17, decl.Length);
+            // 7 longhands the `font` shorthand states (font-family, font-size, font-stretch, font-style,
+            // font-variant-caps, font-weight, line-height), 12 it resets (CSS Fonts 4 §2.7: font-feature-settings,
+            // font-kerning, font-language-override, font-optical-sizing, font-size-adjust, font-variant-alternates,
+            // font-variant-east-asian, font-variant-emoji, font-variant-ligatures, font-variant-numeric,
+            // font-variant-position, font-variation-settings) + content.
+            Assert.Equal(20, decl.Length);
 
             Assert.Equal("bold 1em / 2em monospace", decl.GetPropertyValue("font"));
 

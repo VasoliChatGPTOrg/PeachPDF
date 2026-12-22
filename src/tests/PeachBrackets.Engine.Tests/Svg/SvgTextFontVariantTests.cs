@@ -99,6 +99,41 @@ namespace PeachBrackets.Engine.Tests.Svg
             Assert.Contains(new FeatureSetting("ss01", 1), settings!);
         }
 
+        [Theory]
+        [InlineData("font-feature-settings=\"'ss01' 2, 'liga' off\"")]
+        [InlineData("font-feature-settings='\"ss01\" 2, \"liga\" off'")]
+        [InlineData("style=\"font-feature-settings: 'ss01' 2, 'liga' off\"")]
+        public void FontFeatureSettings_TakeTheirTagsInEitherQuotes(string attribute)
+        {
+            var g = Render($"""<text x="10" y="50" font-size="20" {attribute}>Hi</text>""");
+
+            var draw = Assert.Single(g.DrawStringCalls);
+            Assert.Equal([new FeatureSetting("ss01", 2), new FeatureSetting("liga", 0)], draw.Features!.Value.ExplicitFeatures!);
+        }
+
+        [Theory]
+        [InlineData("font-variant: small-caps", true)]
+        [InlineData("font: 20px sans-serif", false)]
+        public void FontFeatureSettings_StayUnderTheFontVariantShorthand_AndAreResetByTheFontShorthand(string style, bool kept)
+        {
+            // CSS Fonts 4 §6.11 and §2.7, for a setting the span inherits.
+            var g = Render($"""<text x="10" y="50" font-size="20" font-feature-settings='"ss01"'><tspan style="{style}">Hi</tspan></text>""");
+
+            var draw = Assert.Single(g.DrawStringCalls);
+            Assert.Equal(kept ? [new FeatureSetting("ss01", 1)] : [], draw.Features!.Value.ExplicitFeatures ?? []);
+        }
+
+        [Fact]
+        public void LetterSpacing_LeavesOnlyTheRequiredLigatures()
+        {
+            // CSS Text 3 §7.2; a ligature asked for by its tag still comes, because the shaper applies such settings last.
+            var g = Render("""<text x="10" y="50" font-size="20" letter-spacing="2" font-variant-ligatures="common-ligatures" font-feature-settings='"liga"'>Hi</text>""");
+
+            var draw = Assert.Single(g.DrawStringCalls);
+            Assert.Equal(LigatureSet.Required, draw.Features!.Value.Ligatures);
+            Assert.Equal([new FeatureSetting("liga", 1)], draw.Features!.Value.ExplicitFeatures!);
+        }
+
         [Fact]
         public void FontKerning_None_DisablesKerning()
         {

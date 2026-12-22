@@ -116,10 +116,11 @@ namespace PeachBrackets.Html.Utils
 
         /// <summary>Parses a cascaded <c>font-feature-settings</c> string (e.g. <c>"smcp" 1, "onum" 1</c>)
         /// into (tag, value) pairs - <c>on</c>/<c>off</c> resolve to 1/0, a bare tag with no value
-        /// defaults to 1. <c>normal</c> resolves to an empty list.</summary>
+        /// defaults to 1. <c>normal</c>, which is also what <c>initial</c> means, resolves to an empty list. A tag may stand in either kind of quotes,
+        /// because the value of an SVG presentation attribute comes as the author wrote it.</summary>
         internal static IReadOnlyList<(string Tag, int Value)> ResolveFeatureSettings(string value)
         {
-            if (value == Keywords.Normal)
+            if (value is Keywords.Normal or Keywords.Initial)
                 return [];
 
             var entries = new List<(string, int)>();
@@ -128,7 +129,7 @@ namespace PeachBrackets.Html.Utils
                 var parts = rawEntry.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length == 0) continue;
 
-                var tag = parts[0].Trim('"');
+                var tag = parts[0].Trim('"', '\'');
                 var settingValue = 1;
                 if (parts.Length > 1)
                 {
@@ -183,6 +184,14 @@ namespace PeachBrackets.Html.Utils
 
         /// <summary>The same, for the keyword text of an SVG presentation attribute: only a literal <c>none</c> turns kerning off.</summary>
         internal static bool ResolveKerning(string value) => value != Keywords.None;
+
+        /// <summary>
+        /// Letter spacing takes the optional ligatures away (CSS Text 3 §7.2, CSS Fonts 4 §7.2): the space goes between letters, and a ligature has
+        /// none between its own. Contextual alternates go with them, as they do in browsers, because a font can build its ligatures there as well.
+        /// Required ligatures stay, and <c>font-feature-settings</c>, which is applied after this, can turn any of the others on again.
+        /// </summary>
+        internal static LigatureSet ApplyLetterSpacing(LigatureSet ligatures, double letterSpacing) =>
+            letterSpacing == 0 ? ligatures : ligatures & LigatureSet.Required;
 
         private static bool Contains(string[] tokens, string token)
         {

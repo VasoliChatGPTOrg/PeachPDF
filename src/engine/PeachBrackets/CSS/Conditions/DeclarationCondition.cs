@@ -57,7 +57,7 @@ namespace PeachBrackets.Css
                 if (CssGlobalKeywords.TryParse(value, out _))
                     return true;
 
-                // Let Layer A's own shorthand grammar - ShorthandProperty.Export, the exact mechanism
+                // Let Layer A's own shorthand grammar - ShorthandProperty.Expand, the exact mechanism
                 // StylesheetComposer uses to expand a real shorthand declaration into longhands during
                 // parsing - resolve what `value` actually means per longhand, rather than re-deriving
                 // shorthand grammar here (this repo's "one parser" convention - see CLAUDE.md). A
@@ -68,10 +68,7 @@ namespace PeachBrackets.Css
                 if (!shorthand.TrySetValue(_tokenValue))
                     return false;
 
-                var longhands = PropertyFactory.Instance.CreateLonghandsFor(name);
-                shorthand.Export(longhands);
-
-                return longhands.All(longhand =>
+                return shorthand.Expand().All(longhand =>
                     CssGlobalKeywords.TryParse(longhand.Value, out _) || CssPropertyRegistry.SupportsDeclaration(renderContext, longhand.Name, longhand.Value));
             }
 

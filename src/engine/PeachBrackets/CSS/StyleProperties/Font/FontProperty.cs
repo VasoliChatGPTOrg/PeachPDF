@@ -1,5 +1,6 @@
 ﻿namespace PeachBrackets.Css
 {
+    using System;
     using static Converters;
 
     internal sealed class FontProperty : ShorthandProperty
@@ -23,5 +24,8 @@
         }
 
         internal override IValueConverter Converter => StyleConverter;
+
+        /// <summary>A part at its initial value is left out, the line height with its slash. The size and the family cannot be: without them the shorthand says nothing.</summary>
+        public override string? Stringify(Property[] properties) => base.Stringify(Array.FindAll(properties, property => !property.IsInitial));
     }
 }

@@ -77,6 +77,13 @@ per-word treatment HTML text gets).
   not fixed here, since doing so means widening `TryHyphenateWord`'s own word-splitting logic to slice
   all three fields the same way `CssBox.AppendWordsFromText` already does, a change to shared
   hyphenation code rather than this feature's own files.
+- **An explicit feature setting cannot switch off what a complex script's own stage applies.** `font-feature-settings`
+  is applied last and wins over everything else (CSS Fonts 4 §7.2), but a joining, USE or Khmer run applies its
+  `ccmp`/`locl` and its script features (`init`/`medi`/`fina`/`isol`, `rphf`, `half`, `pref` and the rest) before
+  its own reordering, in stages that do not look at `ShapeSettings.ExplicitFeatures`. A `"ccmp" 0` or `"init" 0` on such
+  a run changes nothing, and the general feature pass skips an explicit `ccmp`/`locl` there so that it does not apply
+  them a second time. HarfBuzz honors the request and leaves letters unjoined. Not implemented: what is lost is the
+  ability to break the script, and the stages would each have to take the settings.
 - **Per-language selection is a curated BCP-47 → OpenType-tag subset**, not the full ~7000-row
   OpenType Language System Tags registry (not mechanically derivable from BCP-47). A language absent
   from the table simply falls back to the script's `DefaultLangSys`, same as before this existed.

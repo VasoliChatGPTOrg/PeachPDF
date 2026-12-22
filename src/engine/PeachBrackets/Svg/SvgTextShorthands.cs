@@ -17,7 +17,8 @@ namespace PeachBrackets.Svg
         [
             ("font", ["font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "font-family",
                 "font-variant-ligatures", "font-variant-position", "font-variant-numeric", "font-variant-east-asian",
-                "font-variant-alternates", "font-variant-emoji", "font-feature-settings", "font-kerning", "font-variation-settings"]),
+                "font-variant-alternates", "font-variant-emoji", "font-feature-settings", "font-kerning", "font-variation-settings",
+                "font-language-override", "font-optical-sizing", "font-size-adjust"]),
             ("font-variant", ["font-variant-caps", "font-variant-ligatures", "font-variant-position", "font-variant-numeric",
                 "font-variant-east-asian", "font-variant-alternates", "font-variant-emoji"]),
             ("font-synthesis", ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"]),

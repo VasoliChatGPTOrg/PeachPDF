@@ -3460,10 +3460,7 @@ namespace PeachBrackets.Html.Parse
 
             if (reparsed is ShorthandProperty { HasValue: true } shorthand)
             {
-                var longhands = PropertyFactory.Instance.CreateLonghandsFor(name);
-                shorthand.Export(longhands);
-
-                foreach (var longhand in longhands)
+                foreach (var longhand in shorthand.Expand())
                 {
                     // A longhand written after the shorthand wins over what the shorthand sets (or resets) it to.
                     if (pending.IsSetPlainAfter(longhand.Name, position))
@@ -3472,7 +3469,7 @@ namespace PeachBrackets.Html.Parse
                     // A sub-property the shorthand text didn't mention must still reset to its CSS-spec
                     // initial value (e.g. a prior "font-style: italic" must not survive a later
                     // "font: bold var(--sz) Arial") - matching what the non-var() shorthand path
-                    // (StyleDeclaration.SetShorthand/ShorthandProperty.Export) does. Export now gives an
+                    // (StyleDeclaration.SetShorthand/ShorthandProperty.Expand) does. Expand gives an
                     // omitted longhand HasValue:true with the literal "initial" sentinel (rather than
                     // HasValue:false) so it can win the normal cascade against an earlier rule's real
                     // value - AssignCssBlock's switch resolves that sentinel for the non-var() path, but

@@ -126,8 +126,8 @@ namespace PeachDrawing.Text.Internal.Text
             var perTableCache = LookupIndexCache.GetOrCreateValue(gpos);
             return perTableCache.GetOrAdd(features, static (key, gpos) =>
             {
-                // `font-kerning: none` gates `kern` off entirely; mark-positioning tags are requested
-                // unconditionally - combining-mark attachment isn't a stylistic opt-out the way
+                // `font-kerning: none` gates `kern` off; mark-positioning tags are requested
+                // whatever the typed settings say - combining-mark attachment isn't a stylistic opt-out the way
                 // kerning is (a diacritic would paint in the wrong place entirely without it). `curs`
                 // (cursive attachment - the mechanism that visually connects two joining-form glyphs
                 // GsubShaper.ApplyArabicJoiningFeatures already substituted) is requested exactly when
@@ -138,6 +138,21 @@ namespace PeachDrawing.Text.Internal.Text
                     tags.Add("kern");
                 if (key.JoiningForms is { Count: > 0 })
                     tags.Add("curs");
+
+                // Explicit settings come last here too, as they do in GsubShaper.GetActiveLookupIndices: "kern" 0 or 1 decides over the
+                // Kerning switch, a mark feature can be turned off by name, and a feature nothing else asks for (palt, halt, cpsp) can be
+                // asked for. Cursive attachment is the exception: it is worked out for joined right-to-left runs only (see
+                // TryApplyCursivePair), so it cannot be asked for in any other run.
+                if (key.ExplicitFeatures is not null)
+                {
+                    foreach ((string tag, int value) in key.ExplicitFeatures)
+                    {
+                        if (value <= 0)
+                            tags.Remove(tag);
+                        else if (tag != "curs")
+                            tags.Add(tag);
+                    }
+                }
 
                 var active = gpos.GetActiveLookupIndices(ResolveScriptPreference(key.ScriptTag), tags);
                 var ordered = new int[active.Count];

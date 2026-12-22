@@ -152,7 +152,7 @@ namespace PeachBrackets.Css
                 properties.Add(property);
             }
 
-            return shortHand.Stringify([.. properties]);
+            return shortHand.Stringify([.. properties]) ?? string.Empty;
         }
 
         public void SetPropertyValue(string propertyName, string propertyValue)
@@ -295,10 +295,7 @@ namespace PeachBrackets.Css
                 return;
             }
 
-            var properties = PropertyFactory.Instance.CreateLonghandsFor(shorthand.Name);
-            shorthand.Export(properties);
-
-            foreach (var property in properties) SetLonghand(property);
+            foreach (var property in shorthand.Expand()) SetLonghand(property);
         }
 
         private void RaiseChanged()

@@ -1193,8 +1193,7 @@ namespace PeachBrackets.Css
                                 }
                                 else
                                 {
-                                    resolvedProperties = PropertyFactory.Instance.CreateLonghandsFor(shorthandProperty.Name);
-                                    shorthandProperty.Export(resolvedProperties);
+                                    resolvedProperties = shorthandProperty.Expand();
                                 }
                             }
 

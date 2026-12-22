@@ -61,17 +61,16 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task Alternates_TakesPrecedenceOverFeatureSettingsForSameTag()
+        public async Task FeatureSettings_TakePrecedenceOverAlternatesForSameTag()
         {
-            // font-feature-settings turns ss01 off; font-variant-alternates's styleset(simple-a) still
-            // turns it on - CSS Fonts 4 §6.8: font-variant-alternates wins over font-feature-settings
-            // for a tag both touch.
+            // styleset(simple-a) turns ss01 on and font-feature-settings turns it off again: font-feature-settings is
+            // resolved after font-variant and all of its longhands (CSS Fonts 4 §7.2), whichever is written first.
             var container = await LayoutHtml(
-                "<span id=\"a\" style=\"font-feature-settings:'ss01' off; font-variant-alternates:styleset(simple-a)\">cat</span>");
+                "<span id=\"a\" style=\"font-feature-settings:'ss01' off; font-variant-alternates:styleset(simple-a, simple-g)\">cat</span>");
             var box = FindWordsBox(container.Root!, "a");
 
-            var features = box.ActualTextShapingFeatures.ExplicitFeatures!;
-            Assert.Contains(new FeatureSetting("ss01", 1), features);
+            Assert.Equal([new FeatureSetting("ss01", 0), new FeatureSetting("ss02", 1)],
+                box.ActualTextShapingFeatures.ExplicitFeatures!.OrderBy(feature => feature.Tag));
         }
 
         [Fact]

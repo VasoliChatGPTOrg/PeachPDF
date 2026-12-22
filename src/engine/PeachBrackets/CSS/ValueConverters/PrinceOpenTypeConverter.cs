@@ -137,7 +137,7 @@ namespace PeachBrackets.Css
 
         public IPropertyValue Construct(Property[] properties) => null;
 
-        private sealed class PrinceOpenTypeValue : IPropertyValue
+        internal sealed class PrinceOpenTypeValue : IPropertyValue
         {
             private readonly string _capsKeyword;
             private readonly IReadOnlyList<string> _ligatureKeywords;
@@ -161,6 +161,9 @@ namespace PeachBrackets.Css
 
             public TokenValue Original { get; }
 
+            /// <summary>The features no longhand stands for, as a <c>font-feature-settings</c> value, or null when there are none.</summary>
+            public TokenValue FeatureSettings => _explicitFeatures.Count == 0 ? null : FeatureSettingsTokens(_explicitFeatures);
+
             public TokenValue ExtractFor(string name)
             {
                 if (name == PropertyNames.FontVariantCaps)
@@ -171,8 +174,6 @@ namespace PeachBrackets.Css
                     return KeywordListTokens(_numericKeywords);
                 if (name == PropertyNames.FontVariantEastAsian)
                     return KeywordListTokens(_eastAsianKeywords);
-                if (name == PropertyNames.FontFeatureSettings)
-                    return FeatureSettingsTokens(_explicitFeatures);
 
                 return null;
             }
@@ -197,8 +198,6 @@ namespace PeachBrackets.Css
 
             private static TokenValue FeatureSettingsTokens(IReadOnlyList<(string Tag, string Value)> entries)
             {
-                if (entries.Count == 0) return new TokenValue(Enumerable.Empty<Token>());
-
                 var tokens = new List<Token>();
                 foreach (var (tag, value) in entries)
                 {

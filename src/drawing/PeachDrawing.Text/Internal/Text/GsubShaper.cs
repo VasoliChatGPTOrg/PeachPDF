@@ -69,20 +69,6 @@ namespace PeachDrawing.Text.Internal.Text
         // type at that index ignores the paired value entirely.
         private static readonly ConditionalWeakTable<GsubTable, ConcurrentDictionary<ShapeSettings, KeyValuePair<int, int>[]>> LookupIndexCache = [];
 
-        // Every tag any font-variant-* longhand (ligatures/caps/numeric/east-asian) can itself
-        // produce - an explicit font-feature-settings entry for one of these is always superseded by
-        // the dedicated longhand's own request (CSS Fonts precedence: font-variant-* always wins over
-        // font-feature-settings for a tag it already controls), never treated as an independent
-        // request of its own. See GetActiveLookupIndices below.
-        private static readonly IReadOnlySet<string> ReservedTags = new HashSet<string>
-        {
-            "liga", "clig", "rlig", "dlig", "hlig", "calt",
-            "smcp", "c2sc", "pcap", "c2pc", "unic", "titl",
-            "lnum", "onum", "pnum", "tnum", "frac", "afrc", "ordn", "zero",
-            "jp78", "jp83", "jp90", "jp04", "smpl", "trad", "fwid", "pwid", "ruby",
-            "subs", "sups",
-        };
-
         private static readonly IReadOnlySet<string> EmptyTags = new HashSet<string>();
         private static readonly IReadOnlySet<string> SmallCapsTags = new HashSet<string> { "smcp" }.ToFrozenSet();
         private static readonly IReadOnlySet<string> AllSmallCapsTags = new HashSet<string> { "smcp", "c2sc" }.ToFrozenSet();
@@ -382,7 +368,8 @@ namespace PeachDrawing.Text.Internal.Text
                 // Gated on those two pre-stages NOT having run, because they already applied ccmp/locl for
                 // this same glyph list and a second application is not idempotent in general - a Type 2
                 // (Multiple Substitution) decomposition would happily decompose its own output again.
-                if (key.JoiningForms is not { Count: > 0 } && key.UseCategories is not { Count: > 0 } && key.KhmerCategories is not { Count: > 0 })
+                var stageAppliedCcmpLocl = key.JoiningForms is { Count: > 0 } || key.UseCategories is { Count: > 0 } || key.KhmerCategories is { Count: > 0 };
+                if (!stageAppliedCcmpLocl)
                 {
                     defaultTags.Add("ccmp");
                     defaultTags.Add("locl");
@@ -436,17 +423,24 @@ namespace PeachDrawing.Text.Internal.Text
                 if ((key.EastAsian & EastAsianSet.ProportionalWidth) != 0) defaultTags.Add("pwid");
                 if ((key.EastAsian & EastAsianSet.Ruby) != 0) defaultTags.Add("ruby");
 
+                // Explicit settings come last (CSS Fonts 4 §7.2: font-feature-settings is resolved after every font-variant-* property and
+                // after letter-spacing), so each one replaces whatever was decided about its tag above, and a later entry for a tag an
+                // earlier one. That goes for the features that are on by default too: only an explicit setting can turn those off (§7.1).
                 Dictionary<string, int>? customAltIndexByTag = null;
                 if (key.ExplicitFeatures is not null)
                 {
                     foreach ((string tag, int value) in key.ExplicitFeatures)
                     {
-                        if (value == 0 || ReservedTags.Contains(tag))
+                        // The stages before this one applied these two already: they are not undone here, and not applied a second time.
+                        if (stageAppliedCcmpLocl && CcmpLoclTags.Contains(tag))
                             continue;
+
+                        defaultTags.Remove(tag);
+                        customAltIndexByTag?.Remove(tag);
 
                         if (value >= 2)
                             (customAltIndexByTag ??= [])[tag] = value - 1;
-                        else
+                        else if (value == 1)
                             defaultTags.Add(tag);
                     }
                 }

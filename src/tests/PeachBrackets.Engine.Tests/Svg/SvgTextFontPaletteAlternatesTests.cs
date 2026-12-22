@@ -69,14 +69,14 @@ namespace PeachBrackets.Engine.Tests.Svg
         }
 
         [Fact]
-        public async Task Alternates_BeatsFeatureSettingsForSameTag()
+        public async Task FeatureSettings_BeatAlternatesForSameTag()
         {
+            // font-feature-settings is resolved after font-variant and all of its longhands (CSS Fonts 4 §7.2).
             var g = await Render(BundledFonts.Recursive, FeatureValues,
                 """font-feature-settings="'ss01' off" font-variant-alternates="styleset(simple-a)" """);
 
             var draw = Assert.Single(g.DrawStringCalls);
-            Assert.Contains(new FeatureSetting("ss01", 1), draw.Features!.Value.ExplicitFeatures!);
-            Assert.DoesNotContain(new FeatureSetting("ss01", 0), draw.Features!.Value.ExplicitFeatures!);
+            Assert.Equal([new FeatureSetting("ss01", 0)], draw.Features!.Value.ExplicitFeatures!);
         }
 
         [Fact]

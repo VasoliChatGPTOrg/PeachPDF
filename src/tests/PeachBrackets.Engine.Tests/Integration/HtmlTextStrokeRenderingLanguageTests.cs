@@ -16,7 +16,8 @@ namespace PeachBrackets.Engine.Tests.Integration
     {
         private static async Task<TestRecordingGraphics> PaintAsync(string style, string content = "Hi", string wrapperStyle = "")
         {
-            var html = LayoutHarness.Wrap($"<div style=\"{wrapperStyle}\"><p style=\"margin:0;font:20pt Arial;{style}\">{content}</p></div>");
+            // Not the font shorthand, which would set an inherited font-language-override back (CSS Fonts 4 §2.7).
+            var html = LayoutHarness.Wrap($"<div style=\"{wrapperStyle}\"><p style=\"margin:0;font-family:Arial;font-size:20pt;{style}\">{content}</p></div>");
             var (_, container) = await LayoutHarness.LayoutAsync(html);
 
             var g = new TestRecordingGraphics();

@@ -139,7 +139,7 @@ namespace PeachDrawing.Text.Shaping
     /// One OpenType feature a caller asks for by its tag, in the way CSS <c>font-feature-settings</c> does.
     /// </summary>
     /// <param name="Tag">The four-letter feature tag, such as <c>ss01</c>.</param>
-    /// <param name="Value">0 leaves the feature unrequested, 1 asks for it, and a larger number selects that alternate of a feature that has several. It cannot switch off a feature that shaping applies on its own, such as <c>ccmp</c> and <c>locl</c>.</param>
+    /// <param name="Value">0 turns the feature off, 1 asks for it, and a larger number selects that alternate of a feature that has several.</param>
     public readonly record struct FeatureSetting(string Tag, int Value);
 
     /// <summary>
@@ -149,9 +149,10 @@ namespace PeachDrawing.Text.Shaping
     /// <para>
     /// The requests fold into one, so the shaper can activate every lookup in a single pass in the order the font's own lookup
     /// list gives. The typed groups (<see cref="Ligatures"/>, <see cref="Caps"/>, <see cref="Numeric"/>,
-    /// <see cref="EastAsian"/>, <see cref="Position"/>) are kept apart from <see cref="ExplicitFeatures"/> because they carry
-    /// precedence and alternate-selection rules that a list of tags cannot: a tag a typed group controls is always decided by that
-    /// group, never by an explicit setting, which is CSS's rule for <c>font-variant-*</c> over <c>font-feature-settings</c>.
+    /// <see cref="EastAsian"/>, <see cref="Position"/>) are kept apart from <see cref="ExplicitFeatures"/> because they come
+    /// first: an explicit setting decides about its tag whatever a typed group or <see cref="Kerning"/> asks for, and the last
+    /// setting of a tag is the one that counts, which is CSS's rule for <c>font-feature-settings</c> over <c>font-variant-*</c>
+    /// and <c>font-kerning</c>.
     /// </para>
     /// <para>
     /// <see cref="JoiningForms"/>, <see cref="UseCategories"/> and <see cref="KhmerCategories"/> are for a run of a joining
@@ -162,15 +163,17 @@ namespace PeachDrawing.Text.Shaping
     /// <para>
     /// Write <c>new ShapeSettings()</c> or <see cref="Default"/> for the defaults; <c>default(ShapeSettings)</c> is all zeros and
     /// means no ligatures and no kerning. The features a font needs whatever is asked for - localized forms (<c>locl</c>), glyph
-    /// composition (<c>ccmp</c>), required variation alternates (<c>rvrn</c>) and mark positioning - apply under any settings.
+    /// composition (<c>ccmp</c>), required variation alternates (<c>rvrn</c>) and mark positioning - apply under any settings that do
+    /// not turn them off by their tag. What a joining script, an Indic script or Khmer applies in stages of its own - the positional
+    /// and syllable forms, and <c>ccmp</c> and <c>locl</c> before them - cannot be turned off, because the text is not readable without it.
     /// </para>
     /// </remarks>
     /// <param name="Ligatures">The ligature features to apply.</param>
     /// <param name="Caps">The caps feature to apply.</param>
     /// <param name="Numeric">The numeral features to apply.</param>
     /// <param name="EastAsian">The East Asian features to apply.</param>
-    /// <param name="ExplicitFeatures">Substitution (<c>GSUB</c>) features asked for by tag, or <see langword="null"/> for none. Positioning is not controlled this way: kerning is the <paramref name="Kerning"/> setting.</param>
-    /// <param name="Kerning">Whether to apply the font's kerning.</param>
+    /// <param name="ExplicitFeatures">Substitution (<c>GSUB</c>) and positioning (<c>GPOS</c>) features turned on or off by tag, applied after every other setting, or <see langword="null"/> for none. Cursive attachment (<c>curs</c>) can only be turned off this way, not asked for.</param>
+    /// <param name="Kerning">Whether to apply the font's kerning, unless <paramref name="ExplicitFeatures"/> says something about <c>kern</c>.</param>
     /// <param name="Language">A BCP 47 language tag that selects language-specific behaviour in the font, or <see langword="null"/> for none.</param>
     /// <param name="ScriptTag">The OpenType script tag the run is in (see <see cref="OpenTypeTags.ForScript"/>), or <see langword="null"/> to let the font's default script apply.</param>
     /// <param name="JoiningForms">For a run of a joining script, the positional form of each character, one for each code point, as <see cref="ArabicJoining.Resolve"/> returns them; otherwise <see langword="null"/>.</param>

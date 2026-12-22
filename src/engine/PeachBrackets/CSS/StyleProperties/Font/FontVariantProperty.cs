@@ -1,5 +1,7 @@
 #nullable disable
 
+using System;
+
 namespace PeachBrackets.Css
 {
     using static Converters;
@@ -36,5 +38,32 @@ namespace PeachBrackets.Css
         }
 
         internal override IValueConverter Converter => StyleConverter;
+
+        /// <summary>
+        /// Only what is stated is written. The keyword <c>none</c> is a value of the ligatures that can stand beside no other, so with another longhand
+        /// set there is no shorthand that says both.
+        /// </summary>
+        public override string Stringify(Property[] properties)
+        {
+            var stated = Array.FindAll(properties, property => !property.IsInitial);
+            var noLigatures = Array.Exists(stated, property => property.Name == PropertyNames.FontVariantLigatures && property.Value == Keywords.None);
+            return stated.Length == 0 ? Keywords.Normal : noLigatures && stated.Length > 1 ? null : base.Stringify(stated);
+        }
+
+        /// <summary>
+        /// The shorthand leaves <c>font-feature-settings</c> alone (CSS Fonts 4 §6.11). Only Prince's function states it, for a feature none of
+        /// the longhands stands for.
+        /// </summary>
+        public override Property[] Expand()
+        {
+            var longhands = base.Expand();
+            if (DeclaredValue is not PrinceOpenTypeConverter.PrinceOpenTypeValue { FeatureSettings: { } settings })
+                return longhands;
+
+            var features = PropertyFactory.Instance.CreateLonghand(PropertyNames.FontFeatureSettings);
+            if (features.TrySetValue(settings)) features.IsImportant = IsImportant;
+
+            return [.. longhands, features];
+        }
     }
 }

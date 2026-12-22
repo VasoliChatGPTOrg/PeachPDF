@@ -138,7 +138,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task FontFeatureSettingsExplicitValue_SelectsTheMatchingAlternateIndex_NotJustAnyAlternate()
         {
-            // "salt" (not a tag any font-variant-* longhand reserves) "2" must select alternate index 1
+            // "salt" (not a tag any font-variant-* longhand stands for) "2" must select alternate index 1
             // (value - 1) - salt.alt2's own PASS glyph sits at exactly that index, proving the explicit
             // CSS integer actually reaches the right alternate, not merely that the feature turns on.
             var box = await FindWordsBoxWithGsubFont(
@@ -173,17 +173,19 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task FontFeatureSettings_ReservedCapsTag_IsIgnored_FontVariantCapsAlwaysWinsForThatTag()
+        public async Task FontFeatureSettings_WinsOverFontVariantCapsForTheSameTag()
         {
-            // "pcap" is reserved to font-variant-caps (see GsubShaper.ReservedTags) per CSS Fonts'
-            // precedence rule - an explicit font-feature-settings value for it must never activate
-            // anything on its own, even a well-formed, in-range alternate index.
-            var box = await FindWordsBoxWithGsubFont(
+            // font-feature-settings is resolved after every font-variant-* property (CSS Fonts 4 §7.2), so it turns
+            // petite caps on where font-variant-caps leaves them off, and off where it asks for them (§6.6).
+            var on = await FindWordsBoxWithGsubFont(
                 $"<b id=\"w\" style='font-feature-settings:\"pcap\" 1'>{PcapAlt1}</b>");
+            var off = await FindWordsBoxWithGsubFont(
+                $"<b id=\"w\" style='font-variant-caps:petite-caps; font-feature-settings:\"pcap\" 0'>{PcapAlt1}</b>");
 
-            var typeface = (box.ActualFont).Typeface!;
+            var typeface = (on.ActualFont).Typeface!;
             Assert.True(typeface.TryMapRune(new System.Text.Rune(0xE2BD), out var unshaped));
-            Assert.Equal(unshaped, ShapeSingleGlyph(box, PcapAlt1));
+            Assert.Equal(PcapPassGlyph, ShapeSingleGlyph(on, PcapAlt1));
+            Assert.Equal(unshaped, ShapeSingleGlyph(off, PcapAlt1));
         }
 
         private static int ShapeSingleGlyph(CssBox box, string text)

@@ -143,14 +143,16 @@ foreach (PlacedGlyph glyph in run.Glyphs)
 - `ShapeSettings` folds every request into one: ligatures (`LigatureSet`), caps (`CapsMode`), numerals (`NumeralSet`),
   East Asian forms (`EastAsianSet`), sub- and superscripts (`SubSuperMode`), kerning, a language, an OpenType script tag,
   features asked for by tag (`FeatureSetting`), and which presentation of a text-or-emoji character to choose a glyph for.
-  The names are CSS's, from `font-variant-*` and `font-feature-settings`. A tag that a typed group controls is always decided by
-  the group and not by an explicit setting, which is CSS's precedence. Write `new ShapeSettings()` or `ShapeSettings.Default`
+  The names are CSS's, from `font-variant-*` and `font-feature-settings`. An explicit setting is applied last and decides about its
+  tag whatever the typed groups and the defaults say, which is CSS's precedence. Write `new ShapeSettings()` or `ShapeSettings.Default`
   for the defaults; `default(ShapeSettings)` is all zeros and means no ligatures and no kerning. The features a font needs whatever is asked for (`locl`, `ccmp`, `rvrn`, mark positioning) apply under any settings.
 - A ligature is one glyph whose cluster covers the matched characters. A variation selector, and another invisible character
   (a joiner, a bidi control) that the font has no glyph for, takes part in substitution and positioning, so a lookup that
   matches on it still sees it, and is removed from the result at the end; a font that does map such a character keeps its glyph.
-- Explicit features (`FeatureSetting`) are substitution features asked for by tag. Kerning is its own setting, and a value of 0
-  leaves a feature unrequested; it cannot switch off one that shaping applies on its own, such as `ccmp` and `locl`.
+- Explicit features (`FeatureSetting`) are substitution and positioning features named by tag. A value of 0 switches the feature off, also
+  one that applies by default (`liga`, `kern`, `mark`, `ccmp`, `locl`); where a tag is listed twice, the last entry counts. Two things
+  stay with the script: the `ccmp` and `locl` that a joining, Universal Shaping Engine or Khmer run applies before its own reordering, and
+  cursive attachment (`curs`), which can be switched off but not on.
 - For a run of a joining script, `ArabicJoining.Resolve` gives the positional form of every character, and for an Indic
   script `UniversalShaping.Classify` gives its Universal Shaping Engine category; both go into `ShapeSettings` (`JoiningForms`
   and `UseCategories`). `ReverseForDisplay` asks for the glyphs in visual order for a right-to-left run.

@@ -1,5 +1,7 @@
 ﻿#nullable disable
 
+using System;
+
 namespace PeachBrackets.Css
 {
     internal abstract class ShorthandProperty : Property
@@ -9,12 +11,26 @@ namespace PeachBrackets.Css
         {
         }
 
-        public string Stringify(Property[] properties)
+        /// <summary>
+        /// The text of this shorthand for a block that holds <paramref name="properties"/>, or null when it cannot say what they do. That is also the
+        /// case when one the shorthand can only reset has a value of its own: the shorthand would set it back.
+        /// </summary>
+        public virtual string Stringify(Property[] properties)
         {
-            return Converter.Construct(properties)?.CssText;
+            return Array.Exists(properties, property => !property.IsInitial && PropertyFactory.Instance.IsOnlyReset(Name, property.Name))
+                ? null
+                : Converter.Construct(properties)?.CssText;
         }
 
-        public void Export(Property[] properties)
+        /// <summary>The declarations this one stands for: one for each longhand it covers, with what is stated here about it or its initial value.</summary>
+        public virtual Property[] Expand()
+        {
+            var longhands = PropertyFactory.Instance.CreateLonghandsFor(Name);
+            Export(longhands);
+            return longhands;
+        }
+
+        private void Export(Property[] properties)
         {
             foreach (var property in properties)
             {

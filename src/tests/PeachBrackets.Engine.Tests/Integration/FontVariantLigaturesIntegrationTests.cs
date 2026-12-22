@@ -70,7 +70,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             // "ff" ligates to a single glyph (see GetTextOutlineTests), so a Tc-driven letter-spacing
             // gap must be reserved once, not twice - reserving one per source character (the pre-fix
             // behavior) left one letter-spacing unit of unpainted blank space trailing the word.
-            var container = await LayoutHtml("<span id=\"a\" style=\"letter-spacing:10pt\">ff</span>");
+            // Letter spacing takes the ligature away unless font-feature-settings asks for it (CSS Text 3 §7.2).
+            var container = await LayoutHtml("<span id=\"a\" style=\"letter-spacing:10pt;font-feature-settings:'liga'\">ff</span>");
             var box = FindWordsBox(container.Root!, "a");
 
             using var g = MeasureGraphics();

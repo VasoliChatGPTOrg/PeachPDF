@@ -353,10 +353,7 @@ namespace PeachBrackets.Html.Animation
 
             if (StylesheetParser.Default.ParseDeclaration($"{name}: {value}") is not ShorthandProperty { HasValue: true } shorthand) yield break;
 
-            var longhands = PropertyFactory.Instance.CreateLonghandsFor(name);
-            shorthand.Export(longhands);
-
-            foreach (var longhand in longhands)
+            foreach (var longhand in shorthand.Expand())
             {
                 // A longhand the shorthand text did not mention resets to its initial value, as in the cascade.
                 var longhandValue = longhand.HasValue && longhand.Value != Keywords.Initial
