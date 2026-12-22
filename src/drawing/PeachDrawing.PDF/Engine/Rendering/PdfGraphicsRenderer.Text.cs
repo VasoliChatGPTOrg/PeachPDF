@@ -1,7 +1,6 @@
 // Derived from PDFsharp (MIT) - see LICENSE.md
 
 using System.Linq;
-using System.Numerics;
 using PeachDrawing.PDF.Engine.Drawing;
 using PeachDrawing.Text.Outlines;
 using PeachDrawing.Text.Shaping;
@@ -13,7 +12,6 @@ using PeachDrawing.PDF.Engine.Advanced;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 
 // ReSharper disable RedundantNameQualifier
@@ -57,14 +55,14 @@ internal sealed partial class PdfGraphicsRenderer
     /// <para>
     /// The glyphs land at the pen rather than at <paramref name="x"/>. The two differ by the
     /// rounding of the font's <c>/W</c> widths, or by more after a word drawn glyph by glyph (see
-    /// <see cref="DrawPositionedGlyphs"/>), whose pen does not take <c>letter-spacing</c> and stops
-    /// short of the word's laid-out end. Either way a space has no ink, and the pen is the start of
-    /// the gap a reader sees. Moving it on to <paramref name="x"/> - with a <c>TJ</c> adjustment or
-    /// a <c>Td</c> - left a strip of that gap in front of the space, which pypdf reads as a word
-    /// break of its own and doubles. Whether the spaces follow the run is decided against the
-    /// laid-out end instead, which <paramref name="x"/> is exactly when they do. Nor does it matter
-    /// whether either was meant for the synthetic-italic text matrix: its shear keeps a horizontal
-    /// advance horizontal, and a space has no ink to slant.
+    /// <see cref="DrawPositionedGlyphs"/>), whose last glyph's own kerning the pen does not take.
+    /// Either way a space has no ink, and the pen is the start of the gap a reader sees. Moving it
+    /// on to <paramref name="x"/> - with a <c>TJ</c> adjustment or a <c>Td</c> - left a strip of
+    /// that gap in front of the space, which pypdf reads as a word break of its own and doubles.
+    /// Whether the spaces follow the run is decided against the laid-out end instead, which
+    /// <paramref name="x"/> is exactly when they do. Nor does it matter whether either was meant for
+    /// the synthetic-italic text matrix: its shear keeps a horizontal advance horizontal, and a
+    /// space has no ink to slant.
     /// </para>
     /// </remarks>
     private bool TryShowAtPen(double x, double baselineY, ReadOnlySpan<char> text, TypefaceFont font, int contentLengthAtEntry)
@@ -161,8 +159,6 @@ internal sealed partial class PdfGraphicsRenderer
         }
         
 
-        const string format2 = PdfNumberFormats.FourDecimals;
-
         if (isColorFont)
         {
             // PaintColor fonts (COLR/CPAL): paint each glyph's color layers as vector fills rather than
@@ -201,10 +197,6 @@ internal sealed partial class PdfGraphicsRenderer
             PdfEncoders.WriteGlyphIdsAsHexLiteral(shapedGlyphs, literal, codes);
             ReadOnlySpan<char> text = literal[..literalLength];
 
-            // Map absolute position to PDF world space.
-            PaintPoint pos = new(x, y);
-            pos = WorldToView(pos);
-
             double verticalOffset = 0;
             if (boldSimulation)
             {
@@ -237,44 +229,13 @@ internal sealed partial class PdfGraphicsRenderer
                 BeginActualText(actualText);
             if (!shownAtPen)
             {
-            // A declared "oblique <angle>" (see TypefaceFont.ObliqueSkewSinus) drives the exact shear amount;
-            // plain "italic"/bare "oblique" (the common case, ObliqueSkewSinus null) keeps the fixed
-            // sin(20°) approximation this renderer has always used.
-            double skewSinus = font.ObliqueSkewSinus ?? PdfConstants.ItalicSkewAngleSinus;
+                // An italic is simulated by skewing the glyphs to the right. A declared "oblique <angle>" (see
+                // TypefaceFont.ObliqueSkewSinus) drives the exact shear amount; plain "italic"/bare "oblique" (the common
+                // case, ObliqueSkewSinus null) keeps the fixed sin(20°) approximation this renderer has always used.
+                double skewSinus = italicSimulation ? font.ObliqueSkewSinus ?? PdfConstants.ItalicSkewAngleSinus : 0;
+                var baseline = new PaintPoint(x, y + verticalOffset);
 
-            if (italicSimulation)
-            {
-                if (_gfxState.ItalicSimulationOn)
-                {
-                    AdjustTdOffset(ref pos, verticalOffset, skewSinus);
-                    _content.Append(pos.X, format2).Append(' ').Append(pos.Y, format2).Append(" Td\n").Append(text).Append(" Tj\n");
-                    RememberTextRun(font, shapedGlyphs, x, laidOutEndX, y + verticalOffset);
-                }
-                else
-                {
-                    // Italic simulation is done by skewing characters to the right.
-                    Matrix3x2 m = PdfMatrix.Create(1, 0, skewSinus, 1, pos.X, pos.Y);
-                    _content.Append(m.M11, format2).Append(' ').Append(m.M12, format2).Append(' ').Append(m.M21, format2).Append(' ')
-                        .Append(m.M22, format2).Append(' ').Append(m.M31, format2).Append(' ').Append(m.M32, format2)
-                        .Append(" Tm\n").Append(text).Append(" Tj\n");
-                    _gfxState.ItalicSimulationOn = true;
-                    AdjustTdOffset(ref pos, verticalOffset, null);
-                    RememberTextRun(font, shapedGlyphs, x, laidOutEndX, y + verticalOffset);
-                }
-            }
-            else
-            {
-                if (_gfxState.ItalicSimulationOn)
-                {
-                    Matrix3x2 m = PdfMatrix.Create(1, 0, 0, 1, pos.X, pos.Y);
-                    _content.Append(m.M11, format2).Append(' ').Append(m.M12, format2).Append(' ').Append(m.M21, format2).Append(' ')
-                        .Append(m.M22, format2).Append(' ').Append(m.M31, format2).Append(' ').Append(m.M32, format2)
-                        .Append(" Tm\n").Append(text).Append(" Tj\n");
-                    _gfxState.ItalicSimulationOn = false;
-                    AdjustTdOffset(ref pos, verticalOffset, null);
-                    RememberTextRun(font, shapedGlyphs, x, laidOutEndX, y + verticalOffset);
-                }
-                else if (hasGposDeltas)
+                if (hasGposDeltas)
                 {
                     // At least one glyph carries a nonzero GPOS delta (kerning's XAdvanceDelta/
                     // XOffset, or mark positioning's XOffset/YOffset - see GposPositioner) that a
@@ -282,15 +243,14 @@ internal sealed partial class PdfGraphicsRenderer
                     // individually positioned Td+Tj instead of one Tj over the whole run - the
                     // common case (no GPOS deltas) never reaches this branch, so existing output is
                     // otherwise byte-for-byte unchanged.
-                    DrawPositionedGlyphs(shapedGlyphs!, font, new PaintPoint(x, y + verticalOffset), laidOutEndX, codes, letterSpacing);
+                    DrawPositionedGlyphs(shapedGlyphs!, font, baseline, laidOutEndX, skewSinus, codes);
                 }
                 else
                 {
-                    AdjustTdOffset(ref pos, verticalOffset, null);
-                    _content.Append(pos.X, format2).Append(' ').Append(pos.Y, format2).Append(" Td ").Append(text).Append(" Tj\n");
-                    RememberTextRun(font, shapedGlyphs, x, laidOutEndX, y + verticalOffset);
+                    MoveTextTo(baseline, skewSinus);
+                    _content.Append(text).Append(" Tj\n");
+                    RememberTextRun(font, shapedGlyphs, x, laidOutEndX, baseline.Y);
                 }
-            }
             }
             if (actualText is not null)
                 EndMarkedContent();
@@ -369,11 +329,11 @@ internal sealed partial class PdfGraphicsRenderer
     /// horizontal (X) positioning is affected by page direction sign flips the same way the rest
     /// of this renderer's Y math already is; <see cref="PlacedGlyph.YAdvanceDelta"/> (vertical
     /// writing mode's own advance axis) is intentionally not applied here - this renderer draws
-    /// horizontal text only.
+    /// horizontal text only. <paramref name="skewSinus"/> is the shear of a simulated italic, 0 for
+    /// upright text (see <see cref="MoveTextTo"/>).
     /// </summary>
-    void DrawPositionedGlyphs(IReadOnlyList<PlacedGlyph> glyphs, TypefaceFont font, PaintPoint startPos, double laidOutEndX, int[]? codes = null, double letterSpacing = 0)
+    void DrawPositionedGlyphs(IReadOnlyList<PlacedGlyph> glyphs, TypefaceFont font, PaintPoint startPos, double laidOutEndX, double skewSinus, int[]? codes)
     {
-        const string format2 = PdfNumberFormats.FourDecimals;
         double scale = font.Size / font.Typeface.Metrics.UnitsPerEm;
 
         double penX = startPos.X;
@@ -389,10 +349,8 @@ internal sealed partial class PdfGraphicsRenderer
             // the same convention ColorGlyphPainter.Placement uses for its own Y offset.
             double glyphY = penY - glyph.YOffset * scale;
 
-            PaintPoint glyphPos = WorldToView(new PaintPoint(glyphX, glyphY));
-            AdjustTdOffset(ref glyphPos, 0, null);
-
-            _content.Append(glyphPos.X, format2).Append(' ').Append(glyphPos.Y, format2).Append(" Td <");
+            MoveTextTo(new PaintPoint(glyphX, glyphY), skewSinus);
+            _content.Append('<');
             AppendHexCodeUnit((char)(codes?[glyphNumber] ?? glyph.GlyphIndex));
             _content.Append("> Tj\n");
 
@@ -400,8 +358,9 @@ internal sealed partial class PdfGraphicsRenderer
             // pen only ever advances by the natural width plus GPOS's own XAdvanceDelta, matching
             // FontHelper.MeasureString/PdfCanvas.GetTextOutline's identical advance math.
             // Each glyph is placed by an absolute Td, so the Tc character-spacing operator cannot move the next
-            // one: letter-spacing has to be part of the pen advance, as layout counts it in the word's width.
-            penX += (font.Typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + letterSpacing;
+            // one: what it stands for - letter-spacing, and the extra width of a simulated bold - has to be part
+            // of the pen advance, as layout counts both in the word's width.
+            penX += (font.Typeface.GetAdvance((ushort)glyph.GlyphIndex) + glyph.XAdvanceDelta) * scale + _gfxState.RealizedCharSpace;
             (lastGlyphX, lastGlyphY) = (glyphX, glyphY);
         }
 
@@ -439,13 +398,10 @@ internal sealed partial class PdfGraphicsRenderer
         foreach (var glyph in glyphs)
             realizedFont?.AddShapedGlyph(glyph.GlyphIndex, glyph.Text ?? "");
 
-        const string format2 = PdfNumberFormats.FourDecimals;
         foreach (var glyph in glyphs)
         {
-            PaintPoint pos = WorldToView(new PaintPoint(glyph.X, glyph.Y));
-            AdjustTdOffset(ref pos, 0, null);
-
-            _content.Append(pos.X, format2).Append(' ').Append(pos.Y, format2).Append(" Td <");
+            MoveTextTo(new PaintPoint(glyph.X, glyph.Y), 0);
+            _content.Append('<');
             AppendHexCodeUnit((char)glyph.GlyphIndex);
             _content.Append("> Tj\n");
         }
@@ -462,7 +418,7 @@ internal sealed partial class PdfGraphicsRenderer
             _content.Append("BT\n");
             // Text matrix is empty after BT
             _gfxState.RealizedTextPosition = new PaintPoint();
-            _gfxState.ItalicSimulationOn = false;
+            _gfxState.RealizedSkewSinus = 0;
         }
     }
 
@@ -524,10 +480,8 @@ internal sealed partial class PdfGraphicsRenderer
         Debug.Assert(realizedFont is not null);
         realizedFont.AddShapedGlyph(glyph.GlyphIndex, sourceText);
 
-        PaintPoint pos = WorldToView(new PaintPoint(x, y));
-        AdjustTdOffset(ref pos, 0, null);
-
-        _content.AppendFormat(CultureInfo.InvariantCulture, "{0:0.####} {1:0.####} Td <", pos.X, pos.Y);
+        MoveTextTo(new PaintPoint(x, y), 0);
+        _content.Append('<');
         AppendHexCodeUnit((char)glyph.GlyphIndex);
         _content.Append("> Tj\n");
     }
@@ -604,27 +558,33 @@ internal sealed partial class PdfGraphicsRenderer
     }
 
     /// <summary>
-    /// PDFsharp uses the Td operator to set the text position. Td just sets the offset of the text matrix
-    /// and produces lesser code as Tm.
+    /// Moves the start of the text line to <paramref name="position"/>, in this renderer's world space, for the text-showing operator
+    /// that follows. A <c>Td</c>, the shorter operator, does that while the text matrix has the shear the text needs; a <c>Tm</c>
+    /// changes the shear. Every glyph this renderer shows is placed through here, so that no text inherits the slant of the text before it.
     /// </summary>
-    /// <param name="pos">The absolute text position.</param>
-    /// <param name="dy">The dy.</param>
-    /// <param name="skewSinus">Non-null (the sine of the italic-simulation skew angle actually in
-    /// effect - see <see cref="TypefaceFont.ObliqueSkewSinus"/>) if skewing for italic simulation is
-    /// currently on; null otherwise.</param>
-    void AdjustTdOffset(ref PaintPoint pos, double dy, double? skewSinus)
+    /// <param name="position">The absolute position of the baseline.</param>
+    /// <param name="skewSinus">The sine of the angle a simulated italic slants its glyphs by (see
+    /// <see cref="TypefaceFont.ObliqueSkewSinus"/>), 0 for upright text.</param>
+    void MoveTextTo(PaintPoint position, double skewSinus)
     {
-        pos.Y += dy;
-        // Reference: TABLE 5.5  Text-positioning operators / Page 406
-        PaintPoint posSave = pos;
-        // Map from absolute to relative position.
-        pos = new PaintPoint(pos.X - _gfxState.RealizedTextPosition.X, pos.Y - _gfxState.RealizedTextPosition.Y);
-        if (skewSinus is { } sinus)
+        const string format = PdfNumberFormats.FourDecimals;
+        PaintPoint target = WorldToView(position);
+
+        if (_gfxState.RealizedSkewSinus == skewSinus)
         {
-            // In case that italic simulation is on X must be adjusted according to Y offset. Weird but works :-)
-            pos.X -= sinus * pos.Y;
+            // A Td is an offset in the space of the text matrix (ISO 32000-1, Table 108), whose shear turns a move up the page into a
+            // move to the right as well.
+            double dy = target.Y - _gfxState.RealizedTextPosition.Y;
+            double dx = target.X - _gfxState.RealizedTextPosition.X - skewSinus * dy;
+            _content.Append(dx, format).Append(' ').Append(dy, format).Append(" Td ");
         }
-        _gfxState.RealizedTextPosition = posSave;
+        else
+        {
+            _content.Append("1 0 ").Append(skewSinus, format).Append(" 1 ").Append(target.X, format).Append(' ').Append(target.Y, format).Append(" Tm\n");
+            _gfxState.RealizedSkewSinus = skewSinus;
+        }
+
+        _gfxState.RealizedTextPosition = target;
     }
 
     /// <summary>

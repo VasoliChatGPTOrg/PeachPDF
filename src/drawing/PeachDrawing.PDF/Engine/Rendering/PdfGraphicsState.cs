@@ -458,9 +458,9 @@ internal sealed class PdfGraphicsState
     public PaintPoint RealizedTextPosition;
 
     /// <summary>
-    /// Indicates that the text transformation matrix currently skews 20° to the right.
+    /// The sine of the angle the text matrix currently slants glyphs by, to simulate an italic; 0 while it is upright.
     /// </summary>
-    public bool ItalicSimulationOn;
+    public double RealizedSkewSinus;
 
     /// <summary>
     /// The already realized part of the current transformation matrix.
