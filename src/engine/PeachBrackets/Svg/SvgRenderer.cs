@@ -490,8 +490,14 @@ namespace PeachBrackets.Svg
             /// <summary>Whether <c>textLength</c> stretched this glyph.</summary>
             public bool IsScaled => GlyphScale != 1;
 
-            /// <summary>The auto-wrapped line box this glyph landed on (SVG 2 §11.7); always 0 for text that is not wrapped. A paint batch never spans two lines.</summary>
+            /// <summary>The auto-wrapped line box this glyph landed on (SVG 2 §11.7), or its text chunk when the text is not wrapped. A paint batch and a decoration never span two of them.</summary>
             public int LineIndex;
+
+            /// <summary>
+            /// How far the <c>dx</c> values from the second character of its chunk up to this one (the <c>dy</c> values in a vertical writing mode) have moved the glyph along the line. They move it the same way whichever way the text runs
+            /// (SVG 2 §11.5), so the glyphs are put in visual order without them.
+            /// </summary>
+            public double InlineShift;
 
             /// <summary>Set on the last glyph of a wrapped line that was broken at a hyphenation point: a hyphen is painted after it, and <see cref="Advance"/> includes it.</summary>
             public bool TrailingHyphen;
@@ -518,6 +524,22 @@ namespace PeachBrackets.Svg
             /// correct logical value directly; nothing needs recomputing from a run-wide position formula.
             /// </summary>
             public string? LogicalGlyph { get; set; }
+
+            /// <summary>
+            /// The OpenType script of a letter written from right to left, null for any other character. It is set with its combining marks by the rules of that
+            /// script, which read from right to left whichever way the text runs. Set by <see cref="ResolveLetterDirections"/>.
+            /// </summary>
+            public string? RightToLeftScriptTag { get; set; }
+
+            /// <summary>Whether this is a letter written from left to right, which is not painted in one batch with one written the other way.</summary>
+            public bool IsLeftToRightLetter { get; set; }
+
+            /// <summary>The embedding level the bidirectional algorithm gives this glyph's character: an odd one when it is read from right to left. Set by <see cref="ResolveBidiLevels"/>.</summary>
+            public byte BidiLevel { get; set; }
+
+            /// <summary>Whether <see cref="ApplyBidiReordering"/> placed this glyph in a run that reads from right to left.</summary>
+            public bool RunsRightToLeft { get; set; }
+
             public required SvgTextElement Run { get; init; }
             public required Font Font { get; init; }
             public double Opacity { get; init; }
@@ -563,8 +585,7 @@ namespace PeachBrackets.Svg
             /// Devanagari USE shaping run - a reference to the run's own first <see cref="GlyphInfo"/>
             /// (which may be this instance itself, for a lone participating character), carrying the
             /// run's shared state (<see cref="RunText"/>/<see cref="RunJoiningForms"/>/
-            /// <see cref="RunUseCategories"/>/<see cref="RunScriptTag"/>/<see cref="RunMeasuredWidth"/>/
-            /// <see cref="RunReverseForDisplay"/>). Null - the overwhelming common case - means this
+            /// <see cref="RunUseCategories"/>/<see cref="RunScriptTag"/>/<see cref="RunReverseForDisplay"/>). Null - the overwhelming common case - means this
             /// glyph shapes/measures/reorders/paints exactly as it did before this feature existed,
             /// entirely on its own. Assigned once by <see cref="ResolveComplexScriptRuns"/>, which runs
             /// right after <see cref="FlattenRun"/> and before <see cref="LayoutGlyphs"/>/
@@ -589,16 +610,6 @@ namespace PeachBrackets.Svg
             /// <summary>This run's requested OpenType script tag - only meaningful on the run's own
             /// first glyph.</summary>
             public string? RunScriptTag { get; set; }
-
-            /// <summary>
-            /// This run's total shaped advance width, measured once as a whole string (only meaningful
-            /// on the run's own first glyph, set by <see cref="LayoutGlyphs"/>) - every other member of
-            /// the run gets <see cref="Advance"/> 0, since its position/width is subsumed into the run's
-            /// own single shaped span (a GSUB ligature's component characters have no independently
-            /// addressable position either - SVG 2 §11.5). Vertical writing modes never form a run at
-            /// all (see <see cref="ResolveComplexScriptRuns"/>'s own remarks), so this is always 0 there.
-            /// </summary>
-            public double RunMeasuredWidth { get; set; }
 
             /// <summary>
             /// Whether this run's shaped glyph list should reverse for display - only meaningful on the
@@ -648,27 +659,14 @@ namespace PeachBrackets.Svg
         }
 
         /// <summary>
-        /// Real UAX#9 resolution (<see cref="Bidi"/>) for one <c>&lt;text&gt;</c> element's
+        /// Real UAX#9 resolution (<see cref="Bidi"/>) of the levels of one <c>&lt;text&gt;</c> element's
         /// flattened character stream, matching how CSS text integrates bidi (CSS Writing Modes Level 3
         /// §5.2) - SVG text is defined to follow the same <c>direction</c>/<c>unicode-bidi</c> properties
-        /// and the same algorithm (SVG 2 §11.3.1). Must run <b>after</b> <see cref="LayoutGlyphs"/>, not
-        /// before: <see cref="LayoutGlyphs"/> starts a new text chunk wherever it sees an explicit
-        /// <c>x</c>/<c>y</c> - always true of a chunk's own first (logical-order) glyph, from the
-        /// element's own <c>x</c>/<c>y</c> attribute - so reordering the list first would carry that
-        /// marker to a different list position and fool it into starting a spurious new chunk. Each run's
-        /// glyphs are repositioned by reflecting the run about its own content span - each glyph's own
-        /// <see cref="GlyphInfo.Advance"/> and its own offset from the run's start (the same fix
-        /// <c>CssLayoutEngine.ApplyBidiReordering</c> needed for HTML) - rather than reusing the
-        /// logical-order position <see cref="LayoutGlyphs"/> assigned to whichever glyph used to occupy
-        /// that list index: that only produced correct output when every glyph in a run happened to
-        /// share the same advance, and overlapped or gapped otherwise. Reorders along whichever axis is
-        /// the pen's own advance axis (<see cref="GlyphInfo.Px"/> for horizontal-tb,
-        /// <see cref="GlyphInfo.Py"/> for a vertical writing mode) - the cross axis is never reassigned
-        /// by reordering, since it already belongs to its own glyph, not to a list position.
+        /// and the same algorithm (SVG 2 §11.3.1). The levels are known before anything is measured, as two letters are kerned only in a stretch of one level.
         /// </summary>
-        private static void ApplyBidiReordering(SvgTextElement text, List<GlyphInfo> glyphs, List<EmbeddingSpan> overrides, bool isVertical, IReadOnlyList<(int Start, int Length)>? lines = null)
+        private static void ResolveBidiLevels(SvgTextElement text, List<GlyphInfo> glyphs, List<EmbeddingSpan> overrides)
         {
-            var paragraphText = string.Concat(glyphs.Select(gi => gi.Glyph));
+            var paragraphText = string.Concat(glyphs.Select(TextOf));
             if (paragraphText.Length == 0)
                 return;
 
@@ -687,7 +685,7 @@ namespace PeachBrackets.Svg
             // re-indexing into a separately-counted glyph list.
             var utf16Starts = new int[glyphs.Count + 1];
             for (var i = 0; i < glyphs.Count; i++)
-                utf16Starts[i + 1] = utf16Starts[i] + glyphs[i].Glyph.Length;
+                utf16Starts[i + 1] = utf16Starts[i] + TextOf(glyphs[i]).Length;
 
             var codeUnitOverrides = overrides.Count == 0
                 ? overrides
@@ -698,22 +696,42 @@ namespace PeachBrackets.Svg
                 })];
 
             var result = Bidi.Analyze(paragraphText, direction, codeUnitOverrides);
-
-            var glyphLevels = new byte[glyphs.Count];
             for (var i = 0; i < glyphs.Count; i++)
-                // A glyph with no text of its own (a soft hyphen or line feed in wrapped text) takes the level of the character at its position.
-                glyphLevels[i] = result.Levels[Math.Min(utf16Starts[i], result.Levels.Length - 1)];
+                glyphs[i].BidiLevel = result.Levels[Math.Min(utf16Starts[i], result.Levels.Length - 1)];
 
-            // The paragraph's levels are resolved once above; each line of auto-wrapped text (lines) is then reordered on its own, in place within its own
-            // slice of the list. Text that is not wrapped is one line.
+            // A soft hyphen and the line feed of wrapped text are invisible: they take the level of the character at their position.
+            static string TextOf(GlyphInfo gi) => IsLineFeed(gi) || gi.Glyph == "\u00AD" ? "" : gi.Glyph;
+        }
+
+        /// <summary>
+        /// Puts the characters of every line in visual order, by the levels <see cref="ResolveBidiLevels"/> has given them. Must run <b>after</b> <see cref="LayoutGlyphs"/>, not
+        /// before: <see cref="LayoutGlyphs"/> starts a new text chunk wherever it sees an explicit
+        /// <c>x</c>/<c>y</c> - always true of a chunk's own first (logical-order) glyph, from the
+        /// element's own <c>x</c>/<c>y</c> attribute - so reordering the list first would carry that
+        /// marker to a different list position and fool it into starting a spurious new chunk. Each run's
+        /// glyphs are repositioned by reflecting the run about its own content span - each glyph's own
+        /// <see cref="GlyphInfo.Advance"/> and its own offset from the run's start (the same fix
+        /// <c>CssLayoutEngine.ApplyBidiReordering</c> needed for HTML) - rather than reusing the
+        /// logical-order position <see cref="LayoutGlyphs"/> assigned to whichever glyph used to occupy
+        /// that list index: that only produced correct output when every glyph in a run happened to
+        /// share the same advance, and overlapped or gapped otherwise. Reorders along whichever axis is
+        /// the pen's own advance axis (<see cref="GlyphInfo.Px"/> for horizontal-tb,
+        /// <see cref="GlyphInfo.Py"/> for a vertical writing mode) - the cross axis is never reassigned
+        /// by reordering, since it already belongs to its own glyph, not to a list position.
+        /// </summary>
+        private static void ApplyBidiReordering(List<GlyphInfo> glyphs, bool isVertical, IReadOnlyList<(int Start, int Length)>? lines = null)
+        {
+            // Each line of auto-wrapped text or text chunk (lines) is reordered on its own, in place within its own
+            // slice of the list. Text along a path is one line.
+            var glyphLevels = glyphs.Select(static gi => gi.BidiLevel).ToArray();
             var lineRanges = lines ?? [(0, glyphs.Count)];
 
             // Reordering operates along whichever axis LayoutGlyphs actually advanced the pen on - Px
             // for horizontal-tb, Py for vertical-rl/vertical-lr (see LayoutGlyphs's own remarks); the
             // cross axis is untouched by reordering either way, same as GlyphInfo.Py is never reassigned
-            // in the horizontal case below.
-            Func<GlyphInfo, double> getPos = isVertical ? gi => gi.Py : gi => gi.Px;
-            Action<GlyphInfo, double> setPos = isVertical ? (gi, v) => gi.Py = v : (gi, v) => gi.Px = v;
+            // in the horizontal case below. What dx has moved is left out here and moves again afterwards.
+            Func<GlyphInfo, double> getPos = isVertical ? gi => gi.Py - gi.InlineShift : gi => gi.Px - gi.InlineShift;
+            Action<GlyphInfo, double> setPos = isVertical ? (gi, v) => gi.Py = v + gi.InlineShift : (gi, v) => gi.Px = v + gi.InlineShift;
 
             var originalPos = glyphs.Select(getPos).ToList();
 
@@ -764,7 +782,8 @@ namespace PeachBrackets.Svg
                                     blockStart--;
 
                                 var blockOffsetFromRunStart = originalPos[blockStart] - runOldStart;
-                                var blockWidth = shapingFirst.RunMeasuredWidth;
+                                CloseGap(shapingFirst);
+                                var blockWidth = shapingFirst.Advance;
 
                                 // USE (Devanagari) never display-reverses - only Arabic-family joining does,
                                 // matching CssRectWord.DisplayOrderReversed's own EffectiveJoiningForms-only
@@ -812,7 +831,9 @@ namespace PeachBrackets.Svg
                             }
 
                             var offsetFromRunStart = originalPos[idx] - runOldStart;
+                            CloseGap(gi);
                             setPos(gi, runNewStart + runContentWidth - (offsetFromRunStart + gi.Advance));
+                            gi.RunsRightToLeft = true;
                             reordered.Add(gi);
                             k--;
                         }
@@ -835,23 +856,15 @@ namespace PeachBrackets.Svg
             if (!anyReordered)
                 return;
 
-            foreach (var gi in reordered)
-            {
-                // X/Y/Dx/Dy already did their one job - marking a logical-order chunk start for
-                // LayoutGlyphs's pen-advance algorithm, now fully resolved into Px above. Left in place,
-                // they would misdirect PaintGlyphs's own merge-adjacency check (which treats any
-                // "explicitly positioned" glyph as its own paint call) into breaking a visually
-                // contiguous run apart at whichever glyph originally carried the element's own explicit
-                // x/y - typically the chunk's first LOGICAL character, which after an RTL reorder is no
-                // longer first in the visual sequence PaintGlyphs actually walks.
-                gi.X = null;
-                gi.Y = null;
-                gi.Dx = null;
-                gi.Dy = null;
-            }
-
             glyphs.Clear();
             glyphs.AddRange(reordered);
+
+            // The room textLength adds after a character is on its other side in a run that goes from right to left, where nothing of it is left to be measured.
+            static void CloseGap(GlyphInfo gi)
+            {
+                gi.Advance -= gi.GapAdded;
+                gi.GapAdded = 0;
+            }
         }
 
         /// <summary>
@@ -864,8 +877,24 @@ namespace PeachBrackets.Svg
             FlattenRun(text, 1.0, glyphs, textPaths, overrides);
             if (joinScripts)
                 ResolveComplexScriptRuns(glyphs);
+            ResolveLetterDirections(glyphs);
             JoinClusters(glyphs, overrides);
             return glyphs;
+        }
+
+        private static void ResolveLetterDirections(List<GlyphInfo> glyphs)
+        {
+            foreach (var gi in glyphs)
+            {
+                if (gi.ShapingRunFirst is not null)
+                    continue;
+
+                var letter = System.Text.Rune.GetRuneAt(gi.Glyph, 0);
+                var bidiClass = Bidi.ClassOf(letter);
+                gi.IsLeftToRightLetter = bidiClass == BidiClass.L;
+                if (bidiClass is BidiClass.R or BidiClass.AL)
+                    gi.RightToLeftScriptTag = OpenTypeTags.ForScript(Scripts.Of(letter.Value));
+            }
         }
 
         /// <summary>
@@ -919,17 +948,17 @@ namespace PeachBrackets.Svg
         /// descendant is collected into <paramref name="textPaths"/> instead), then assigns this run's own
         /// per-character position lists to the characters it contributed - innermost-wins, since a nested
         /// run's own <see cref="FlattenRun"/> runs (and assigns) before this outer assignment. A run whose
-        /// own <c>unicode-bidi</c> isn't <c>normal</c> contributes a synthetic explicit push
+        /// own <c>unicode-bidi</c> isn't <c>normal</c> contributes an explicit push
         /// (<see cref="CssUnicodeBidiMapping"/>) over the glyph range it (including its own descendants)
-        /// contributed, appended to <paramref name="overrides"/> after recursing into its children so a
-        /// shared start index nests outer-before-inner (see <c>Bidi.Analyze</c>'s own handling of
-        /// multiple overrides sharing an end index).
+        /// contributed. It goes into <paramref name="overrides"/> ahead of those of its descendants, since
+        /// of two spans over the same range <c>Bidi.Analyze</c> takes the first one as the outer one.
         /// <paramref name="opacityFactor"/> is the product of the run-chain's <c>opacity</c> below the root
         /// <c>&lt;text&gt;</c> (whose own opacity is already folded into the caller's base opacity).
         /// </summary>
         private static void FlattenRun(SvgTextElement run, double opacityFactor, List<GlyphInfo> glyphs, List<(SvgTextElement, double)> textPaths, List<EmbeddingSpan> overrides, List<(int GlyphPosition, int Count)>? textPathGaps = null)
         {
             var startIndex = glyphs.Count;
+            var overridesStart = overrides.Count;
             textPathGaps ??= [];
             var gapsStart = textPathGaps.Count;
 
@@ -971,8 +1000,7 @@ namespace PeachBrackets.Svg
             {
                 var unicodeBidi = Map.UnicodeModes.GetValueOrDefault(run.UnicodeBidi, UnicodeMode.Normal);
                 var runDirection = Map.DirectionModes.GetValueOrDefault(run.Direction, DirectionMode.Ltr);
-                foreach (var push in CssUnicodeBidiMapping.MapToPushes(unicodeBidi, runDirection))
-                    overrides.Add(new EmbeddingSpan(startIndex, contributedLength, push));
+                overrides.InsertRange(overridesStart, CssUnicodeBidiMapping.MapToPushes(unicodeBidi, runDirection).Select(push => new EmbeddingSpan(startIndex, contributedLength, push)));
             }
 
             if (contributedLength > 0 && run.TextDecorationLine != "none")
@@ -1163,19 +1191,23 @@ namespace PeachBrackets.Svg
         /// of a multi-character complex-script shaping run (see <see cref="GlyphInfo.ShapingRunFirst"/>/
         /// <see cref="ResolveComplexScriptRuns"/>) - the SVG-side equivalent of HTML's
         /// <c>CssBox.ResolveWordShapingFeatures</c>. Returns <paramref name="gi"/>'s own run features
-        /// unchanged (today's exact behavior) for every glyph outside such a run - the overwhelming
-        /// common case.
+        /// unchanged for a glyph outside such a run - the overwhelming
+        /// common case - unless it is a letter written from right to left: that names its script and is set from right to left with its marks, which a font's
+        /// designer draws for that order.
         /// </summary>
-        private static ShapeSettings ResolveShapingFeatures(GlyphInfo gi) =>
-            gi.ShapingRunFirst is not { } first
-                ? gi.Run.ShapingFeatures
-                : gi.Run.ShapingFeatures with
-                {
-                    ScriptTag = first.RunScriptTag,
-                    JoiningForms = first.RunJoiningForms,
-                    UseCategories = first.RunUseCategories,
-                    ReverseForDisplay = first.RunReverseForDisplay,
-                };
+        private static ShapeSettings ResolveShapingFeatures(GlyphInfo gi)
+        {
+            if (gi.ShapingRunFirst is not { } first)
+                return gi.RightToLeftScriptTag is { } script ? gi.Run.ShapingFeatures with { ScriptTag = script, ReverseForDisplay = true } : gi.Run.ShapingFeatures;
+
+            return gi.Run.ShapingFeatures with
+            {
+                ScriptTag = first.RunScriptTag,
+                JoiningForms = first.RunJoiningForms,
+                UseCategories = first.RunUseCategories,
+                ReverseForDisplay = first.RunReverseForDisplay,
+            };
+        }
 
         /// <summary>
         /// How far below the text position a run's alphabetic baseline sits along the block axis. The run's dominant baseline - or, for a nested element with an
@@ -1333,6 +1365,7 @@ namespace PeachBrackets.Svg
                         gi.Advance *= scale;
                         gi.GapAdded *= scale;
                         gi.GlyphScale *= scale;
+                        gi.InlineShift *= scale;
                     }
 
                     for (var i = last + 1; i < glyphs.Count && !Absolute(glyphs[i]); i++)
@@ -1381,21 +1414,21 @@ namespace PeachBrackets.Svg
         /// Lays out the flattened character stream: advances a pen along the writing mode's own inline
         /// (pen-advance) axis - X for <c>horizontal-tb</c>, Y for <c>vertical-rl</c>/<c>vertical-lr</c> -
         /// applying each character's absolute x/y on that axis (starting a new text chunk) and relative
-        /// dx/dy on both axes, then shifts each chunk by its start run's <c>text-anchor</c> over the
-        /// chunk's own extent along that same axis. <paramref name="isVertical"/> is resolved once from
+        /// dx/dy on both axes. <paramref name="isVertical"/> is resolved once from
         /// the <c>&lt;text&gt;</c> root (see <see cref="RenderText"/>), not per glyph: unlike
         /// <c>text-orientation</c> (see <see cref="IsUprightGlyph"/>), the pen-advance axis itself has no
         /// defined meaning changing mid-text.
         /// </summary>
-        private static void LayoutGlyphs(Canvas g, List<GlyphInfo> glyphs, bool isVertical, bool measureOnly = false, bool bottomToTop = false)
+        /// <returns>The text chunks, in the logical order of their characters; <see cref="AnchorChunks"/> puts them in their places.</returns>
+        private static List<TextChunk> LayoutGlyphs(Canvas g, List<GlyphInfo> glyphs, bool isVertical)
         {
-            double penX = 0, penY = 0;
+            double penX = 0, penY = 0, inlineShift = 0;
             var chunkStarts = new List<int> { 0 };
+            MeasureUnits(g, glyphs, isVertical);
 
             for (var i = 0; i < glyphs.Count; i++)
             {
                 var gi = glyphs[i];
-                gi.IsUpright = isVertical && IsUprightGlyph(gi);
 
                 if (isVertical)
                 {
@@ -1413,136 +1446,191 @@ namespace PeachBrackets.Svg
 
                     penX += gi.Dx ?? 0;
                     penY += gi.Dy ?? 0;
+                    inlineShift = chunkStarts[^1] == i ? 0 : inlineShift + (gi.Dy ?? 0);
+                    gi.InlineShift = inlineShift;
+                    gi.LineIndex = chunkStarts.Count - 1;
 
                     gi.Px = penX + VerticalCrossShift(gi.Run);
                     gi.Py = penY;
-
-                    // Always measured (not just for the rotated branch below): PaintUprightGlyph's own
-                    // cross-axis centering needs this same width too, cached on GlyphInfo.Size so paint
-                    // reads it back instead of re-measuring (real glyph shaping) a second time - see
-                    // GlyphInfo.Size's own remarks.
-                    var measured = g.MeasureString(gi.Glyph, gi.Font, gi.Run.ShapingFeatures);
-                    gi.Size = measured;
-
-                    // An upright glyph's down-the-column advance is its real vmtx advance height when
-                    // its font carries real OpenType vertical metrics (issue #770), same as
-                    // CssLayoutEngine.NaturalWordSize's own upright branch. Otherwise it falls back to
-                    // the font's own line height, not its measured width (Canvas.DrawString always
-                    // renders a glyph across the font's full line-height span regardless of that glyph's
-                    // own narrower advance width - see NaturalWordSize's remarks for the visual-overlap
-                    // failure mode this avoids). A rotated glyph's down-the-column footprint is its own
-                    // natural (pre-rotation) width, the same swap FragmentPainter.Text.cs's
-                    // SidewaysRotation performs for HTML - untouched by real vertical metrics, since
-                    // rotated/sideways orientation is spec-correct using rotated horizontal metrics.
-                    if (gi.IsUpright)
-                    {
-                        // HasVerticalMetrics (vhea/vmtx, advance) and HasVerticalOrigin (a real VORG
-                        // table specifically, issue #775) are independent capabilities - a CFF font can
-                        // carry a real VORG table without vhea/vmtx (VORG doesn't require them), so the
-                        // origin check must not be nested inside the metrics one, matching
-                        // FragmentPainter.Text.cs's PaintUprightVerticalRun (HTML) exactly; nesting it
-                        // here previously meant such a font's real per-glyph origin was silently dropped
-                        // whenever it lacked vhea/vmtx.
-                        var rune = System.Text.Rune.GetRuneAt(gi.Glyph, 0);
-                        gi.Advance = gi.Font.HasVerticalMetrics ? gi.Font.GetVerticalAdvance(rune) : gi.Font.Height;
-                        if (gi.Font.HasVerticalOrigin)
-                            gi.OriginYOffset = gi.Font.GetVerticalOriginY(rune) - gi.Font.Ascent;
-                    }
-                    else
-                    {
-                        gi.Advance = measured.Width;
-                    }
-
-                    gi.Advance += gi.Run.LetterSpacing;
-                    if (gi.Run.WordSpacing != 0 && IsWhitespaceGlyph(gi.Glyph))
-                        gi.Advance += gi.Run.WordSpacing;
-
                     penY += gi.Advance;
                 }
                 else
                 {
-                    // Auto-wrapped text (measureOnly) places its own lines: the glyphs are only measured here, along one unbroken line.
-                    if (!measureOnly)
+                    if (gi.X is { } gx)
                     {
-                        if (gi.X is { } gx)
-                        {
-                            penX = gx;
-                            if (i > 0)
-                                chunkStarts.Add(i);
-                        }
-                        if (gi.Y is { } gy)
-                            penY = gy;
-
-                        penX += gi.Dx ?? 0;
-                        penY += gi.Dy ?? 0;
+                        penX = gx;
+                        if (i > 0)
+                            chunkStarts.Add(i);
                     }
+                    if (gi.Y is { } gy)
+                        penY = gy;
+
+                    penX += gi.Dx ?? 0;
+                    penY += gi.Dy ?? 0;
+                    inlineShift = chunkStarts[^1] == i ? 0 : inlineShift + (gi.Dx ?? 0);
+                    gi.InlineShift = inlineShift;
+                    gi.LineIndex = chunkStarts.Count - 1;
 
                     gi.Px = penX;
                     gi.Py = penY + BaselineOffset(gi.Run);
-
-                    if (gi.ShapingRunFirst is { } shapingFirst)
-                    {
-                        // A complex-script shaping run is measured once, as a whole shaped string, on
-                        // its own first glyph - a real joined/reordered glyph run's total advance is not
-                        // generally the sum of its component characters' isolated-form widths (most
-                        // visibly: a lam-alef ligature consumes two characters into one glyph with one
-                        // advance). Every other member gets Advance 0 - see ShapingRunFirst's own
-                        // remarks on why that's exactly right, not merely a placeholder.
-                        if (ReferenceEquals(gi, shapingFirst))
-                        {
-                            gi.Size = g.MeasureString(shapingFirst.RunText!, gi.Font, ResolveShapingFeatures(gi));
-                            shapingFirst.RunMeasuredWidth = gi.Size.Width;
-                            gi.Advance = gi.Size.Width;
-                        }
-                        else
-                        {
-                            gi.Size = new Size(0, gi.Font.Height);
-                            gi.Advance = 0;
-                        }
-                    }
-                    else
-                    {
-                        gi.Size = g.MeasureString(gi.Glyph, gi.Font, gi.Run.ShapingFeatures);
-                        gi.Advance = gi.Size.Width + gi.Run.LetterSpacing;
-                        if (gi.Run.WordSpacing != 0 && IsWhitespaceGlyph(gi.Glyph))
-                            gi.Advance += gi.Run.WordSpacing;
-                    }
-
                     penX += gi.Advance;
                 }
             }
 
-            if (measureOnly)
-                return;
-
             ApplyTextLength(glyphs, isVertical);
 
+            var chunks = new List<TextChunk>(chunkStarts.Count);
             for (var c = 0; c < chunkStarts.Count; c++)
             {
                 var start = chunkStarts[c];
                 var end = c + 1 < chunkStarts.Count ? chunkStarts[c + 1] : glyphs.Count;
+                chunks.Add(new TextChunk(start, end - start, isVertical ? glyphs[start].Py : glyphs[start].Px, glyphs[start].Run));
+            }
 
-                var anchor = glyphs[start].Run.TextAnchor;
-                if (anchor == SvgTextAnchor.Start && !(isVertical && bottomToTop))
-                    continue;
+            return chunks;
+        }
 
-                if (isVertical)
+        /// <summary>
+        /// Sets the <see cref="GlyphInfo.Size"/> and the <see cref="GlyphInfo.Advance"/> of every unit, whose order has to be the logical one. The advance has in it what the font does to the unit
+        /// and the next one when both are painted in one string (kerning, a ligature), so that the places of the units are those of the painted glyphs and the width of a text is that of its painting.
+        /// </summary>
+        private static void MeasureUnits(Canvas g, List<GlyphInfo> glyphs, bool isVertical)
+        {
+            foreach (var gi in glyphs)
+            {
+                gi.IsUpright = isVertical && IsUprightGlyph(gi);
+
+                if (gi.ShapingRunFirst is { } shapingFirst)
                 {
-                    var extent = glyphs[end - 1].Py + glyphs[end - 1].Advance - glyphs[start].Py;
-                    var shift = anchor == SvgTextAnchor.Start ? 0 : anchor == SvgTextAnchor.Middle ? -extent / 2 : -extent;
+                    // A complex-script shaping run is measured once, as a whole shaped string, on
+                    // its own first glyph - a real joined/reordered glyph run's total advance is not
+                    // generally the sum of its component characters' isolated-form widths (most
+                    // visibly: a lam-alef ligature consumes two characters into one glyph with one
+                    // advance). Every other member gets Advance 0 - see ShapingRunFirst's own
+                    // remarks on why that's exactly right, not merely a placeholder.
+                    gi.Size = ReferenceEquals(gi, shapingFirst)
+                        ? g.MeasureString(shapingFirst.RunText!, gi.Font, ResolveShapingFeatures(gi))
+                        : new Size(0, gi.Font.Height);
+                    gi.Advance = gi.Size.Width;
+                    continue;
+                }
 
-                    // sideways-lr runs the text upward: each glyph keeps its distance from the text position but on the other side of it,
-                    // so it starts at the position and its (rotated) glyph body extends up from there; the anchor moves the run the other way.
-                    var origin = glyphs[start].Py;
-                    for (var i = start; i < end; i++)
-                        glyphs[i].Py = bottomToTop ? 2 * origin - glyphs[i].Py - shift : glyphs[i].Py + shift;
+                // Measured for an upright glyph too: PaintUprightGlyph's own
+                // cross-axis centering needs this same width, cached on GlyphInfo.Size so paint
+                // reads it back instead of re-measuring (real glyph shaping) a second time - see
+                // GlyphInfo.Size's own remarks.
+                gi.Size = g.MeasureString(gi.Glyph, gi.Font, ResolveShapingFeatures(gi));
+
+                // An upright glyph's down-the-column advance is its real vmtx advance height when
+                // its font carries real OpenType vertical metrics (issue #770), same as
+                // CssLayoutEngine.NaturalWordSize's own upright branch. Otherwise it falls back to
+                // the font's own line height, not its measured width (Canvas.DrawString always
+                // renders a glyph across the font's full line-height span regardless of that glyph's
+                // own narrower advance width - see NaturalWordSize's remarks for the visual-overlap
+                // failure mode this avoids). A rotated glyph's down-the-column footprint is its own
+                // natural (pre-rotation) width, the same swap FragmentPainter.Text.cs's
+                // SidewaysRotation performs for HTML - untouched by real vertical metrics, since
+                // rotated/sideways orientation is spec-correct using rotated horizontal metrics.
+                if (gi.IsUpright)
+                {
+                    // HasVerticalMetrics (vhea/vmtx, advance) and HasVerticalOrigin (a real VORG
+                    // table specifically, issue #775) are independent capabilities - a CFF font can
+                    // carry a real VORG table without vhea/vmtx (VORG doesn't require them), so the
+                    // origin check must not be nested inside the metrics one, matching
+                    // FragmentPainter.Text.cs's PaintUprightVerticalRun (HTML) exactly; nesting it
+                    // here previously meant such a font's real per-glyph origin was silently dropped
+                    // whenever it lacked vhea/vmtx.
+                    var rune = System.Text.Rune.GetRuneAt(gi.Glyph, 0);
+                    gi.Advance = gi.Font.HasVerticalMetrics ? gi.Font.GetVerticalAdvance(rune) : gi.Font.Height;
+                    if (gi.Font.HasVerticalOrigin)
+                        gi.OriginYOffset = gi.Font.GetVerticalOriginY(rune) - gi.Font.Ascent;
                 }
                 else
                 {
-                    var extent = glyphs[end - 1].Px + glyphs[end - 1].Advance - glyphs[start].Px;
-                    var shift = anchor == SvgTextAnchor.Middle ? -extent / 2 : -extent;
+                    gi.Advance = gi.Size.Width;
+                }
 
-                    for (var i = start; i < end; i++)
+                gi.Advance += gi.Run.LetterSpacing;
+                if (gi.Run.WordSpacing != 0 && IsWhitespaceGlyph(gi.Glyph))
+                    gi.Advance += gi.Run.WordSpacing;
+            }
+
+            for (var i = 0; i + 1 < glyphs.Count; i++)
+            {
+                var (gi, next) = (glyphs[i], glyphs[i + 1]);
+                if (!AreSetTogether(gi, next))
+                    continue;
+
+                // The string has the two in the order their script is read in, which is not the order of the text when an override turns it round.
+                var scriptLetter = next.RightToLeftScriptTag is null ? gi : next;
+                var isTurnedRound = (gi.BidiLevel & 1) == 1 != (scriptLetter.RightToLeftScriptTag is not null);
+                var together = isTurnedRound ? next.Glyph + gi.Glyph : gi.Glyph + next.Glyph;
+                gi.Advance += g.MeasureString(together, gi.Font, ResolveShapingFeatures(scriptLetter)).Width - gi.Size.Width - next.Size.Width;
+            }
+        }
+
+        /// <summary>
+        /// Whether two units that follow each other in the text are parts of one string, in which the font kerns them: units of one element in one font that no position or rotation of their
+        /// own takes apart and that are written in the same direction. A shaping run is measured as a whole, and upright glyphs stand under each other.
+        /// </summary>
+        private static bool AreSetTogether(GlyphInfo gi, GlyphInfo next) =>
+            ReferenceEquals(gi.Run, next.Run) && ReferenceEquals(gi.Font, next.Font) && gi.BidiLevel == next.BidiLevel
+            && gi.ShapingRunFirst is null && next.ShapingRunFirst is null
+            && !gi.IsUpright && !next.IsUpright
+            && next.X is null && next.Y is null && (next.Dx ?? 0) == 0 && (next.Dy ?? 0) == 0
+            && (gi.Rotate ?? 0) == 0 && (next.Rotate ?? 0) == 0
+            && AreSetInOneDirection(gi, next);
+
+        /// <summary>Whether neither of two units is a letter written the other way than the other one, or in another right-to-left script.</summary>
+        private static bool AreSetInOneDirection(GlyphInfo gi, GlyphInfo other) =>
+            gi.RightToLeftScriptTag is { } script
+                ? !other.IsLeftToRightLetter && (other.RightToLeftScriptTag is null || other.RightToLeftScriptTag == script)
+                : !gi.IsLeftToRightLetter || other.RightToLeftScriptTag is null;
+
+        /// <summary>A text chunk (SVG 2 §11.5): the characters from one with an absolute position up to the next such one. Each is put in visual order and anchored on its own.</summary>
+        /// <param name="Start">The place of its first character among the characters of the text.</param>
+        /// <param name="Length">The number of its characters.</param>
+        /// <param name="Position">The text position of the chunk along the line, which its first character has given it.</param>
+        /// <param name="Run">The element of its first character, whose <c>text-anchor</c> and <c>direction</c> count.</param>
+        private readonly record struct TextChunk(int Start, int Length, double Position, SvgTextElement Run);
+
+        /// <summary>
+        /// Shifts every chunk along the line by its <c>text-anchor</c> (SVG 2 §11.10.2), once its characters are in visual order. The start of a chunk whose <c>direction</c> is <c>rtl</c> is its right
+        /// end, or the lower one in a vertical writing mode.
+        /// </summary>
+        private static void AnchorChunks(List<GlyphInfo> glyphs, List<TextChunk> chunks, bool isVertical, bool bottomToTop)
+        {
+            foreach (var chunk in chunks)
+            {
+                var rightToLeft = chunk.Run.Direction == "rtl";
+                var anchor = chunk.Run.TextAnchor;
+                if (anchor == SvgTextAnchor.Start && !rightToLeft && !bottomToTop)
+                    continue;
+
+                double first = double.PositiveInfinity, last = double.NegativeInfinity;
+                for (var i = chunk.Start; i < chunk.Start + chunk.Length; i++)
+                {
+                    var position = isVertical ? glyphs[i].Py : glyphs[i].Px;
+                    first = Math.Min(first, position);
+                    last = Math.Max(last, position + glyphs[i].Advance);
+                }
+
+                var shift = chunk.Position - anchor switch
+                {
+                    SvgTextAnchor.Middle => (first + last) / 2,
+                    SvgTextAnchor.End => rightToLeft ? first : last,
+                    _ => rightToLeft ? last : chunk.Position,
+                };
+
+                for (var i = chunk.Start; i < chunk.Start + chunk.Length; i++)
+                {
+                    // sideways-lr runs the text upward: each glyph keeps its distance from the text position but on the other side of it,
+                    // so it starts there and its (rotated) glyph body extends up from it.
+                    if (bottomToTop)
+                        glyphs[i].Py = 2 * chunk.Position - glyphs[i].Py - shift;
+                    else if (isVertical)
+                        glyphs[i].Py += shift;
+                    else
                         glyphs[i].Px += shift;
                 }
             }
@@ -1592,6 +1680,7 @@ namespace PeachBrackets.Svg
             var i = 0;
             while (i < glyphs.Count)
             {
+                var batchStart = i;
                 var start = glyphs[i];
                 var font = start.Font;
 
@@ -1633,6 +1722,8 @@ namespace PeachBrackets.Svg
                 // CharacterMapInfo.AddShapedText's own contract - collapsed to null below when no glyph in this
                 // batch was actually mirrored, the overwhelmingly common case.
                 var logicalBuilder = new StringBuilder(start.LogicalGlyph ?? start.Glyph);
+                var rightToLeftScript = start.RightToLeftScriptTag;
+                var hasLeftToRightLetter = start.IsLeftToRightLetter;
                 i++;
 
                 // word-spacing has no per-character mid-string paint primitive to reuse (unlike
@@ -1656,15 +1747,34 @@ namespace PeachBrackets.Svg
                     // ShapeSettings (see ResolveShapingFeatures), so merging them would apply one
                     // run's joining forms/USE categories to the other's text.
                     if (gc.LineIndex != start.LineIndex || start.TrailingHyphen || !ReferenceEquals(gc.Run, start.Run) || !ReferenceEquals(gc.Font, start.Font) || ((gc.SpacingAdjusted || gc.IsScaled) && gc.ShapingRunFirst is null) || (gc.Rotate ?? 0) != 0
-                        || gc.X is not null || gc.Y is not null || (gc.Dx ?? 0) != 0 || (gc.Dy ?? 0) != 0
-                        || !ReferenceEquals(gc.ShapingRunFirst, start.ShapingRunFirst))
+                        || !StandsNextTo(glyphs[i - 1], gc)
+                        || !ReferenceEquals(gc.ShapingRunFirst, start.ShapingRunFirst)
+                        || gc.RunsRightToLeft != start.RunsRightToLeft
+                        || (gc.IsLeftToRightLetter && rightToLeftScript is not null)
+                        || (gc.RightToLeftScriptTag is { } script && (hasLeftToRightLetter || (rightToLeftScript is not null && rightToLeftScript != script))))
                         break;
                     builder.Append(gc.Glyph);
                     logicalBuilder.Append(gc.LogicalGlyph ?? gc.Glyph);
+                    rightToLeftScript ??= gc.RightToLeftScriptTag;
+                    hasLeftToRightLetter |= gc.IsLeftToRightLetter;
                     i++;
 
                     if (start.Run.WordSpacing != 0 && IsWhitespaceGlyph(gc.Glyph))
                         break;
+                }
+
+                if (rightToLeftScript is not null)
+                {
+                    // The rules of a font name the letters of such a script as they are read, from right to left, so the batch is shaped in that order and its glyphs are turned round. That
+                    // goes for text an override sets from left to right too, but the brackets of such text are not to be mirrored on the way.
+                    builder.Clear();
+                    logicalBuilder.Clear();
+                    for (var m = i - 1; m >= batchStart; m--)
+                    {
+                        var character = glyphs[m].LogicalGlyph ?? glyphs[m].Glyph;
+                        builder.Append(start.RunsRightToLeft ? character : Bidi.Mirror(character, 1));
+                        logicalBuilder.Append(character);
+                    }
                 }
 
                 // A wrapped line that was broken inside a word ends with the hyphen the break adds.
@@ -1680,7 +1790,7 @@ namespace PeachBrackets.Svg
 
                 var logicalText = logicalBuilder.ToString();
                 if (logicalText == text) logicalText = null;
-                var features = ResolveShapingFeatures(start);
+                var features = rightToLeftScript is null ? ResolveShapingFeatures(start) : start.Run.ShapingFeatures with { ScriptTag = rightToLeftScript, ReverseForDisplay = true };
                 var size = g.MeasureString(text, font, features);
                 if (start.IsScaled)
                 {
@@ -1699,6 +1809,9 @@ namespace PeachBrackets.Svg
                     start.Run.LetterSpacing, features, logicalText);
             }
         }
+
+        /// <summary>Whether a glyph stands where the one before it in the line ends, so that both can be painted as one string.</summary>
+        private static bool StandsNextTo(GlyphInfo before, GlyphInfo gi) => gi.Py == before.Py && Math.Abs(before.Px + before.Advance - gi.Px) < 1e-6;
 
         /// <summary>
         /// The matrix a glyph paints under when it is rotated <paramref name="degrees"/> clockwise and/or stretched by <c>textLength</c>: stretched along
@@ -1730,7 +1843,7 @@ namespace PeachBrackets.Svg
         ///
         /// For each distinct decorator element (in first-seen order, for stable output) this finds
         /// every maximal run of consecutive, eligible glyphs it decorates that also share one baseline
-        /// (<see cref="GlyphInfo.Py"/>) - a decorated span whose baseline shifts (a nested <c>dy</c>)
+        /// (<see cref="GlyphInfo.Py"/>) and one text chunk or line - a decorated span whose baseline shifts (a nested <c>dy</c>)
         /// draws as separate segments rather than one line jumping between baselines - and draws one
         /// line per <c>text-decoration-line</c> keyword the decorator itself requested, using the
         /// decorator's <em>own</em> font metrics (not each individual glyph's), matching how a real
@@ -1776,7 +1889,7 @@ namespace PeachBrackets.Svg
                     List<SvgTextElement>? toClose = null;
                     foreach (var decorator in openStart.Keys)
                     {
-                        var continues = active is not null && active.Contains(decorator) && gi.Py == openStart[decorator].Py;
+                        var continues = active is not null && active.Contains(decorator) && gi.Py == openStart[decorator].Py && gi.LineIndex == openStart[decorator].LineIndex;
                         if (!continues)
                             (toClose ??= []).Add(decorator);
                     }
@@ -2027,12 +2140,13 @@ namespace PeachBrackets.Svg
         {
             var glyphSize = start.Size;
             var glyphTransform = GlyphTransform(start, degrees);
+            var features = ResolveShapingFeatures(start);
             // A shadow's offset is in user space, so it is applied after the glyph's rotation rather than inside it.
             PaintTextShadows(g, start.Run, start.Glyph, font, start.Px, start.Py - font.Ascent, glyphSize, opacity * start.Opacity,
-                start.Run.LetterSpacing, start.Run.ShapingFeatures, start.LogicalGlyph, glyphTransform);
+                start.Run.LetterSpacing, features, start.LogicalGlyph, glyphTransform);
             g.PushTransform(glyphTransform);
             PaintTextGlyphs(g, document, start.Run, start.Glyph, font, start.Px, start.Py - font.Ascent, glyphSize, opacity * start.Opacity,
-                start.Run.LetterSpacing, start.Run.ShapingFeatures, start.LogicalGlyph, paintShadows: false);
+                start.Run.LetterSpacing, features, start.LogicalGlyph, paintShadows: false);
             g.PopTransform();
         }
 
@@ -2075,6 +2189,7 @@ namespace PeachBrackets.Svg
             var glyphSize = start.Size;
             var drawX = start.Px - glyphSize.Width / 2;
             var y = start.Py + start.OriginYOffset;
+            var features = ResolveShapingFeatures(start);
 
             // textLength's lengthAdjust="spacingAndGlyphs" stretches an upright glyph down the column, about its own pen position.
             var scaled = start.IsScaled;
@@ -2085,7 +2200,7 @@ namespace PeachBrackets.Svg
                 columnScale = MultiplyMatrix(MultiplyMatrix(new Matrix3x2(1, 0, 0, 1, (float)-start.Px, (float)-start.Py), Matrix3x2.CreateScale(1f, (float)start.GlyphScale)),
                     new Matrix3x2(1, 0, 0, 1, (float)start.Px, (float)start.Py));
                 PaintTextShadows(g, start.Run, start.Glyph, font, drawX, y, glyphSize, opacity * start.Opacity,
-                    start.Run.LetterSpacing, start.Run.ShapingFeatures, start.LogicalGlyph, columnScale);
+                    start.Run.LetterSpacing, features, start.LogicalGlyph, columnScale);
                 g.PushTransform(columnScale);
             }
 
@@ -2101,13 +2216,13 @@ namespace PeachBrackets.Svg
                 var crossAxisMargin = Math.Max(glyphSize.Width, font.Size) * 8;
                 g.PushClip(new Rect(start.Px - crossAxisMargin, start.Py, crossAxisMargin * 2, start.Advance / start.GlyphScale));
                 PaintTextGlyphs(g, document, start.Run, start.Glyph, font, drawX, y, glyphSize, opacity * start.Opacity,
-                    start.Run.LetterSpacing, start.Run.ShapingFeatures, start.LogicalGlyph, paintShadows: paintShadows);
+                    start.Run.LetterSpacing, features, start.LogicalGlyph, paintShadows: paintShadows);
                 g.PopClip();
             }
             else
             {
                 PaintTextGlyphs(g, document, start.Run, start.Glyph, font, drawX, y, glyphSize, opacity * start.Opacity,
-                    start.Run.LetterSpacing, start.Run.ShapingFeatures, start.LogicalGlyph, paintShadows: paintShadows);
+                    start.Run.LetterSpacing, features, start.LogicalGlyph, paintShadows: paintShadows);
             }
 
             if (scaled)
@@ -2519,23 +2634,27 @@ namespace PeachBrackets.Svg
             if (glyphs.Count == 0)
                 return null;
 
+            ResolveBidiLevels(run, glyphs, overrides);
+            MeasureUnits(g, glyphs, isVertical: false);
+
+            // dx moves a character and the ones read after it along the path, whichever way the text runs.
+            var inlineShift = 0.0;
+            foreach (var gi in glyphs)
+                gi.InlineShift = inlineShift += gi.Dx ?? 0;
+
             // A <textPath> always flows its glyphs along the path's own tangent, regardless of
             // writing-mode - there is no vertical variant of this layout (out of scope, matching real
             // UA behavior: a vertical <text> containing a <textPath> still lays that descendant out
             // horizontally along the path).
-            ApplyBidiReordering(run, glyphs, overrides, isVertical: false);
+            ApplyBidiReordering(glyphs, isVertical: false);
 
             // Px holds each glyph's distance along the path from the start of the text (dx shifts the position along the path), so textLength
             // - which spreads or stretches that distance - can be applied by the same code as straight text.
             var along = 0.0;
             foreach (var gi in glyphs)
             {
-                gi.Advance = g.MeasureString(gi.Glyph, gi.Font, gi.Run.ShapingFeatures).Width + gi.Run.LetterSpacing;
-                if (gi.Run.WordSpacing != 0 && IsWhitespaceGlyph(gi.Glyph))
-                    gi.Advance += gi.Run.WordSpacing;
-                var glyphDx = gi.Dx ?? 0;
-                gi.Px = along + glyphDx;
-                along += gi.Advance + glyphDx;
+                gi.Px = along + gi.InlineShift;
+                along += gi.Advance;
             }
 
             ApplyTextLength(glyphs, isVertical: false);
@@ -2544,11 +2663,12 @@ namespace PeachBrackets.Svg
             foreach (var gi in glyphs)
                 runWidth += gi.Advance;
 
+            // The end of the text that is at the start offset: the right one for the start of text whose direction is rtl.
             var startOffset = (run.StartOffsetIsPercent ? run.StartOffset * totalLength : run.StartOffset)
-                + run.TextAnchor switch
+                + (run.TextAnchor, run.Direction) switch
                 {
-                    SvgTextAnchor.Middle => -runWidth / 2,
-                    SvgTextAnchor.End => -runWidth,
+                    (SvgTextAnchor.Middle, _) => -runWidth / 2,
+                    (SvgTextAnchor.End, not "rtl") or (SvgTextAnchor.Start, "rtl") => -runWidth,
                     _ => 0,
                 };
 
@@ -2774,9 +2894,10 @@ namespace PeachBrackets.Svg
                 }
                 else if (gi.Run.TextShadows.Count > 0)
                 {
-                    var shadowSize = g.MeasureString(gi.Glyph, gi.Font, gi.Run.ShapingFeatures);
+                    var features = ResolveShapingFeatures(gi);
+                    var shadowSize = g.MeasureString(gi.Glyph, gi.Font, features);
                     PaintTextShadows(g, gi.Run, gi.Glyph, gi.Font, -placed.Advance / 2, -gi.Font.Ascent, shadowSize, opacity * gi.Opacity,
-                        0, gi.Run.ShapingFeatures, gi.LogicalGlyph, placed.Frame);
+                        0, features, gi.LogicalGlyph, placed.Frame);
                 }
 
                 PaintPathGlyph(g, document, layout, placed, stretch, opacity * gi.Opacity, bounds);
@@ -2801,7 +2922,7 @@ namespace PeachBrackets.Svg
                 if (color.A == 0)
                     continue;
 
-                var outline = g.GetTextOutline(gi.Glyph, gi.Font, new PaintPoint(-placed.Advance / 2, 0), features: run.ShapingFeatures);
+                var outline = g.GetTextOutline(gi.Glyph, gi.Font, new PaintPoint(-placed.Advance / 2, 0), features: ResolveShapingFeatures(gi));
                 if (outline is null)
                     return false;
 
@@ -2848,7 +2969,8 @@ namespace PeachBrackets.Svg
             var needsOutline = fill.Kind is SvgPaintKind.GradientRef or SvgPaintKind.PatternRef || hasStroke || stretch;
 
             var leftX = -placed.Advance / 2;
-            var glyphSize = g.MeasureString(gi.Glyph, gi.Font, run.ShapingFeatures);
+            var features = ResolveShapingFeatures(gi);
+            var glyphSize = g.MeasureString(gi.Glyph, gi.Font, features);
             var topLeft = new PaintPoint(leftX, -gi.Font.Ascent);
 
             if (!needsOutline)
@@ -2857,15 +2979,15 @@ namespace PeachBrackets.Svg
                     return;
 
                 g.PushTransform(placed.Frame);
-                g.DrawString(gi.Glyph, gi.Font, ApplyOpacity(fill.PaintColor, opacity * run.FillOpacity), topLeft, glyphSize, letterSpacing: 0, fontPalette: run.Palette, features: run.ShapingFeatures, logicalText: gi.LogicalGlyph);
+                g.DrawString(gi.Glyph, gi.Font, ApplyOpacity(fill.PaintColor, opacity * run.FillOpacity), topLeft, glyphSize, letterSpacing: 0, fontPalette: run.Palette, features: features, logicalText: gi.LogicalGlyph);
                 g.PopTransform();
                 return;
             }
 
-            var outline = g.GetTextOutline(gi.Glyph, gi.Font, new PaintPoint(leftX, 0), features: run.ShapingFeatures);
+            var outline = g.GetTextOutline(gi.Glyph, gi.Font, new PaintPoint(leftX, 0), features: features);
             if (outline is null)
             {
-                PaintBitmapGlyphs(g, document, run, gi.Glyph, gi.Font, topLeft, glyphSize, opacity, 0, run.ShapingFeatures, gi.LogicalGlyph, fill, stroke, hasStroke,
+                PaintBitmapGlyphs(g, document, run, gi.Glyph, gi.Font, topLeft, glyphSize, opacity, 0, features, gi.LogicalGlyph, fill, stroke, hasStroke,
                     new Rect(leftX, -gi.Font.Ascent, glyphSize.Width, glyphSize.Height), stretch ? null : placed.Frame, bounds,
                     stretch ? new PathBender(layout, placed).Bend : null, placed.Frame);
                 return;
@@ -2886,7 +3008,7 @@ namespace PeachBrackets.Svg
             if (fill.Kind != SvgPaintKind.None || hasStroke)
             {
                 g.PushTransform(placed.Frame);
-                PaintInvisibleText(g, run, gi.Glyph, gi.Font, topLeft, glyphSize, 0, run.ShapingFeatures, gi.LogicalGlyph);
+                PaintInvisibleText(g, run, gi.Glyph, gi.Font, topLeft, glyphSize, 0, features, gi.LogicalGlyph);
                 g.PopTransform();
             }
         }

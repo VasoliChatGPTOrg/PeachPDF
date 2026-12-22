@@ -32,18 +32,61 @@ namespace PeachBrackets.Engine.Tests.Svg
             return g;
         }
 
+        // The rules of a font (kerning, the places of the points, the forms of the letters) name the letters of a right-to-left script in the order they are read. So the text is given to the
+        // font in that order, with the script it is written in, and the glyphs are what is turned round (L2) and mirrored (L4).
         [Fact]
-        public void Text_DirectionRtl_RealHebrewContent_IsReorderedAndMirrored()
+        public void Text_DirectionRtl_RealHebrewContent_IsShapedInReadingOrder()
         {
-            const string hebrew = "שלום עולם";
-            var g = Render($"""<text x="10" y="50" font-size="20" direction="rtl">{hebrew}</text>""");
+            const string hebrew = "שלום (עולם)";
+            var g = Render($"""<text x="190" y="50" font-size="20" direction="rtl">{hebrew}</text>""");
 
             var draw = Assert.Single(g.DrawStringCalls);
+            Assert.Equal(hebrew, draw.Text);
+            Assert.Null(draw.LogicalText);
+            Assert.True(draw.Features!.Value.ReverseForDisplay);
+            Assert.Equal("hebr", draw.Features.Value.ScriptTag);
+        }
 
-            // L2 reverses the whole (uniform-level, since it's all strong-R plus a neutral space) run;
-            // L4 would additionally mirror any bracket-like characters, of which this text has none.
-            var expected = new string([.. hebrew.Reverse()]);
-            Assert.Equal(expected, draw.Text);
+        [Fact]
+        public void Text_HebrewWithVowelPoints_IsDrawnWithItsPointsAfterTheirLetters()
+        {
+            const string pointed = "\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD";
+            var draw = Assert.Single(Render($"""<text x="190" y="50" font-size="20" direction="rtl">{pointed}</text>""").DrawStringCalls);
+
+            Assert.Equal(pointed, draw.Text);
+            Assert.True(draw.Features!.Value.ReverseForDisplay);
+        }
+
+        [Fact]
+        public void Text_HebrewSetFromLeftToRight_IsShapedAsItReadsFromTheRight()
+        {
+            // An override puts the first letter on the left. Read from the right, which is how the font's rules see the letters, the text begins with the last one; the bracket keeps its shape.
+            var draw = Assert.Single(Render("""<text x="10" y="50" font-size="20" unicode-bidi="bidi-override">א(ב</text>""").DrawStringCalls);
+
+            Assert.Equal("ב)א", draw.Text);
+            Assert.Equal("ב(א", draw.LogicalText);
+            Assert.True(draw.Features!.Value.ReverseForDisplay);
+        }
+
+        [Fact]
+        public void Text_LettersOfTwoDirections_AreDrawnApart()
+        {
+            var g = Render("""<text x="10" y="50" font-size="20" unicode-bidi="bidi-override">abאב</text>""");
+
+            Assert.Equal([("ab", false), ("בא", true)], g.DrawStringCalls.Select(call => (call.Text, call.Features?.ReverseForDisplay ?? false)));
+        }
+
+        [Theory]
+        [InlineData("vertical-rl")]
+        [InlineData("sideways-lr")]
+        public void Text_HebrewInAColumn_RunsAgainstTheColumn(string writingMode)
+        {
+            // Its letters are read from the bottom of a column that runs downwards, and from the top of one that runs upwards.
+            var g = Render($"""<text x="30" y="50" font-size="20" writing-mode="{writingMode}">אב</text>""");
+
+            var places = g.PushTransformCalls.Where(matrix => matrix.M12 != 0).Select(matrix => System.Math.Round((double)matrix.M32, 1)).ToArray();
+            Assert.Equal(["ב", "א"], g.DrawStringCalls.Select(call => call.Text));
+            Assert.Equal(12, writingMode == "sideways-lr" ? places[0] - places[1] : places[1] - places[0], 1);
         }
 
         [Fact]
@@ -81,17 +124,17 @@ namespace PeachBrackets.Engine.Tests.Svg
         public void Text_DirectionRtl_MirrorsParentheses()
         {
             const string hebrew = "שלום (עולם)";
-            var g = Render($"""<text x="10" y="50" font-size="20" direction="rtl">{hebrew}</text>""");
+            var g = Render($"""<text x="190" y="50" font-size="20" direction="rtl">{hebrew}</text>""");
 
             var draw = Assert.Single(g.DrawStringCalls);
 
-            // Reversing the whole run then mirroring each character's shape puts an ordinary '(' back at
-            // the run's start and ')' back at its end, wrapping the reversed enclosed word - and since
-            // reversing the whole line also reverses the two words' relative order, the parenthesized
-            // group (originally second/last) ends up first (see the equivalent HTML characterization in
-            // ShapingCharacterizationTests).
-            var reversedOlam = new string([.. "עולם".Reverse()]);
-            Assert.Contains($"({reversedOlam})", draw.Text);
+            // The text is drawn in the order it is read and its glyphs are turned round: the last bracket is the first glyph from the left, and it is drawn
+            // with the glyph of the other one (see the equivalent HTML characterization in ShapingLayoutCharacterizationTests). The font of this test needs the brackets only.
+            var font = TypefaceFixtures.Shared(BundledFonts.Ttf);
+            Assert.True(draw.Features!.Value.ReverseForDisplay);
+            var glyphs = font.ShapeGlyphs(draw.Text, draw.Features.Value);
+            Assert.Equal((font.GlyphOf('('), hebrew.Length - 1), (glyphs[0].GlyphIndex, glyphs[0].ClusterStart));
+            Assert.Equal((font.GlyphOf(')'), hebrew.IndexOf('(')), (glyphs[5].GlyphIndex, glyphs[5].ClusterStart));
         }
 
         [Fact]
@@ -161,13 +204,20 @@ namespace PeachBrackets.Engine.Tests.Svg
             Assert.Contains(texts, t => t.Contains("before"));
             Assert.Contains(texts, t => t.Contains("after"));
 
-            // ...while the isolated tspan's own two words reorder relative to each other: the second
-            // logical word (עולם) ends up visually before the first (שלום).
-            var hebrewCall = Assert.Single(texts, t => t.Contains('ם') || t.Contains('ש'));
-            var reversedOlam = new string([.. "עולם".Reverse()]);
-            var reversedShalom = new string([.. "שלום".Reverse()]);
-            Assert.True(hebrewCall.IndexOf(reversedOlam, System.StringComparison.Ordinal) < hebrewCall.IndexOf(reversedShalom, System.StringComparison.Ordinal),
-                $"expected the isolated tspan's own words to reorder; text='{hebrewCall}'");
+            // ...while the isolated tspan's own two words run from right to left, between the two.
+            var hebrew = Assert.Single(g.DrawStringCalls, call => call.Text == "שלום עולם");
+            Assert.True(hebrew.Features!.Value.ReverseForDisplay);
+            Assert.Equal([hebrew], g.DrawStringCalls.Where(call => call.Features?.ReverseForDisplay ?? false));
+            Assert.Equal(["before", "שלום עולם", "after"], g.DrawStringCalls.OrderBy(call => call.PaintPoint.X).Select(call => call.Text.Trim()).Where(text => text.Length > 0));
+        }
+
+        [Fact]
+        public void ATSpanAroundAllOfAnother_IsTheOuterOneOfTheTwo()
+        {
+            // An isolate from left to right in an override from right to left keeps its text as it is. The other way round the override would turn the letters.
+            var g = Render("""<text x="10" y="50" font-size="20"><tspan unicode-bidi="bidi-override" direction="rtl"><tspan unicode-bidi="isolate" direction="ltr">ab</tspan></tspan></text>""");
+
+            Assert.Equal("ab", string.Concat(g.DrawStringCalls.OrderBy(call => call.PaintPoint.X).Select(call => call.Text)));
         }
 
         [Fact]

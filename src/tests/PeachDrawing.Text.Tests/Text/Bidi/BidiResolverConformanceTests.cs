@@ -131,5 +131,93 @@ namespace PeachDrawing.Text.Tests.Text.Bidi
 
             Assert.True(levelFailures.Count == 0 && orderFailures.Count == 0, message);
         }
+
+        /// <summary>
+        /// The other half of the suite, <c>BidiTest.txt</c>: every sequence of up to four <c>Bidi_Class</c> values, in each paragraph direction. It is the half that has the explicit embedding
+        /// characters in all places, so it covers what rule X9 removes and the rules after it still have to look past (section 5.2).
+        /// </summary>
+        [Fact]
+        public void Resolve_AgainstTheClassBasedConformanceSuite_MatchesLevelsAndVisualOrder()
+        {
+            var total = 0;
+            var failures = new List<string>();
+            string[] levels = [], order = [];
+
+            foreach (var line in File.ReadLines(Path.Combine(AppContext.BaseDirectory, "BidiTest.txt")))
+            {
+                if (line.Length == 0 || line[0] == '#') continue;
+
+                if (line.StartsWith("@Levels:", StringComparison.Ordinal)) levels = Tokens(line["@Levels:".Length..]);
+                else if (line.StartsWith("@Reorder:", StringComparison.Ordinal)) order = Tokens(line["@Reorder:".Length..]);
+                if (line[0] == '@') continue;
+
+                var fields = line.Split(';');
+                var text = string.Concat(Tokens(fields[0]).Select(static name => CharacterOfClass[name]));
+                var directions = int.Parse(fields[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+                foreach (var (bit, direction) in new[] { (1, BaseDirection.Auto), (2, BaseDirection.Ltr), (4, BaseDirection.Rtl) })
+                {
+                    if ((directions & bit) == 0) continue;
+
+                    total++;
+                    var result = BidiResolver.Resolve(text, direction);
+                    ApplyL1ToTheEndOfTheLine(text, result);
+
+                    // The characters rule X9 removes, those with an 'x' in the file, have no level and no place in the line.
+                    var kept = Enumerable.Range(0, text.Length).Where(i => levels[i] != "x").ToArray();
+                    var actualLevels = kept.Select(i => result.Levels[i]).ToArray();
+                    var actualOrder = BidiResolver.ReorderLine(actualLevels, 0, kept.Length)
+                        .SelectMany(static run => run.IsRtl ? Enumerable.Range(run.Start, run.Length).Reverse() : Enumerable.Range(run.Start, run.Length))
+                        .Select(i => kept[i]);
+
+                    var expected = $"{string.Join(' ', levels.Where(static level => level != "x"))} / {string.Join(' ', order)}";
+                    var actual = $"{string.Join(' ', actualLevels)} / {string.Join(' ', actualOrder)}";
+                    if (actual != expected && failures.Count < 20) failures.Add($"{fields[0]} {direction}: {actual} != expected {expected}");
+                }
+            }
+
+            Assert.True(total > 770_000, $"only {total} cases were read");
+            Assert.True(failures.Count == 0, string.Join('\n', failures));
+        }
+
+        private static string[] Tokens(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+        /// <summary>Rule L1, clause 4, which the resolver leaves to whoever knows where the line ends.</summary>
+        private static void ApplyL1ToTheEndOfTheLine(string text, BidiAnalysis analysis)
+        {
+            for (var i = text.Length - 1; i >= 0; i--)
+            {
+                var type = Unicode.Bidi.ClassOf(new Rune(text[i]));
+                if (type is BidiClass.WS or BidiClass.LRI or BidiClass.RLI or BidiClass.FSI or BidiClass.PDI) analysis.Levels[i] = analysis.ParagraphLevel;
+                else if (type is not (BidiClass.BN or BidiClass.LRE or BidiClass.RLE or BidiClass.LRO or BidiClass.RLO or BidiClass.PDF)) return;
+            }
+        }
+
+        private static readonly Dictionary<string, char> CharacterOfClass = new()
+        {
+            ["L"] = 'a',
+            ["R"] = '\u05D0',
+            ["AL"] = '\u0628',
+            ["EN"] = '1',
+            ["ES"] = '+',
+            ["ET"] = '$',
+            ["AN"] = '\u0661',
+            ["CS"] = ',',
+            ["NSM"] = '\u0300',
+            ["BN"] = '\u00AD',
+            ["B"] = '\u2029',
+            ["S"] = '\t',
+            ["WS"] = ' ',
+            ["ON"] = '!',
+            ["LRE"] = '\u202A',
+            ["RLE"] = '\u202B',
+            ["PDF"] = '\u202C',
+            ["LRO"] = '\u202D',
+            ["RLO"] = '\u202E',
+            ["LRI"] = '\u2066',
+            ["RLI"] = '\u2067',
+            ["FSI"] = '\u2068',
+            ["PDI"] = '\u2069'
+        };
     }
 }

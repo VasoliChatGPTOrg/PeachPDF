@@ -7,14 +7,8 @@ using Xunit;
 namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 {
     /// <summary>
-    /// Regression coverage for issue #575: <c>CssBidiParagraphResolver.Flatten</c> used to append a box's
-    /// own <c>EmbeddingSpan</c> to the shared overrides list only after recursing into that box's
-    /// children, so when a nested box's override shared its parent's exact <c>Start</c> index (no
-    /// character of the parent's own preceding the child), the child's override landed *before* its
-    /// parent's in the list <c>BidiResolver.ResolveExplicitLevels</c> pushes in order. For two boxes with
-    /// opposite directions, that pushed the wrong override on top of the stack while the shared index's
-    /// character was processed, computing a numerically wrong embedding level rather than merely a
-    /// misordered one.
+    /// The text <c>CssBidiParagraphResolver</c> makes of a paragraph, with the control characters that <c>unicode-bidi</c> stands for around the text of an inline box, and what it reads back from it:
+    /// the levels (issue #575: those of a box that begins where the one around it begins have to be nested the way the boxes are) and the joining forms.
     /// </summary>
     public class CssBidiParagraphResolverTests
     {
@@ -57,6 +51,19 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             // of opposite `direction`, since it erases the isolate boundary layout/line-breaking logic
             // relies on to tell the two runs apart.
             Assert.NotEqual(textB.BidiLevels![0], textC.BidiLevels![0]);
+        }
+
+        [Theory]
+        [InlineData("<bdi>\u0628</bdi>", ArabicJoiningForm.Fina, ArabicJoiningForm.Isol)]
+        [InlineData("<b>\u0628</b>", ArabicJoiningForm.Medi, ArabicJoiningForm.Fina)]
+        [InlineData("<b style='unicode-bidi:embed'>\u0628</b>", ArabicJoiningForm.Medi, ArabicJoiningForm.Fina)]
+        public async Task Letters_JoinAcrossABoxThatIsNoIsolate(string box, ArabicJoiningForm before, ArabicJoiningForm inside)
+        {
+            // css-text-3 section 7.3: shaping is broken at the boundary of an inline box that is a bidi isolation boundary, and goes on across any other one here.
+            var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap($"<p dir='rtl'>\u0633\u0628{box}</p>"));
+
+            Assert.Equal(before, LayoutHarness.Descendants(root).First(b => b.Text == "\u0633\u0628").JoiningForms![1]);
+            Assert.Equal(inside, LayoutHarness.Descendants(root).First(b => b.Text == "\u0628").JoiningForms![0]);
         }
     }
 }

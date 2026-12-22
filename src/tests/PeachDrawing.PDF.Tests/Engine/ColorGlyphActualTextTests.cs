@@ -11,7 +11,7 @@ namespace PeachPDF.Tests.PdfEngineTests
         public void ActualTextOwnership_UsesPositionallyAlignedLogicalTextForBidiTransformedRun()
         {
             // Mirrors CharacterMapInfo.AddShapedText's contract. The displayed RTL run was reversed/mirrored
-            // from source "(AB)" into "(BA)"; ReverseRunes(source) = ")BA(" is the logical source
+            // from source "(AB)" into "(BA)"; Bidi.Reverse(source) = ")BA(" is the logical source
             // aligned position-for-position with the displayed glyphs.
             PlacedGlyph[] glyphs =
             [

@@ -257,6 +257,9 @@
     <None Include="..\..\..\assets\unicode\BidiCharacterTest.txt" Link="BidiCharacterTest.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\..\..\assets\unicode\BidiTest.txt" Link="BidiTest.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\..\..\assets\unicode\SpecialCasing.txt" Link="SpecialCasing.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

@@ -26,10 +26,12 @@ namespace PeachDrawing.Text.Tests.Text
         /// <summary>Both marks over the letter "T".</summary>
         private static SyntheticGpos.Lookup OverLetter => SyntheticGpos.Anchors((Glyph('T'), 300, 500), overMark: false, (Glyph('x'), 100, 0), (Glyph('y'), 50, 0));
 
-        private static Typeface Font(params (string Tag, SyntheticGpos.Lookup? Lookup)[] features)
+        private static Typeface Font(params (string Tag, SyntheticGpos.Lookup? Lookup)[] features) => TypefaceFixtures.FromBytes(Data(features));
+
+        private static byte[] Data(params (string Tag, SyntheticGpos.Lookup? Lookup)[] features)
         {
             var font = HostileFonts.WithTable(File.ReadAllBytes(BundledFonts.Ttf), "GPOS", SyntheticGpos.Table("latn", features));
-            return TypefaceFixtures.FromBytes(HostileFonts.WithTable(font, "GDEF", SyntheticGpos.Marks([Glyph('x'), Glyph('y')], Glyph('x'))));
+            return HostileFonts.WithTable(font, "GDEF", SyntheticGpos.Marks([Glyph('x'), Glyph('y')], Glyph('x')));
         }
 
         [Fact]
@@ -48,6 +50,21 @@ namespace PeachDrawing.Text.Tests.Text
 
             // "o" has no point for a mark, so its mark is drawn back over it, at the end of its width.
             Assert.Equal([(0, 0), (Width('T'), 0), (second - Width('x'), 0), (second, 0), (second + Y, Up)], places);
+        }
+
+        /// <summary>A lam-alef is one glyph with a place for the vowel of the lam and another one for that of the alef.</summary>
+        [Fact]
+        public void TheMarksOfTwoLettersInALigature_DoNotStandOnEachOther()
+        {
+            var overMark = SyntheticGpos.Anchors((Glyph('x'), 100, 400), overMark: true, (Glyph('y'), 50, 0));
+            var ligature = SyntheticGpos.Ligature(Glyph('T'), Glyph('o'), Glyph('Q'), SyntheticGpos.IgnoreMarks);
+            var face = TypefaceFixtures.FromBytes(HostileFonts.WithTable(Data(("mkmk", overMark)), "GSUB", SyntheticGpos.Table("latn", ("liga", ligature))));
+
+            // The ligature has no points here, so the first mark is drawn at the end of it, and the second one there as well or on the first one.
+            var first = Width('Q') - Width('x');
+            Assert.Equal([(0, 0), (first, 0), (first + 100 - 50, 400)], SyntheticGpos.Places(face, "Txyo"));
+            Assert.Equal([(0, 0), (first, 0), (first + 100 - 50, 400)], SyntheticGpos.Places(face, "Toxy"));
+            Assert.Equal([(0, 0), (first, 0), (Width('Q') - Width('y'), 0)], SyntheticGpos.Places(face, "Txoy"));
         }
 
         /// <summary>A font may give its marks no width with a lookup of its own, after the one that places them (DejaVu Sans Mono does).</summary>

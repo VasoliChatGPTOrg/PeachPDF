@@ -42,6 +42,8 @@
     <Compile Include="..\PeachPDF.Tests\TestSupport\PathPoints.cs" Link="TestSupport\PathPoints.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticFontTables.cs" Link="TestSupport\SyntheticFontTables.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\SfntByteBuilder.cs" Link="TestSupport\SfntByteBuilder.cs" />
+    <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticUvsFont.cs" Link="TestSupport\SyntheticUvsFont.cs" />
+    <Compile Include="..\PeachPDF.Tests\TestSupport\SyntheticCharacterMap.cs" Link="TestSupport\SyntheticCharacterMap.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\CmykJpegFixture.cs" Link="TestSupport\CmykJpegFixture.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\AllocationProbe.cs" Link="TestSupport\AllocationProbe.cs" />
     <Compile Include="..\PeachPDF.Tests\TestSupport\RgbTiffFixture.cs" Link="TestSupport\RgbTiffFixture.cs" />

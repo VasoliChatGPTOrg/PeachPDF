@@ -43,8 +43,8 @@ namespace PeachBrackets.Html.Dom
         /// layout passes), one entry per <see cref="System.Text.Rune"/> rather than per UTF-16 char -
         /// null for a word with no Arabic-family joining codepoint in it at all (the overwhelming common
         /// case - see <see cref="CssBox.JoiningForms"/>, this word's own slice of it). Set once at
-        /// construction, never mutated, and - unlike a plain RTL word's own text - never reversed either:
-        /// see <see cref="DisplayOrderReversed"/> for why a joining word always shapes in this same true
+        /// construction, never mutated, and never reversed either: see
+        /// <see cref="IsShapedInReadingOrder"/> for why a joining word always shapes in this same true
         /// logical order regardless of its own display direction.
         /// </summary>
         private readonly ArabicJoiningForm[]? _logicalJoiningForms;
@@ -114,9 +114,8 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>This word's resolved joining forms, in true logical order (see
         /// <see cref="_logicalJoiningForms"/>) - null for a word with no Arabic-family joining codepoint
-        /// in it. Unlike a plain RTL word's <see cref="Text"/>, this never reverses: <c>GsubShaper</c>
-        /// needs the forms in the same true logical adjacency it shapes <see cref="Text"/> in (see
-        /// <see cref="DisplayOrderReversed"/>).</summary>
+        /// in it. This never reverses: <c>GsubShaper</c> needs the forms in the same true logical
+        /// adjacency it shapes <see cref="Text"/> in (see <see cref="IsShapedInReadingOrder"/>).</summary>
         internal ArabicJoiningForm[]? EffectiveJoiningForms => _logicalJoiningForms;
 
         /// <summary>This word's resolved USE categories (see <see cref="_logicalUseCategories"/>) -
@@ -129,19 +128,26 @@ namespace PeachBrackets.Html.Dom
         internal KhmerCategory[]? EffectiveKhmerCategories => _logicalKhmerCategories;
 
         /// <summary>
+        /// Whether this word is shaped in the order it is read even where it runs right to left, with only the
+        /// glyphs turned round for display (<see cref="DisplayOrderReversed"/>). So is every word in a script that
+        /// is written that way: the rules of a font name its letters in reading order - which letters join or
+        /// ligate (Arabic lam-alef), which pair is kerned, which letter a Hebrew vowel point stands on - and none
+        /// of them matches a text that was reversed first. Text of another script that an override
+        /// (<c>&lt;bdo dir=rtl&gt;</c>) turns round is the other way about: it is reversed first
+        /// (<see cref="ReplaceText"/>) and shaped as the left-to-right text it then is, as other shaping engines do.
+        /// </summary>
+        internal bool IsShapedInReadingOrder => _logicalJoiningForms is not null || HasRightToLeftLetter(PreMirrorText);
+
+        /// <summary>
         /// Whether this word currently reads right-to-left on the page - set by
         /// <c>CssLayoutEngine.MirrorWordTextIfNeeded</c> once bidi placement resolves it, in place of
-        /// that same method's ordinary <see cref="ReplaceText"/> character-level reversal/mirroring.
-        /// An Arabic-family joining word (<see cref="EffectiveJoiningForms"/> non-null) never gets that
-        /// treatment - <see cref="Text"/> stays true logical order permanently, because a real font's own
-        /// contextual <c>rlig</c> rules (e.g. Arabic lam-alef) are keyed on true logical adjacency and
-        /// silently stop matching once the text they'd apply to has been reversed. Instead, whoever
-        /// shapes this word for display (paint, outline extraction, ToUnicode text extraction - all funnel
-        /// through <c>CssBox.ResolveWordShapingFeatures</c>) requests
+        /// that same method's ordinary <see cref="ReplaceText"/> character-level reversal/mirroring, for a
+        /// word that <see cref="IsShapedInReadingOrder"/>. <see cref="Text"/> stays true logical order
+        /// permanently. Whoever shapes this word for display (paint, outline extraction, ToUnicode text
+        /// extraction - all funnel through <c>CssBox.ResolveWordShapingFeatures</c>) requests
         /// <c>ShapeSettings.ReverseForDisplay</c>, so GSUB/GPOS still run in the logical
         /// order they need and only the resulting glyph list - never the source string - reverses, right
-        /// before painting. A no-op read for every other word (plain RTL words keep the older
-        /// text-level mirroring path unchanged).
+        /// before painting. False for every other word.
         /// </summary>
         internal bool DisplayOrderReversed { get; private set; }
 
@@ -152,6 +158,17 @@ namespace PeachBrackets.Html.Dom
         /// so once a word is known to display right-to-left it stays that way for the object's lifetime.
         /// </summary>
         internal void MarkDisplayOrderReversed() => DisplayOrderReversed = true;
+
+        private static bool HasRightToLeftLetter(string text)
+        {
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (Bidi.ClassOf(rune) is BidiClass.R or BidiClass.AL)
+                    return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// was there a whitespace before the word chars (before trim)
@@ -306,6 +323,7 @@ namespace PeachBrackets.Html.Dom
                 SliceRuneData(_logicalKhmerCategories, runeStart, runeLength))
             {
                 BidiLevel = BidiLevel,
+                SeparatorLevel = charStart == 0 ? SeparatorLevel : null,
                 FontSizeScale = FontSizeScale,
                 ScaledFontKind = ScaledFontKind,
                 FirstLineStyle = FirstLineStyle,

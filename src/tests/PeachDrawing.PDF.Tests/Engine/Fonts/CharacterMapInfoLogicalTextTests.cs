@@ -2,6 +2,7 @@ using PeachDrawing.PDF.Engine.Advanced;
 using PeachDrawing.Text.Shaping;
 using PeachDrawing.Text.Unicode;
 using System.IO;
+using System.Linq;
 using System.Text;
 using PeachDrawing.PDF.Engine.Drawing;
 using PeachDrawing.PDF.Engine;
@@ -41,7 +42,7 @@ namespace PeachPDF.Tests.PdfEngineTests.Fonts
             // BidiMirrorResolver.ApplyMirroring's whole-string reversal + per-character mirroring (what
             // CssLayoutEngine.MirrorWordTextIfNeeded applies before painting an RTL word) turns this into
             // "(BA)" - the parentheses swap identity (each mirrors to the other), not just position.
-            // logicalText is ReverseRunes(source) - positionally aligned with the visual string (position
+            // logicalText is Bidi.Reverse(source) - positionally aligned with the visual string (position
             // only, no mirroring), exactly as a real caller builds it.
             const string source = "(AB)";
             const string visual = "(BA)";
@@ -92,6 +93,28 @@ namespace PeachPDF.Tests.PdfEngineTests.Fonts
             Assert.Equal(")", characterMapInfo.LigatureGlyphToText[GlyphFor(descriptor, '(')]);
             Assert.Equal("(", characterMapInfo.LigatureGlyphToText[GlyphFor(descriptor, ')')]);
             Assert.Equal("o", characterMapInfo.LigatureGlyphToText[GlyphFor(descriptor, 'o')]);
+        }
+
+        /// <summary>
+        /// The dots of an Arabic letter are a glyph of their own in the bundled font, which stands for no text, as the letter has it. Here the font draws a vowel sign with that glyph too, so that it stands for the sign in one word and
+        /// for nothing in another. Neither word may change what the other one says, whichever is drawn first.
+        /// </summary>
+        [Theory]
+        [InlineData("\u062A", "\u0628\u064E")]
+        [InlineData("\u0628\u064E", "\u062A")]
+        public void AddShapedText_AGlyphThatStandsForTextInOneWordOnly_HasACodeForEach(string first, string second)
+        {
+            var arabic = ShapeSettings.Default with { ScriptTag = "arab" };
+            var dots = TypefaceFixtures.Shared(BundledFonts.Arabic).ShapeGlyphs("\u062A", arabic)[1];
+            Assert.Equal(0, dots.ClusterLength);
+
+            var face = TypefaceFixtures.FromBytes(SyntheticCharacterMap.With(File.ReadAllBytes(BundledFonts.Arabic), null, ('\u064E', dots.GlyphIndex)));
+            var characterMapInfo = new CharacterMapInfo(face);
+            var drawn = new[] { first, second, first, second }.Select(text => (Text: text, Codes: characterMapInfo.AddShapedText(text, arabic) ?? [.. face.ShapeGlyphs(text, arabic).Select(glyph => glyph.GlyphIndex)])).ToArray();
+
+            // What a reader of the finished document finds in the codes, without the invisible character that stands for no text.
+            Assert.All(drawn, word => Assert.Equal(word.Text, string.Concat(word.Codes.Select(code =>
+                characterMapInfo.VariantCidToText.TryGetValue(code, out var variant) ? variant : characterMapInfo.LigatureGlyphToText[code])).Replace(CharacterMapInfo.NoText, "")));
         }
 
         [Fact]

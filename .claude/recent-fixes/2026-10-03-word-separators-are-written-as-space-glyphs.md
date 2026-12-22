@@ -124,8 +124,8 @@ Per-occurrence `/ActualText` would keep it exact:
 
 ## What was deliberately not done
 
-- Placement at a direction change:
-  [a-word-separator-at-a-direction-change-is-written-at-the-far-edge-of-its-word.md](../accepted-gaps/a-word-separator-at-a-direction-change-is-written-at-the-far-edge-of-its-word.md).
+- Placement at a direction change: done since, see
+  [2026-12-22-a-line-is-put-in-order-with-its-spaces-and-boxes.md](2026-12-22-a-line-is-put-in-order-with-its-spaces-and-boxes.md).
 - Separators the flow does not record (inline-flex content, replaced elements, fonts without a space):
   [no-word-separator-glyph-is-written-where-the-flow-records-none.md](../accepted-gaps/no-word-separator-glyph-is-written-where-the-flow-records-none.md).
 - No change to `MarginBoxRenderer`: margin-box `content` is drawn as one string and already contains its

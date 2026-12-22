@@ -245,6 +245,7 @@ public sealed partial class HtmlDocument
 
         child.Text = text;
         child.BidiLevels = null;
+        child.SeparatorLevels = null;
         child.CharScripts = null;
         child.JoiningForms = null;
         child.UseCategories = null;

@@ -121,7 +121,7 @@ namespace PeachBrackets.Html.Paint
                 // itself equals PreMirrorText whenever this word was never actually mirrored (the
                 // overwhelming common case) - CharacterMapInfo.AddShapedText's own remap formula needs a
                 // *positionally-aligned* logical source (see its own remarks), so only a genuinely
-                // mirrored word's PreMirrorText gets reversed (ReverseRunes - position only, no
+                // mirrored word's PreMirrorText gets reversed (Bidi.Reverse - position only, no
                 // re-mirroring) before being handed down; passing it unconditionally would misalign an
                 // unmirrored word's own already-correct (identity) logical text.
                 string? logicalText = null;
@@ -196,10 +196,10 @@ namespace PeachBrackets.Html.Paint
 
         /// <summary>
         /// The edge of <paramref name="word"/>'s logical predecessor that faces the gap between them - its
-        /// right edge for a left-to-right word, its left edge for a right-to-left one - or null when that
-        /// word was not the last one drawn, was drawn under another transform or clip, or does not sit on
-        /// the side of the gap it should (a direction change across it). See
-        /// <see cref="PaintWordSeparator"/> for why the separator is anchored there. Under another clip -
+        /// right edge where the space between them runs from left to right, its left edge where it runs
+        /// from right to left - or null when that word was not the last one drawn, was drawn under another
+        /// transform or clip, or when the space stands beside <paramref name="word"/> itself and not beside
+        /// it. See <see cref="PaintWordSeparator"/> for why the separator is anchored there. Under another clip -
         /// the first word inside an <c>overflow: hidden</c> inline-block, whose separator sits in the
         /// outer line's gap - the glyph would be clipped away where it is anchored.
         /// </summary>
@@ -208,32 +208,15 @@ namespace PeachBrackets.Html.Paint
             if (!word.PrecededByWordSeparator || PaintedPredecessor(word) is not { } last) return null;
             if (last.Transform != g.CurrentTransform || last.Clip != g.GetClip()) return null;
 
-            const double tolerance = 0.01;
-            var wordRightToLeft = (word.BidiLevel & 1) == 1;
-            if (wordRightToLeft == ((last.Word.BidiLevel & 1) == 1))
-            {
-                return wordRightToLeft
-                    ? last.Rect.Left >= rect.Right - tolerance ? new SeparatorAnchor(last.Rect.Left, true) : null
-                    : last.Rect.Right <= rect.X + tolerance ? new SeparatorAnchor(last.Rect.Right, false) : null;
-            }
+            // The separator has a level of its own (LineReordering). It goes with the word before it, on the side that word ends on, unless it is of a lower level: then
+            // it stands beside the word after it when it is of that word's level, and between the two runs, on the side the separator's own direction leads to, otherwise.
+            var level = word.SeparatorLevel ?? Math.Min(last.Word.BidiLevel, word.BidiLevel);
+            if (level != last.Word.BidiLevel && level == word.BidiLevel) return null;
 
-            // The direction changes across the gap, so the two words are generally not neighbours on the
-            // page: the separator belongs to neither of them (UAX #9 N1/N2 give it the level of the
-            // paragraph's own direction), and the layout reserved its advance beside its predecessor, on the side
-            // the line runs toward. Anchored against the word instead, it would land at the far end of the
-            // run that word starts - the space between a number and the Arabic that follows it drawn after
-            // the Arabic, so the extracted text read "42مقر".
-            // When the word sits right against its predecessor, the gap is on the side the word is on: a number after
-            // right-to-left text takes the text's direction (N1), whatever the paragraph's, and is drawn at its left.
-            if (rect.Right <= last.Rect.Left + tolerance && rect.Right >= last.Rect.Left - last.Word.Height)
+            if ((level & 1) == 1)
                 return new SeparatorAnchor(last.Rect.Left, true);
-            if (rect.X >= last.Rect.Right - tolerance && rect.X <= last.Rect.Right + last.Word.Height && (last.Word.BidiLevel & 1) == 0)
-                return new SeparatorAnchor(last.Rect.Right, false);
 
-            var lineRightToLeft = word.OwnerBox.ContainingBlock.Direction.Value == DirectionMode.Rtl;
-            return lineRightToLeft
-                ? new SeparatorAnchor(last.Rect.Left, true)
-                : new SeparatorAnchor(last.Rect.Right, false);
+            return new SeparatorAnchor(last.Rect.Right, false);
         }
 
         /// <summary>
@@ -380,7 +363,8 @@ namespace PeachBrackets.Html.Paint
         /// <param name="snapsThroughTranslation">
         /// whether the translation the canvas is under only puts the page where it sits (<see cref="SnapsThroughTranslation"/>), so the baseline is snapped to the device's pixels through it
         /// </param>
-        private static void DrawWordGlyphs(Canvas g, CssBox box, CssRect word, Rect rect, string text, Size textSize, Font? fontOverride = null, string? logicalText = null, bool precededBySeparator = false, SeparatorAnchor? separatorEdge = null, PaintColor? colorOverride = null, CssBox? effectsStyle = null, bool snapsThroughTranslation = false)
+        /// <param name="partFeatures">how <paramref name="text"/> is shaped when it is a part of <paramref name="word"/>, whose own settings are for its whole text</param>
+        private static void DrawWordGlyphs(Canvas g, CssBox box, CssRect word, Rect rect, string text, Size textSize, Font? fontOverride = null, string? logicalText = null, bool precededBySeparator = false, SeparatorAnchor? separatorEdge = null, PaintColor? colorOverride = null, CssBox? effectsStyle = null, bool snapsThroughTranslation = false, ShapeSettings? partFeatures = null)
         {
             // A word on the target's first formatted line, under a ::first-line rule, uses that
             // resolved shadow box's font/color/letter-spacing instead of the box's own - it was
@@ -411,7 +395,7 @@ namespace PeachBrackets.Html.Paint
             // A word's own resolved script tag/Arabic-family joining forms (CssBox.CharScripts/
             // JoiningForms, sliced per word by AppendWordsFromText) override styleSource's own
             // box-level shaping-feature request - see ResolveWordShapingFeatures.
-            var wordFeatures = styleSource.ResolveWordShapingFeatures(word);
+            var wordFeatures = partFeatures ?? styleSource.ResolveWordShapingFeatures(word);
 
             if (box.WritingMode.Value.IsVertical())
             {

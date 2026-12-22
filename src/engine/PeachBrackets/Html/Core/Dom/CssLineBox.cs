@@ -39,6 +39,15 @@ namespace PeachBrackets.Html.Dom
         internal double VerticalBottomInset { get; set; }
 
         /// <summary>
+        /// For the same columns: the room the margin, border and padding of the inline boxes that open at the first word take before it, and that of the boxes that close at the last
+        /// word after it. It is content of the line like the words, so text alignment moves them together.
+        /// </summary>
+        internal double VerticalStartRoom { get; set; }
+
+        /// <inheritdoc cref="VerticalStartRoom"/>
+        internal double VerticalEndRoom { get; set; }
+
+        /// <summary>
         /// Creates a new LineBox
         /// </summary>
         public CssLineBox(CssBox ownerBox)
@@ -265,6 +274,14 @@ namespace PeachBrackets.Html.Dom
         internal void ReportExistanceOf(CssRect word)
         {
             word.Line = this;
+
+            // An image, a drawing or an atomic inline is one word, of a box the paragraph knows as one character. What the paragraph never saw (a leader, an object whose
+            // resource came later) is neutral in it, and so has the direction of the text around it.
+            if (word is not CssRectWord)
+            {
+                word.BidiLevel = word.OwnerBox.PlaceholderLevel ?? (word.OwnerBox.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0);
+                word.SeparatorLevel = word.OwnerBox.PlaceholderSeparatorLevel;
+            }
 
             if (!Words.Contains(word))
             {

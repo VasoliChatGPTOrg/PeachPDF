@@ -1,33 +1,23 @@
 using PeachDrawing.Text.Unicode;
 using PeachDrawing.Text.Internal.Text.Bidi;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace PeachDrawing.Text.Tests.Text.Bidi
 {
     /// <summary>
-    /// Regression tests for the X10/BD13 "isolating run sequence" chaining <see cref="BidiResolver"/> does
-    /// for a CSS <c>unicode-bidi: isolate</c>/<c>isolate-override</c> box's synthetic push (see
-    /// <see cref="EmbeddingSpan"/>), as distinct from a real Unicode LRI/RLI/FSI/PDI control
-    /// character. A synthetic push never occupies an index of its own, so the chain has to be located by
-    /// index-adjacency (an override's own Start/End) rather than by an actual PDI character type - two
-    /// failure modes that surfaced only once two overrides interact are covered here directly, since
-    /// <see cref="CssLayoutEngineBidiTests"/>'s single-span case can't exercise them.
+    /// What <see cref="BidiResolver"/> makes of an <see cref="EmbeddingSpan"/>, the host's way to name an embedding,
+    /// an override or an isolate (a CSS <c>unicode-bidi</c> box) that has no control character in the text. The
+    /// answer has to be the one the control characters would get (<see cref="ASpan_IsTheSameAsItsControlCharacters"/>),
+    /// also where spans meet or nest with nothing between them and where the text begins or ends with one.
     /// </summary>
     public class BidiResolverSyntheticIsolateTests
     {
         [Fact]
         public void NestedIsolate_FlushAgainstEnclosingIsolateClose_DoesNotDoubleResolveTrailingContent()
         {
-            // "A שלום ש" with an outer isolate over "שלום" and an inner isolate over its own last two
-            // characters ("ום") - the inner isolate's own End coincides exactly with the outer isolate's
-            // End (nothing follows "ום" inside the outer isolate), so both overrides' Start->End chain
-            // entries land on the very same "after" run. Without the !visited guard in
-            // ComputeIsolatingRunSequences, both the outer isolate's own chain (from the "A " run) and the
-            // inner isolate's chain (from the "של" run) would jump to that same trailing run and add its
-            // positions twice - the second (spurious) ResolveSequence call would resolve the trailing
-            // space+Hebrew-letter using the INNER isolate's own (matched R/R neighbor) context instead of
-            // the correct outer/paragraph-level context, silently overwriting the first, correct result.
+            // An isolate that ends where the one around it ends. What follows them both is text of the paragraph alone, and is resolved once, from what stands beside it there.
             const string text = "A שלום ש"; // "A " + "שלום" + " " + "ש"
 
             var outer = new EmbeddingSpan(Start: 2, Length: 4, Push: ExplicitPush.Rli); // "שלום"
@@ -35,30 +25,17 @@ namespace PeachDrawing.Text.Tests.Text.Bidi
 
             var result = BidiResolver.Resolve(text, BaseDirection.Ltr, [outer, inner]);
 
-            // The space right after both isolates close belongs only to the outer isolate's own (correct)
-            // sequence, resolved against "A"(L) before and the trailing "ש"(R) after - a mismatch, so N2's
-            // embedding direction (L, since the paragraph is level 0/even) applies and it stays at level 0.
-            // The inner isolate's spurious duplicate resolution would instead see R/R neighbors (matched,
-            // via N1) and push it to level 1 - so this assertion fails if the duplicate-visit bug regresses.
+            // The space after them stands between "A" (L) with the isolate, which is neutral, and the last letter (R): it takes the direction of the paragraph (N2). Resolved as if it
+            // went on from the inner isolate it would stand between two R.
             Assert.Equal(0, result.Levels[6]);
 
-            // The trailing Hebrew letter itself is an ordinary strong-R character at the paragraph's base
-            // (even) level - I1/I2 must bump it to level 1 exactly once, regardless of how many isolate
-            // chains reach it.
             Assert.Equal(1, result.Levels[7]);
         }
 
         [Fact]
         public void AdjacentIsolates_WithNoGapBetweenThem_StillResolveTrailingContent()
         {
-            // Two sibling dir="rtl" boxes back to back ("שת" then "בג", no text between them) push to the
-            // identical level from the identical starting level, so their content merges into ONE level run
-            // with no boundary at all at the point where the second box's own override starts - that Start
-            // never coincides with any run's End. Registering it in the synthetic chain map regardless
-            // would still mark the run after it (the trailing "ש") as a continuation nothing ever actually
-            // chains into, permanently excluding it from every sequence - so its level would never advance
-            // past whatever ResolveExplicitLevels assigned it pre-resolution, instead of the level I1/I2
-            // implicit resolution actually requires for a strong-R character at the paragraph's base level.
+            // Two sibling dir="rtl" boxes with no text between them: both isolates have the same level, and the letter after them has to be resolved all the same.
             const string text = "Aשתבגש"; // "A" + "שת" + "בג" + "ש"
 
             var span1 = new EmbeddingSpan(Start: 1, Length: 2, Push: ExplicitPush.Rli); // "שת"
@@ -66,9 +43,6 @@ namespace PeachDrawing.Text.Tests.Text.Bidi
 
             var result = BidiResolver.Resolve(text, BaseDirection.Ltr, [span1, span2]);
 
-            // The trailing "ש" is a strong-R character sitting at the paragraph's base (even) level once
-            // both isolates close - I1/I2 must still bump it to level 1. A dropped-positions regression
-            // leaves it un-resolved at its raw pre-implicit-level value (0) instead.
             Assert.Equal(1, result.Levels[5]);
         }
 
@@ -132,6 +106,109 @@ namespace PeachDrawing.Text.Tests.Text.Bidi
             // one level above the outer isolate's own (correctly LTR/even) level.
             Assert.Equal(3, result.Levels[0]); // 'ש'
             Assert.Equal(3, result.Levels[3]); // 'ם'
+        }
+
+        [Fact]
+        public void AnIsolateAtTheEdgeOfAParagraph_IsNeutralToTheTextBesideIt()
+        {
+            // "ab cd ef" from right to left, with "ab" and "ef" isolated. The isolate is one neutral character between the start of the paragraph, R, and "cd", L: so it has the level of
+            // the paragraph, and the space after it too. An isolate that is taken for the letters in it leaves the space between two L.
+            const string text = "ab cd ef";
+
+            var result = BidiResolver.Resolve(text, BaseDirection.Rtl, [new EmbeddingSpan(0, 2, ExplicitPush.Lri), new EmbeddingSpan(6, 2, ExplicitPush.Lri)]);
+
+            Assert.Equal([2, 2, 1, 2, 2, 1, 2, 2], result.Levels);
+        }
+
+        [Fact]
+        public void TwoIsolatesNextToEachOther_AreResolvedApart()
+        {
+            // "a!" and "b", each in a right-to-left isolate of its own. The mark stands at the end of the first one, between L and the end of the isolate, R, and never between two L.
+            var result = BidiResolver.Resolve("a!b", BaseDirection.Ltr, [new EmbeddingSpan(0, 2, ExplicitPush.Rli), new EmbeddingSpan(2, 1, ExplicitPush.Rli)]);
+
+            Assert.Equal([2, 1, 2], result.Levels);
+        }
+
+        [Fact]
+        public void SpansThatShareTheirStart_AreNestedByTheirLength()
+        {
+            var outer = new EmbeddingSpan(0, 3, ExplicitPush.Rli);
+            var inner = new EmbeddingSpan(0, 1, ExplicitPush.Lri);
+
+            Assert.Equal([2, 1, 2], BidiResolver.Resolve("a!b", BaseDirection.Ltr, [outer, inner]).Levels);
+            Assert.Equal([2, 1, 2], BidiResolver.Resolve("a!b", BaseDirection.Ltr, [inner, outer]).Levels);
+        }
+
+        [Theory]
+        [InlineData("c", " \u05D2")]
+        [InlineData("\u05D2", " c")]
+        [InlineData("2", "!")]
+        public void SpansThatEndTogether_AreClosedFromTheInnermostOne(string before, string after)
+        {
+            // Three isolates in each other that all end at the same place. The text after them goes on from what stands before them, not from anything in them.
+            foreach (var direction in new[] { BaseDirection.Ltr, BaseDirection.Rtl })
+            {
+                var marked = BidiResolver.Resolve($"{before}\u2067a\u2066\u05D0\u2067b\u2069\u2069\u2069{after}", direction);
+
+                var spans = new[] { new EmbeddingSpan(1, 3, ExplicitPush.Rli), new EmbeddingSpan(2, 2, ExplicitPush.Lri), new EmbeddingSpan(3, 1, ExplicitPush.Rli) };
+                var result = BidiResolver.Resolve($"{before}a\u05D0b{after}", direction, spans);
+
+                Assert.Equal([marked.Levels[0], marked.Levels[2], marked.Levels[4], marked.Levels[6], .. marked.Levels[10..]], result.Levels);
+            }
+        }
+
+        [Theory]
+        [InlineData(ExplicitPush.Lre, '\u202A', '\u202C')]
+        [InlineData(ExplicitPush.Rle, '\u202B', '\u202C')]
+        [InlineData(ExplicitPush.Lro, '\u202D', '\u202C')]
+        [InlineData(ExplicitPush.Rlo, '\u202E', '\u202C')]
+        [InlineData(ExplicitPush.Lri, '\u2066', '\u2069')]
+        [InlineData(ExplicitPush.Rli, '\u2067', '\u2069')]
+        [InlineData(ExplicitPush.Fsi, '\u2068', '\u2069')]
+        public void ASpan_IsTheSameAsItsControlCharacters(ExplicitPush push, char opening, char closing)
+        {
+            string[] inside = ["ab", "\u05D0\u05D1", "17", "!", "a \u05D0", "\u05D0 1"];
+            string[] beside = ["", "c", "\u05D2", "2", " ", "c ", " c", "\u05D2 ", " \u05D2", "(", ")"];
+
+            foreach (var direction in new[] { BaseDirection.Ltr, BaseDirection.Rtl, BaseDirection.Auto })
+            {
+                foreach (var (before, content, after) in from b in beside from i in inside from a in beside select (b, i, a))
+                {
+                    var marked = BidiResolver.Resolve(before + opening + content + closing + after, direction);
+                    var expected = marked.Levels.Where((_, i) => i != before.Length && i != before.Length + 1 + content.Length);
+
+                    var actual = BidiResolver.Resolve(before + content + after, direction, [new EmbeddingSpan(before.Length, content.Length, push)]);
+
+                    Assert.Equal((marked.ParagraphLevel, string.Join(' ', expected)), (actual.ParagraphLevel, string.Join(' ', actual.Levels)));
+                }
+            }
+        }
+
+        [Fact]
+        public void AnOverrideThatBeginsAnIsolate_EndsWithIt()
+        {
+            // RLI RLO "ab" PDF PDI " cd", what CSS makes of <bdo>. Rule X9 removes the RLO, so the RLI is the last character of its level run and the run after the isolate goes on from it.
+            var result = BidiResolver.Resolve("\u2067\u202Eab\u202C\u2069 cd", BaseDirection.Rtl);
+
+            Assert.Equal([2, 2], result.Levels[7..]);
+        }
+
+        [Fact]
+        public void AnIsolateInAnOverride_TakesItsDirection()
+        {
+            // RLO (LRE "a" PDF) (LRI "b" PDI) (LRE "c" PDF) PDF. Rules X5b and X6a make the characters of the isolate R, and only a neutral one would take the direction of "a" and "c".
+            var result = BidiResolver.Resolve("\u202E\u202Aa\u202C\u2066b\u2069\u202Ac\u202C\u202C", BaseDirection.Ltr);
+
+            Assert.Equal((2, 1, 2, 1, 2), (result.Levels[2], result.Levels[4], result.Levels[5], result.Levels[6], result.Levels[8]));
+        }
+
+        [Fact]
+        public void TheEdgeOfASequence_IsMeasuredByTheLevelsBesideItBeforeTheyAreResolved()
+        {
+            // RLE "a" PDF "1". The embedding has level 1, so the number after it begins with R and stays a number, although the letter before it ends up at level 2.
+            var result = BidiResolver.Resolve("\u202Ba\u202C1", BaseDirection.Ltr);
+
+            Assert.Equal((2, 2), (result.Levels[1], result.Levels[3]));
         }
 
         [Fact]

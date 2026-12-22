@@ -547,8 +547,16 @@ namespace PeachBrackets.Html.Dom
                     l.Items.Count > 0
                         ? l.Items.Last().MainOffset + l.Items.Last().FinalMainSize + l.Items.Last().MarginAfter
                         : 0.0);
+                var roomRight = _flexBox.ActualRight;
                 _flexBox.ActualRight = _flexBox.ClientLeft + contentMainEnd
                     + _flexBox.ActualPaddingRight + _flexBox.ActualBorderRightWidth;
+
+                // Items that start from the right (`direction: rtl`, `row-reverse`) were placed against the right end of all the room there was: they come along with it.
+                if (_effectiveMainStartIsAtMax)
+                {
+                    foreach (var item in lines.SelectMany(static line => line.Items))
+                        CssLayoutEngine.MoveAlongTheLine(item.Box, _flexBox.ActualRight - roomRight);
+                }
             }
         }
 

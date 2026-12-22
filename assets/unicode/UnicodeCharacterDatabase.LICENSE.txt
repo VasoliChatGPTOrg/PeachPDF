@@ -1,5 +1,5 @@
-BidiBrackets.txt, BidiMirroring.txt, DerivedBidiClass.txt, BidiCharacterTest.txt, and
-VerticalOrientation.txt are unmodified files from the Unicode Character Database (UCD),
+BidiBrackets.txt, BidiMirroring.txt, DerivedBidiClass.txt, BidiCharacterTest.txt,
+BidiTest.txt, and VerticalOrientation.txt are unmodified files from the Unicode Character Database (UCD),
 version 18.0.0, © 2026 Unicode, Inc. They are licensed under the Unicode License v3
 ("Unicode® License Agreement — Data Files and Software").
 
@@ -9,7 +9,7 @@ tables PeachPDF.Text.Bidi ships (see assets/unicode/generate_bidi_tables.py);
 VerticalOrientation.txt is parsed the same way into the lookup table
 PeachPDF.Text.VerticalOrientationTable ships (see
 assets/unicode/generate_vertical_orientation_table.py, UAX #50); and BidiCharacterTest.txt
-is the Unicode Consortium's own bidi conformance suite, used by the test suite to verify
+and BidiTest.txt are the Unicode Consortium's own bidi conformance suite, used by the tests to verify
 the Unicode Bidirectional Algorithm (UAX #9) implementation against real, official test
 vectors. None of these files themselves is shipped in the PeachPDF library or its NuGet
 package.

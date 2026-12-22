@@ -1,6 +1,8 @@
 using PeachDrawing.Text.Unicode;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 
 namespace PeachDrawing.Text.Internal.Text.Bidi
 {
@@ -8,7 +10,7 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
     /// The Unicode Bidirectional Algorithm (UAX #9, https://www.unicode.org/reports/tr9/), implementing
     /// P2-P3 (paragraph level), X1-X8 (explicit levels/isolates - a full stack model, not a narrowed
     /// subset, since CSS's own <c>unicode-bidi: embed/isolate/bidi-override/isolate-override/plaintext</c>
-    /// values are implemented as synthetic pushes onto this same stack via <see cref="EmbeddingSpan"/>),
+    /// values are defined by the same control characters; a host names them as an <see cref="EmbeddingSpan"/>),
     /// X9/§5.2 (retaining BN/explicit-formatting characters rather than physically removing them, so string
     /// indices into the original text stay stable throughout), X10/BD13 (isolating run sequences), W1-W7
     /// (weak types), N0-N2 (neutral/bracket-pair types), I1-I2 (implicit levels), and L1 clauses 1-3
@@ -20,8 +22,9 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
     /// caller at its own granularity instead of from here - see
     /// <c>CssLayoutEngine.ApplyBidiReordering</c>'s own word-granularity clause-4 reset.
     /// <para>
-    /// Validated end to end against Unicode's own <c>BidiCharacterTest.txt</c> conformance suite (Unicode
-    /// 18.0.0, ~91.7k cases covering P2-P3/X1-X9/X10/W1-W7/N0-N2/I1-I2/L1/L2) - see
+    /// Validated end to end against Unicode's own conformance suite (Unicode 18.0.0), both
+    /// <c>BidiCharacterTest.txt</c> (~91.7k cases covering P2-P3/X1-X9/X10/W1-W7/N0-N2/I1-I2/L1/L2) and
+    /// <c>BidiTest.txt</c> (~770k cases, every sequence of up to four Bidi_Class values) - see
     /// <c>BidiResolverConformanceTests</c> - with a 100% pass rate, including BD16's canonical-equivalence
     /// note (U+2329/U+232A treated as equivalent to U+3008/U+3009 for bracket-pairing purposes, see
     /// <see cref="CanonicalBracketForm"/>) and N0's sub-rule (c) (NSM characters immediately following a
@@ -44,35 +47,91 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             public bool IsolateInitiator;
         }
 
-        public static BidiAnalysis Resolve(
-            string text,
-            BaseDirection paragraphDirection,
-            IReadOnlyList<EmbeddingSpan>? explicitOverrides = null)
+        public static BidiAnalysis Resolve(string text, BaseDirection paragraphDirection, IReadOnlyList<EmbeddingSpan>? spans = null)
+        {
+            if (spans is null || spans.Count == 0) return ResolveText(text, paragraphDirection);
+
+            // A span stands for its control characters, and what they do reaches beyond it: to the text around it an isolate is a neutral character, also where that text
+            // begins or ends with it, and nothing joins two isolates that stand next to each other. So they are put into the text, and the answer leaves them out.
+            var marked = new StringBuilder(text.Length + 2 * spans.Count);
+            var positions = AppendWithControlCharacters(marked, text, spans);
+            var analysis = ResolveText(marked.ToString(), paragraphDirection);
+
+            return new BidiAnalysis(Array.ConvertAll(positions, position => analysis.Levels[position]), analysis.ParagraphLevel);
+        }
+
+        /// <summary>Appends the text with the control characters of its spans, and returns the place of every character of the text.</summary>
+        private static int[] AppendWithControlCharacters(StringBuilder marked, string text, IReadOnlyList<EmbeddingSpan> spans)
+        {
+            // Of the spans that share a start the longest is the outermost, and of those that share both ends the first one.
+            var inOrder = spans.Where(static span => span.Length > 0).OrderBy(static span => span.Start).ThenByDescending(static span => span.End).ToList();
+            var open = new Stack<EmbeddingSpan>();
+            var positions = new int[text.Length];
+            var next = 0;
+
+            for (var i = 0; i < text.Length; i++)
+            {
+                CloseThoseEndingBy(i);
+
+                for (; next < inOrder.Count && inOrder[next].Start <= i; next++)
+                {
+                    open.Push(inOrder[next]);
+                    marked.Append(ControlCharacterOf(inOrder[next].Push));
+                }
+
+                positions[i] = marked.Length;
+                marked.Append(text[i]);
+            }
+
+            CloseThoseEndingBy(int.MaxValue);
+            return positions;
+
+            void CloseThoseEndingBy(int index)
+            {
+                while (open.TryPeek(out var span) && span.End <= index)
+                    marked.Append(open.Pop().Push is ExplicitPush.Lri or ExplicitPush.Rli or ExplicitPush.Fsi ? '\u2069' : '\u202C'); // PDI, PDF
+            }
+        }
+
+        private static char ControlCharacterOf(ExplicitPush push) => push switch
+        {
+            ExplicitPush.Lre => '\u202A',
+            ExplicitPush.Rle => '\u202B',
+            ExplicitPush.Lro => '\u202D',
+            ExplicitPush.Rlo => '\u202E',
+            ExplicitPush.Lri => '\u2066',
+            ExplicitPush.Rli => '\u2067',
+            ExplicitPush.Fsi => '\u2068',
+            _ => throw new ArgumentOutOfRangeException(nameof(push))
+        };
+
+        private static BidiAnalysis ResolveText(string text, BaseDirection paragraphDirection)
         {
             var n = text.Length;
             var originalTypes = new BidiClass[n];
             FillOriginalTypes(text, originalTypes);
 
-            var overrides = explicitOverrides ?? [];
-
             var paragraphLevel = paragraphDirection switch
             {
                 BaseDirection.Ltr => (byte)0,
                 BaseDirection.Rtl => (byte)1,
-                _ => ComputeAutoParagraphLevel(originalTypes, 0, n, overrides)
+                _ => ComputeAutoParagraphLevel(originalTypes, 0, n)
             };
 
             var levels = new byte[n];
             var resolvedTypes = (BidiClass[])originalTypes.Clone();
 
-            ResolveExplicitLevels(originalTypes, resolvedTypes, levels, overrides, paragraphLevel);
+            ResolveExplicitLevels(originalTypes, resolvedTypes, levels, paragraphLevel);
 
-            var matchingPdi = ComputeMatchingPdi(resolvedTypes, n);
-            var sequences = ComputeIsolatingRunSequences(resolvedTypes, levels, matchingPdi, n, overrides);
+            var matchingPdi = ComputeMatchingPdi(originalTypes, n);
+            var sequences = ComputeIsolatingRunSequences(originalTypes, levels, matchingPdi, n);
 
+            // Rule X10 compares the levels rules X1-X8 gave, which the resolution of the sequence before must not have changed.
+            var explicitLevels = (byte[])levels.Clone();
             foreach (var sequence in sequences)
             {
-                ResolveSequence(text, resolvedTypes, levels, sequence, matchingPdi, n, paragraphLevel);
+                var (sos, eos) = EdgesOf(sequence, originalTypes, explicitLevels, matchingPdi, paragraphLevel);
+                ResolveSequence(text, resolvedTypes, levels, sequence, sos, eos);
             }
 
             // §5.2's "retained BN/explicit-formatting character takes the level of the character before
@@ -85,7 +144,7 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             // three, changing the line's visual order).
             for (var i = 0; i < n; i++)
             {
-                if (originalTypes[i] is BidiClass.BN or BidiClass.RLE or BidiClass.LRE or BidiClass.RLO or BidiClass.LRO or BidiClass.PDF)
+                if (IsRemoved(originalTypes[i]))
                 {
                     levels[i] = i > 0 ? levels[i - 1] : paragraphLevel;
                 }
@@ -158,45 +217,24 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             }
         }
 
+        /// <summary>
+        /// The characters rule X9 removes. They are kept (§5.2), at the level of the character before them, and the rules after X9 have to look past them.
+        /// </summary>
+        private static bool IsRemoved(BidiClass type) =>
+            type is BidiClass.BN or BidiClass.RLE or BidiClass.LRE or BidiClass.RLO or BidiClass.LRO or BidiClass.PDF;
+
         // ----- P2/P3 -----
 
         /// <summary>
         /// P2/P3: the first character of type L/AL/R, skipping any characters between an isolate
-        /// initiator and its matching PDI. <paramref name="overrides"/> makes this skip CSS-synthetic
-        /// isolate spans (<c>unicode-bidi: isolate</c>/<c>isolate-override</c>/<c>plaintext</c>'s own
-        /// nested boxes) too, since those never occupy a real LRI/RLI/FSI character position in the
-        /// flattened text for the loop below to see on its own - only a genuine isolate-initiating push
-        /// (<see cref="IsIsolateInitiator"/>) is skipped; a plain embedding/override span's content still
-        /// participates in detection, per spec. <paramref name="excludeOverrideIndex"/> excludes one
-        /// entry (its index into <paramref name="overrides"/>) from that skip - the override whose own
-        /// content this very call is scanning, when invoked from <see cref="PushSyntheticPush"/> for a
-        /// synthetic Fsi push, so it doesn't immediately skip over its entire own range.
+        /// initiator and its matching PDI.
         /// </summary>
-        private static byte ComputeAutoParagraphLevel(
-            BidiClass[] types, int start, int endExclusive,
-            IReadOnlyList<EmbeddingSpan>? overrides = null, int excludeOverrideIndex = -1)
+        private static byte ComputeAutoParagraphLevel(BidiClass[] types, int start, int endExclusive)
         {
             var isolateDepth = 0;
             var i = start;
             while (i < endExclusive)
             {
-                if (isolateDepth == 0 && overrides != null)
-                {
-                    var skipTo = -1;
-                    for (var k = 0; k < overrides.Count; k++)
-                    {
-                        if (k == excludeOverrideIndex) continue;
-                        var o = overrides[k];
-                        if (o.Start == i && o.End <= endExclusive && IsIsolateInitiator(o.Push) && o.End > skipTo)
-                            skipTo = o.End;
-                    }
-                    if (skipTo > i)
-                    {
-                        i = skipTo;
-                        continue;
-                    }
-                }
-
                 var t = types[i];
                 if (t is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI)
                 {
@@ -222,9 +260,6 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             }
             return 0;
         }
-
-        private static bool IsIsolateInitiator(ExplicitPush push) =>
-            push is ExplicitPush.Lri or ExplicitPush.Rli or ExplicitPush.Fsi;
 
         private static int FindMatchingPdiForFsi(BidiClass[] types, int start, int n)
         {
@@ -254,7 +289,6 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             BidiClass[] originalTypes,
             BidiClass[] resolvedTypes,
             byte[] levels,
-            IReadOnlyList<EmbeddingSpan> overrides,
             byte paragraphLevel)
         {
             var n = originalTypes.Length;
@@ -266,54 +300,10 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             var overflowEmbeddingCount = 0;
             var validIsolateCount = 0;
 
-            // startsAt keeps each override's own index into `overrides` alongside it - PushSyntheticPush
-            // needs that index to exclude the override's own entry when it re-runs P2/P3 detection over
-            // its own [Start, End) range (see ComputeAutoParagraphLevel's excludeOverrideIndex), since a
-            // nested override can share an identical Start/Length with its own outer one (e.g. a
-            // unicode-bidi:plaintext box whose entire content is one nested unicode-bidi:isolate span)
-            // and so can't be told apart from it by value alone.
-            Dictionary<int, List<(EmbeddingSpan Override, int Index)>>? startsAt = null;
-            Dictionary<int, List<EmbeddingSpan>>? endsAt = null;
-            for (var idx = 0; idx < overrides.Count; idx++)
-            {
-                var o = overrides[idx];
-                if (o.Length <= 0) continue;
-                startsAt ??= [];
-                endsAt ??= [];
-                if (!startsAt.TryGetValue(o.Start, out var sl)) startsAt[o.Start] = sl = [];
-                sl.Add((o, idx));
-                if (!endsAt.TryGetValue(o.End, out var el)) endsAt[o.End] = el = [];
-                el.Add(o);
-            }
-
-            // Two overrides sharing an End index (e.g. CSS unicode-bidi: isolate-override maps to an
-            // outer LRI and an inner, nested LRO both spanning the same box's whole text range) must
-            // close in the opposite order they opened - proper LIFO stack discipline. They were just
-            // appended to each endsAt list in the same (push) order as startsAt, so reverse each list
-            // once here rather than getting every future multi-override-per-span caller to pre-sort its
-            // input; a single override per span (the overwhelming common case) is a one-element list a
-            // reverse is a no-op on.
-            if (endsAt != null)
-            {
-                foreach (var list in endsAt.Values) list.Reverse();
-            }
-
             byte PrevLevel(int i) => i > 0 ? levels[i - 1] : paragraphLevel;
 
             for (var i = 0; i < n; i++)
             {
-                if (endsAt != null && endsAt.TryGetValue(i, out var closing))
-                {
-                    foreach (var o in closing)
-                        PopSyntheticPush(o.Push, stack, ref overflowIsolateCount, ref overflowEmbeddingCount, ref validIsolateCount);
-                }
-
-                if (startsAt != null && startsAt.TryGetValue(i, out var opening))
-                {
-                    foreach (var (o, idx) in opening)
-                        PushSyntheticPush(o, idx, overrides, originalTypes, stack, ref overflowIsolateCount, ref overflowEmbeddingCount, ref validIsolateCount);
-                }
-
                 var cls = originalTypes[i];
                 var top = stack[^1];
 
@@ -348,9 +338,10 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
                     case BidiClass.FSI:
                     {
                         levels[i] = top.Level;
+                        if (top.Override != BidiClass.ON) resolvedTypes[i] = top.Override;
                         var rtl = cls == BidiClass.RLI ||
                                   (cls == BidiClass.FSI &&
-                                   ComputeAutoParagraphLevel(originalTypes, i + 1, FindMatchingPdiForFsi(originalTypes, i + 1, n), overrides) == 1);
+                                   ComputeAutoParagraphLevel(originalTypes, i + 1, FindMatchingPdiForFsi(originalTypes, i + 1, n)) == 1);
                         var newLevel = NextLevel(top.Level, rtl);
                         if (newLevel <= MaxDepth && overflowIsolateCount == 0 && overflowEmbeddingCount == 0)
                         {
@@ -378,6 +369,7 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
                             validIsolateCount--;
                         }
                         levels[i] = stack[^1].Level;
+                        if (stack[^1].Override != BidiClass.ON) resolvedTypes[i] = stack[^1].Override;
                         break;
                     }
 
@@ -423,101 +415,6 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             }
         }
 
-        private static void PushSyntheticPush(
-            EmbeddingSpan o, int overrideIndex, IReadOnlyList<EmbeddingSpan> overrides,
-            BidiClass[] originalTypes, List<StackEntry> stack,
-            ref int overflowIsolateCount, ref int overflowEmbeddingCount, ref int validIsolateCount)
-        {
-            var push = o.Push;
-            var top = stack[^1];
-            switch (push)
-            {
-                case ExplicitPush.Lre:
-                case ExplicitPush.Rle:
-                case ExplicitPush.Lro:
-                case ExplicitPush.Rlo:
-                {
-                    var rtl = push is ExplicitPush.Rle or ExplicitPush.Rlo;
-                    var newLevel = NextLevel(top.Level, rtl);
-                    if (newLevel <= MaxDepth && overflowIsolateCount == 0 && overflowEmbeddingCount == 0)
-                    {
-                        stack.Add(new StackEntry
-                        {
-                            Level = newLevel,
-                            Override = push == ExplicitPush.Rlo ? BidiClass.R : push == ExplicitPush.Lro ? BidiClass.L : BidiClass.ON,
-                            IsolateInitiator = false
-                        });
-                    }
-                    else if (overflowIsolateCount == 0)
-                    {
-                        overflowEmbeddingCount++;
-                    }
-                    break;
-                }
-
-                case ExplicitPush.Lri:
-                case ExplicitPush.Rli:
-                case ExplicitPush.Fsi:
-                {
-                    // Unlike a real FSI character (where the matching PDI has to be located by scanning
-                    // forward), a synthetic Fsi push (CSS unicode-bidi:plaintext on an inline box) already
-                    // knows its own exact text range - [o.Start, o.End) is precisely that box's own
-                    // flattened content, nothing more - so P2/P3 can run directly over it. Passing
-                    // `overrides`/`overrideIndex` makes that scan skip any nested isolate span too
-                    // (excluding this override's own entry, so it doesn't just skip its whole self).
-                    var rtl = push == ExplicitPush.Rli ||
-                              (push == ExplicitPush.Fsi &&
-                               ComputeAutoParagraphLevel(originalTypes, o.Start, o.End, overrides, overrideIndex) == 1);
-                    var newLevel = NextLevel(top.Level, rtl);
-                    if (newLevel <= MaxDepth && overflowIsolateCount == 0 && overflowEmbeddingCount == 0)
-                    {
-                        validIsolateCount++;
-                        stack.Add(new StackEntry { Level = newLevel, Override = BidiClass.ON, IsolateInitiator = true });
-                    }
-                    else
-                    {
-                        overflowIsolateCount++;
-                    }
-                    break;
-                }
-            }
-        }
-
-        private static void PopSyntheticPush(
-            ExplicitPush push, List<StackEntry> stack,
-            ref int overflowIsolateCount, ref int overflowEmbeddingCount, ref int validIsolateCount)
-        {
-            if (IsIsolateInitiator(push))
-            {
-                if (overflowIsolateCount > 0)
-                {
-                    overflowIsolateCount--;
-                }
-                else if (validIsolateCount > 0)
-                {
-                    overflowEmbeddingCount = 0;
-                    while (!stack[^1].IsolateInitiator) stack.RemoveAt(stack.Count - 1);
-                    stack.RemoveAt(stack.Count - 1);
-                    validIsolateCount--;
-                }
-            }
-            else
-            {
-                if (overflowIsolateCount > 0)
-                {
-                    // nothing
-                }
-                else if (overflowEmbeddingCount > 0)
-                {
-                    overflowEmbeddingCount--;
-                }
-                else if (stack.Count >= 2 && !stack[^1].IsolateInitiator)
-                {
-                    stack.RemoveAt(stack.Count - 1);
-                }
-            }
-        }
-
         // ----- X10/BD13 (isolating run sequences) -----
 
         private static Dictionary<int, int> ComputeMatchingPdi(BidiClass[] types, int n)
@@ -540,8 +437,7 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
         }
 
         private static List<int[]> ComputeIsolatingRunSequences(
-            BidiClass[] resolvedTypes, byte[] levels, Dictionary<int, int> matchingPdi, int n,
-            IReadOnlyList<EmbeddingSpan> overrides)
+            BidiClass[] types, byte[] levels, Dictionary<int, int> matchingPdi, int n)
         {
             var sequences = new List<int[]>();
             if (n == 0) return sequences;
@@ -557,51 +453,14 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             }
 
             var runStartIndex = new Dictionary<int, int>();
-            var runEndIndex = new Dictionary<int, int>();
             for (var r = 0; r < runs.Count; r++)
-            {
                 runStartIndex[runs[r].Start] = r;
-                runEndIndex[runs[r].End] = r;
-            }
-
-            // A CSS unicode-bidi: isolate/isolate-override box contributes a synthetic RLI/LRI/FSI-then-PDI
-            // pair (see EmbeddingSpan) that never occupies an index of its own in the text - unlike a
-            // real isolate initiator/PDI, there is no character for resolvedTypes to carry an LRI/RLI/FSI
-            // type on, so the lastType-based chaining just below can never see it. Without this, the level
-            // run ending right before the box and the one starting right after it are never rejoined into
-            // one isolating run sequence, degrading isolate to the same (non-chained) behavior as embed for
-            // any neutral/EN-as-R resolution that spans the box - exactly the case the UA stylesheet's own
-            // [dir] rule (CssDefaults.DefaultStyleSheet) depends on isolate for. Map each isolate-initiating
-            // override's own Start (where the "before" run ends) to its End (where the "after" run starts)
-            // so the loop below can jump the same way real BD13 chaining does - but only when a run
-            // genuinely ends at Start: two adjacent same-direction isolate boxes with nothing between them
-            // (e.g. two sibling dir="rtl" spans) push to the identical level, so their content merges into
-            // one run with no boundary at the shared index, and the second box's own Start never sits at
-            // any run's End at all. Registering it anyway would still mark its End's run as a continuation
-            // that nothing ever actually chains into, silently dropping that run from every sequence.
-            Dictionary<int, int>? syntheticChain = null;
-            foreach (var o in overrides)
-            {
-                if (!IsIsolateInitiator(o.Push)) continue;
-                if (!runEndIndex.ContainsKey(o.Start)) continue;
-                syntheticChain ??= [];
-                syntheticChain[o.Start] = o.End;
-            }
 
             var isContinuation = new bool[runs.Count];
             foreach (var kv in matchingPdi)
             {
                 if (runStartIndex.TryGetValue(kv.Value, out var runIdx))
                     isContinuation[runIdx] = true;
-            }
-
-            if (syntheticChain != null)
-            {
-                foreach (var kv in syntheticChain)
-                {
-                    if (runStartIndex.TryGetValue(kv.Value, out var runIdx))
-                        isContinuation[runIdx] = true;
-                }
             }
 
             var visited = new bool[runs.Count];
@@ -618,29 +477,14 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
                     for (var p = s; p < e; p++) positions.Add(p);
 
                     var lastPos = e - 1;
-                    var lastType = resolvedTypes[lastPos];
-                    if (lastType is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI
+                    while (lastPos > s && IsRemoved(types[lastPos])) lastPos--;
+
+                    if (types[lastPos] is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI
                         && matchingPdi.TryGetValue(lastPos, out var pdiPos)
                         && runStartIndex.TryGetValue(pdiPos, out var nextRun)
                         && !visited[nextRun])
                     {
                         cur = nextRun;
-                        continue;
-                    }
-
-                    // Two isolate-initiating overrides can close at the very same real index (a nested
-                    // isolate box that is the last content of its own enclosing isolate box - their Ends
-                    // coincide because nothing occupies the gap a real, separately-indexed PDI pair would).
-                    // Without the !visited guard, both the outer box's own chain and this inner box's chain
-                    // would land on the same "after" run and add its positions twice - once each - so the
-                    // second ResolveSequence call would silently overwrite the first's level assignment for
-                    // those positions instead of resolving them once.
-                    if (syntheticChain != null
-                        && syntheticChain.TryGetValue(e, out var afterIndex)
-                        && runStartIndex.TryGetValue(afterIndex, out var nextSyntheticRun)
-                        && !visited[nextSyntheticRun])
-                    {
-                        cur = nextSyntheticRun;
                         continue;
                     }
 
@@ -654,17 +498,35 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
 
         // ----- W1-W7, N0-N2, I1-I2, applied per isolating run sequence -----
 
-        private static void ResolveSequence(
-            string text, BidiClass[] resolvedTypes, byte[] levels, int[] sequence,
-            Dictionary<int, int> matchingPdi, int n, byte paragraphLevel)
+        /// <summary>
+        /// X10: the types at the start and at the end of a sequence, from the higher of its own level and the one of the text beside it there.
+        /// </summary>
+        private static (BidiClass Sos, BidiClass Eos) EdgesOf(int[] sequence, BidiClass[] types, byte[] explicitLevels, Dictionary<int, int> matchingPdi, byte paragraphLevel)
+        {
+            var level = explicitLevels[sequence[0]];
+            var before = sequence[0] > 0 ? explicitLevels[sequence[0] - 1] : paragraphLevel;
+
+            var last = sequence.Length - 1;
+            while (last > 0 && IsRemoved(types[sequence[last]])) last--;
+
+            var next = sequence[last] + 1;
+            while (next < types.Length && IsRemoved(types[next])) next++;
+
+            // An isolate that is never closed reaches to the end of the paragraph.
+            var isOpenIsolate = types[sequence[last]] is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI && !matchingPdi.ContainsKey(sequence[last]);
+            var after = next < types.Length && !isOpenIsolate ? explicitLevels[next] : paragraphLevel;
+
+            return (DirectionOf(Math.Max(level, before)), DirectionOf(Math.Max(level, after)));
+        }
+
+        private static BidiClass DirectionOf(byte level) => (level & 1) == 1 ? BidiClass.R : BidiClass.L;
+
+        private static void ResolveSequence(string text, BidiClass[] resolvedTypes, byte[] levels, int[] sequence, BidiClass sos, BidiClass eos)
         {
             var significant = new List<int>(sequence.Length);
             foreach (var pos in sequence)
             {
-                var t = resolvedTypes[pos];
-                if (t is BidiClass.BN or BidiClass.RLE or BidiClass.LRE or BidiClass.RLO or BidiClass.LRO or BidiClass.PDF)
-                    continue;
-                significant.Add(pos);
+                if (!IsRemoved(resolvedTypes[pos])) significant.Add(pos);
             }
             if (significant.Count == 0) return;
 
@@ -678,14 +540,10 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
             var wasNsm = new bool[m];
             for (var k = 0; k < m; k++) wasNsm[k] = work[k] == BidiClass.NSM;
 
-            var seqLevel = levels[significant[0]];
-            var sos = ComputeSos(levels, significant[0], seqLevel, paragraphLevel);
-            var eos = ComputeEos(levels, resolvedTypes, significant[^1], seqLevel, paragraphLevel, matchingPdi, n);
-
             ApplyW1ToW7(work, sos);
 
-            var e = (seqLevel & 1) == 1 ? BidiClass.R : BidiClass.L;
-            var o = (seqLevel & 1) == 1 ? BidiClass.L : BidiClass.R;
+            var e = DirectionOf(levels[significant[0]]);
+            var o = e == BidiClass.R ? BidiClass.L : BidiClass.R;
             ApplyN0(work, significant, text, e, o, sos, wasNsm);
             ApplyN1N2(work, sos, eos, e);
 
@@ -694,31 +552,6 @@ namespace PeachDrawing.Text.Internal.Text.Bidi
                 var pos = significant[k];
                 levels[pos] = ApplyImplicit(levels[pos], work[k]);
             }
-        }
-
-        private static BidiClass ComputeSos(byte[] levels, int firstPos, byte seqLevel, byte paragraphLevel)
-        {
-            var otherLevel = firstPos > 0 ? levels[firstPos - 1] : paragraphLevel;
-            var higher = Math.Max(seqLevel, otherLevel);
-            return (higher & 1) == 1 ? BidiClass.R : BidiClass.L;
-        }
-
-        private static BidiClass ComputeEos(
-            byte[] levels, BidiClass[] resolvedTypes, int lastPos, byte seqLevel, byte paragraphLevel,
-            Dictionary<int, int> matchingPdi, int n)
-        {
-            var lastType = resolvedTypes[lastPos];
-            byte otherLevel;
-            if (lastType is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI && !matchingPdi.ContainsKey(lastPos))
-            {
-                otherLevel = paragraphLevel;
-            }
-            else
-            {
-                otherLevel = lastPos + 1 < n ? levels[lastPos + 1] : paragraphLevel;
-            }
-            var higher = Math.Max(seqLevel, otherLevel);
-            return (higher & 1) == 1 ? BidiClass.R : BidiClass.L;
         }
 
         private static void ApplyW1ToW7(BidiClass[] work, BidiClass sos)

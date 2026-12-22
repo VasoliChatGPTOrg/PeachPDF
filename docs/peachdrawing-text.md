@@ -151,6 +151,9 @@ foreach (PlacedGlyph glyph in run.Glyphs)
   matches on it still sees it, and is removed from the result at the end; a font that does map such a character keeps its glyph.
 - A letter that is written with combining marks after it is drawn with the glyph of the accented letter where the font has one (Unicode's canonical composition, whatever
   the order of the marks): `s` and `U+030C` give the glyph of `š`, with a cluster of both characters. Marks that compose with nothing the font has keep glyphs of their own.
+- The marks of a letter go to the substitution features in the order that fonts name them in, whichever of the canonically equivalent orders the text has: canonical order, but the dots of a Hebrew
+  letter before its vowel and an Arabic shadda or hamza before the vowel on it. The glyphs of such marks keep the clusters of their characters, so the clusters of a run are not always in ascending order.
+- A mark that a ligature passes over (the vowel of the lam in a lam-alef) has an empty cluster: the cluster of the ligature has its character already, and no character is in the clusters of two glyphs.
 - `PlacedGlyph.EndsUnit` is false for a glyph that another one of the same character follows, in the order they are drawn: a letter whose accent is a glyph of its own. Letter
   spacing, and whatever else is added between characters, goes after the glyphs where it is true; `GlyphRun.UnitCount` counts them. The characters are the
   typographic character units of CSS Text, which are grapheme clusters.
@@ -160,7 +163,9 @@ foreach (PlacedGlyph glyph in run.Glyphs)
   cursive attachment (`curs`), which can be switched off but not on.
 - For a run of a joining script, `ArabicJoining.Resolve` gives the positional form of every character, and for an Indic
   script `UniversalShaping.Classify` gives its Universal Shaping Engine category; both go into `ShapeSettings` (`JoiningForms`
-  and `UseCategories`). `ReverseForDisplay` asks for the glyphs in visual order for a right-to-left run.
+  and `UseCategories`).
+- `ReverseForDisplay` gives the glyphs of a run in visual order from right to left. The text of a right-to-left script, Hebrew as well as Arabic, is given as it is written and shaped with it, because the rules of a font
+  name the letters in the order they are read. A run of another script that is displayed from right to left (an override, or brackets and spaces alone) is reversed first with `Bidi.Mirror` and shaped without it.
 - `GlyphRun.Advance` is the distance the pen travels along the run, in design units and without rounding.
 - `Shaper.GetFeatureTags` names the `GSUB` tags behind a caps or position mode. With `Typeface.SupportsFeatures` it says whether a
   face has a feature for real, or a caller has to fall back to something synthesized.
@@ -640,14 +645,17 @@ foreach (BidiRun run in Bidi.ReorderLine(analysis.Levels, 0, text.Length))
 }
 ```
 
+`Bidi.Mirror` keeps every grapheme cluster whole, so a letter stays in front of its combining marks. It gives the text to show where characters are placed one by one. To shape a run of a right-to-left script, pass
+`piece` as it is and set `ShapeSettings.ReverseForDisplay` instead (see [Shaping](#shaping-peachdrawingtextshaping)).
+
 `BaseDirection.Auto` detects the direction from the first strong character. A host with its own markup, such as CSS
 `unicode-bidi` or an SVG `direction` attribute, passes `EmbeddingSpan` values to describe embeddings the text itself
 does not spell out. `Bidi.ClassOf` returns a character's `Bidi_Class`, and `Bidi.TryGetMirror` finds a bracket's
 counterpart.
 
-The implementation is checked against Unicode's `BidiCharacterTest.txt` conformance file. Rule L1's last clause, which
-resets the whitespace at the end of each line, is left to the caller because it depends on whether the caller lays
-out in characters, words or glyphs.
+The implementation is checked against Unicode's two conformance files, `BidiCharacterTest.txt` and `BidiTest.txt`. Rule
+L1's last clause, which resets the whitespace at the end of each line, is left to the caller because it depends on
+whether the caller lays out in characters, words or glyphs.
 
 ### Scripts and OpenType tags
 

@@ -1544,6 +1544,32 @@ namespace PeachBrackets.Html.Dom
         internal byte[]? BidiLevels { get; set; }
 
         /// <summary>
+        /// For every character of <see cref="Text"/> the lowest UAX#9 embedding level of what stands between it and the word before it, in this box or an earlier one of its
+        /// paragraph - white space, the edges of an isolate - or <see cref="NoSeparator"/> where nothing does. Set alongside <see cref="BidiLevels"/>, and null for a
+        /// paragraph of one level. <see cref="ParseToWords"/> gives it to the word that starts there (<see cref="CssRect.SeparatorLevel"/>), because the collapsed space
+        /// itself is no word and its level would be lost.
+        /// </summary>
+        internal byte[]? SeparatorLevels { get; set; }
+
+        /// <summary>What <see cref="SeparatorLevels"/> says of a character with nothing between it and the one before it.</summary>
+        internal const byte NoSeparator = byte.MaxValue;
+
+        /// <summary>
+        /// The UAX#9 embedding level of the one object replacement character this box stands for in the paragraph around it, when it takes part there as a whole: an image,
+        /// a drawing, a formula, an <c>inline-block</c>. Null for a box whose text is part of the paragraph itself, and before <see cref="CssBidiParagraphResolver"/> ran.
+        /// </summary>
+        internal byte? PlaceholderLevel { get; set; }
+
+        /// <summary>What <see cref="SeparatorLevels"/> says of that character, or null when nothing stands between it and the word before it.</summary>
+        internal byte? PlaceholderSeparatorLevel { get; set; }
+
+        /// <summary>
+        /// Whether a space stands before this atomic inline-level box on the line it was placed on: what <see cref="CssRect.PrecededByWordSeparator"/> says of a word, for a
+        /// box that is no word of the line because it has lines of its own.
+        /// </summary>
+        internal bool IsPrecededByWordSeparator { get; set; }
+
+        /// <summary>
         /// One resolved Unicode <c>Script</c> value (already run-resolved against surrounding text - see
         /// <see cref="Scripts"/> - never <c>Common</c>/<c>Inherited</c>) per character of
         /// <see cref="Text"/>, set alongside <see cref="BidiLevels"/> by the same
@@ -2063,12 +2089,9 @@ namespace PeachBrackets.Html.Dom
         /// call, which always passes this box's own <c>_text</c>.
         /// </summary>
         /// <remarks>
-        /// <see cref="BidiLevels"/> is indexed against this box's own assigned <c>Text</c>, so a segment
-        /// that isn't it (every call <see cref="ParseToWordsWithLeaders"/> makes) reads it as null and
-        /// falls back to direction-only bidi levels the same way plain no-bidi-info text already does -
-        /// an acceptable v1 simplification for leader-bearing generated content, consistent with the
-        /// existing bidi gap already accepted for ::before/::after text (see
-        /// .claude/accepted-gaps/generated-content-excluded-from-bidi-resolution.md).
+        /// <see cref="BidiLevels"/> and the other arrays of a value per character have to be those of
+        /// <paramref name="sourceText"/>: <see cref="CssBidiParagraphResolver"/> has resolved it before,
+        /// as this box's own <c>Text</c> or as one of the texts beside a <c>leader()</c>.
         /// </remarks>
         private void AppendWordsFromText(string sourceText)
         {
@@ -2267,7 +2290,10 @@ namespace PeachBrackets.Html.Dom
                             var wordsBefore = Words.Count;
                             AddWord(cleanWord, hasSpaceBefore, hasSpaceAfter, hyphenationCandidates, cleanOriginalWord, startIdx);
                             if (Words.Count > wordsBefore)
+                            {
                                 Words[wordsBefore].UnicodeBreakBefore = breakOpportunities[startIdx] != LineBreakOpportunity.Prohibited;
+                                Words[wordsBefore].SeparatorLevel = SeparatorLevels is { } separators && separators[SourceIndexAt(startIdx)] is not NoSeparator and var separator ? separator : null;
+                            }
                             if (combineDigits > 0 && Words.Count == wordsBefore + 1 && cleanWord.Length >= 2 && cleanWord.Length <= combineDigits
                                 && cleanWord.All(static c => c is >= '0' and <= '9'))
                             {
@@ -2466,6 +2492,7 @@ namespace PeachBrackets.Html.Dom
                 }
                 else if (!string.IsNullOrEmpty(segment.Text))
                 {
+                    CssBidiParagraphResolver.ResolveTextBesideLeader(this, segment.Text);
                     AppendWordsFromText(segment.Text);
                 }
             }
@@ -2945,7 +2972,7 @@ namespace PeachBrackets.Html.Dom
         /// Reads the representative codepoint from <see cref="CssRectWord.PreMirrorText"/> (the text as transformed, in logical order),
         /// not from <see cref="CssRect.OriginalText"/> (the source, which a <see cref="TextTransform"/> can change into a character the
         /// face does not have) and not from <see cref="CssRect.Text"/>: an RTL run's words are reordered/mirrored in place after
-        /// measurement (<c>CssLayoutEngine.PlaceBidiRunWord</c> calls <see cref="CssRectWord.ReplaceText"/>,
+        /// measurement (<c>CssLayoutEngine.MirrorWordTextIfNeeded</c> calls <see cref="CssRectWord.ReplaceText"/>,
         /// which only ever changes <c>Text</c>), and <see cref="DerivedStyle.ActualFontForCodepoint"/>'s
         /// cache is keyed by the literal codepoint value, not the resolved face - reading a *different*
         /// character's codepoint post-mirror than was read at measurement time returns a different cache
@@ -9158,18 +9185,19 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private double KerningWithNextWord(Canvas g, int index, CssRect word, Font font)
         {
-            if (index + 1 >= Words.Count || word is not CssRectWord current || Words[index + 1] is not CssRectWord next
+            if (index + 1 >= Words.Count || word is not CssRectWord { PreMirrorText: { Length: > 0 } text } current
+                || Words[index + 1] is not CssRectWord { PreMirrorText: { Length: > 0 } nextText } next
                 || current.HasSpaceAfter || next.HasSpaceBefore || ActualLetterSpacing != 0
-                || string.IsNullOrEmpty(current.Text) || string.IsNullOrEmpty(next.Text)
-                || current.Text.IndexOfAny(['\n', '\t']) >= 0 || next.Text.IndexOfAny(['\n', '\t']) >= 0
-                || current.Text[^1] >= '\u2E80' || next.Text[0] >= '\u2E80' || char.IsSurrogate(current.Text[^1]) || char.IsSurrogate(next.Text[0]))
+                || text.IndexOfAny(['\n', '\t']) >= 0 || nextText.IndexOfAny(['\n', '\t']) >= 0
+                || text[^1] >= '\u2E80' || nextText[0] >= '\u2E80' || char.IsSurrogate(text[^1]) || char.IsSurrogate(nextText[0]))
                 return 0;
 
             var features = ResolveWordShapingFeatures(current);
             if (!ReferenceEquals(ResolveWordFont(next, this), font) && ResolveWordFont(next, this).FaceKey != font.FaceKey) return 0;
 
-            var together = g.MeasureString(current.Text + next.Text, font, features).Width;
-            var apart = current.Width + g.MeasureString(next.Text, font, features).Width;
+            // Like the width of the word itself: of the text the words were made with, whatever a layout has made of it since.
+            var together = g.MeasureString(text + nextText, font, features).Width;
+            var apart = current.Width + g.MeasureString(nextText, font, features).Width;
             return together - apart;
         }
 
@@ -9314,15 +9342,18 @@ namespace PeachBrackets.Html.Dom
                 // case-transformed by this box's own TextTransform, which for a value like uppercase has
                 // irreversibly destroyed the casing information capitalize/lowercase would need. The
                 // result is then re-mirrored (a no-op for an even bidi level) so a bidi-reordered word's
-                // FirstLineText stays in the same reordered/mirrored visual order as Text itself, rather
-                // than reverting to unmirrored logical order (issue #553) - BidiLevel is assigned per-word
+                // FirstLineText stays in the same order as Text itself - reversed and mirrored, except for
+                // a word that is shaped in reading order - rather than reverting to unmirrored logical
+                // order (issue #553) - BidiLevel is assigned per-word
                 // at ParseToWords time, independent of whether the per-line mirroring pass has run yet.
-                boxWord.FirstLineText = firstLineStyle.TextTransform != TextTransform && boxWord.Text != "\n"
-                    ? Bidi.Mirror(
-                        TextSecurityMasker.Apply(
-                            TextTransformer.ApplyFull(boxWord.OriginalText ?? boxWord.Text!, firstLineStyle.TextTransform.Value, Language, false, false, string.Empty, out _), TextSecurity.Value),
-                        boxWord.BidiLevel)
-                    : null;
+                boxWord.FirstLineText = null;
+                if (firstLineStyle.TextTransform != TextTransform && boxWord.Text != "\n")
+                {
+                    var transformed = TextSecurityMasker.Apply(
+                        TextTransformer.ApplyFull(boxWord.OriginalText ?? boxWord.Text!, firstLineStyle.TextTransform.Value, Language, false, false, string.Empty, out _), TextSecurity.Value);
+                    boxWord.FirstLineText = boxWord is CssRectWord { IsShapedInReadingOrder: true } ? transformed : Bidi.Mirror(transformed, boxWord.BidiLevel);
+                }
+
                 // When FirstLineText is null (this box's own TextTransform already matches the
                 // first-line rule's, so Text needs no separate re-derivation), prefer PreMirrorText
                 // over Text for the same reason RemeasureWordsTail does (issue #553's secondary

@@ -140,6 +140,24 @@ namespace PeachDrawing.Text.Tests.TestSupport
             return new Lookup(overMark ? 6 : 4, 0, bytes.ToArray());
         }
 
+        /// <summary>Two glyphs that are drawn as one, for a substitution table (<c>GSUB</c>): its scripts, features and lookups stand in it as they do in a positioning table.</summary>
+        public static Lookup Ligature(int first, int second, int ligature, int flag = 0)
+        {
+            var bytes = new SfntByteBuilder();
+            bytes.U16(1);
+            bytes.U16(18);
+            bytes.U16(1);
+            bytes.U16(8);
+
+            bytes.U16(1); // the one ligature that begins with the first glyph
+            bytes.U16(4);
+            bytes.U16(ligature);
+            bytes.U16(2);
+            bytes.U16(second);
+            Coverage(bytes, first);
+            return new Lookup(4, flag, bytes.ToArray());
+        }
+
         /// <summary>A <c>GDEF</c> table that has the class of a mark for the glyphs given and none for any other, and one set of marks.</summary>
         public static byte[] Marks(int[] marks, int markOfTheSet)
         {

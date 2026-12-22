@@ -41,6 +41,9 @@ namespace PeachBrackets.Engine.Tests.Svg
                 .OrderBy(group => group.Key)
                 .Select(group => (group.Key, group.Min(c => c.PaintPoint.X), group.Max(c => c.PaintPoint.X + c.Size.Width), string.Concat(group.OrderBy(c => c.PaintPoint.X).Select(c => c.Text))))];
 
+        /// <summary>The texts that are painted from right to left, line by line.</summary>
+        private static string[] RightToLeft(TestRecordingGraphics g) => [.. g.DrawStringCalls.Where(c => c.Features?.ReverseForDisplay ?? false).Select(c => c.Text.Trim())];
+
         private const string FourWords = "word word word word";
 
         [Fact]
@@ -350,8 +353,10 @@ namespace PeachBrackets.Engine.Tests.Svg
         {
             var lines = Lines(Render("""inline-size="300" """, "abc אבג"));
 
+            // The letters from right to left are drawn in the order they are read, and their glyphs are turned round.
             Assert.Single(lines);
-            Assert.Equal("abc גבא", lines[0].Text);
+            Assert.Equal("abc אבג", lines[0].Text);
+            Assert.Equal(["אבג"], RightToLeft(Render("""inline-size="300" """, "abc אבג")));
         }
 
         [Fact]
@@ -360,7 +365,8 @@ namespace PeachBrackets.Engine.Tests.Svg
             var inline = WidthOf("abc") + 1;
             var lines = Lines(Render($"""inline-size="{Num(inline)}" """, "abc אבג abc"));
 
-            Assert.Equal(["abc", "גבא", "abc"], [.. lines.Select(l => l.Text.Trim())]);
+            Assert.Equal(["abc", "אבג", "abc"], [.. lines.Select(l => l.Text.Trim())]);
+            Assert.Equal(["אבג"], RightToLeft(Render($"""inline-size="{Num(inline)}" """, "abc אבג abc")));
         }
 
         [Fact]

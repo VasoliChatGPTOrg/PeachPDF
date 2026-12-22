@@ -76,14 +76,13 @@ internal class CharacterMapInfo
     /// Building a correctly-aligned <paramref name="logicalText"/> is the caller's job, since only
     /// the caller knows which transform actually produced <paramref name="text"/>: a whole-run L2
     /// reversal + L4 mirroring (<c>BidiMirrorResolver.ApplyMirroring</c>) is undone position-wise by
-    /// <c>BidiMirrorResolver.ReverseRunes</c> (reverse the stable pre-transform source, without
+    /// <c>Bidi.Reverse</c> (reverse the stable pre-transform source, without
     /// mirroring - mirroring only changes a character's *value*, reversal alone already recovers its
     /// *position*); a per-character physical list reorder (SVG's own bidi pass) instead has each
     /// transformed character's own true source directly at hand already, positioned according to
     /// wherever that character ended up. Both end up needing to satisfy the exact same
-    /// positional-alignment contract this method reads. A theoretical astral-codepoint RTL character
-    /// (no real script in current use) reversed via <c>ReverseRunes</c> stays alignment-correct since
-    /// that reversal is itself already Rune-based (surrogate pairs move as one unit).
+    /// positional-alignment contract this method reads. A character of several UTF-16 units (a letter with
+    /// its combining marks, a surrogate pair) stays alignment-correct, since both reversals move it as one unit.
     /// </summary>
     public int[]? AddShapedText(string text, ShapeSettings features, string? logicalText = null)
     {
@@ -104,21 +103,13 @@ internal class CharacterMapInfo
 
             // A glyph the shaper produced from no source characters of its own - the component glyphs a
             // decomposing substitution adds beside the glyph that carries the character (an Arabic letter's
-            // dots, say) - has an empty cluster, and so no text of its own to extract. An empty destination
+            // dots, say), or the vowel sign of a letter that became part of a ligature, whose text the ligature
+            // tells - has an empty cluster, and so no text of its own to extract. An empty destination
             // is not valid ToUnicode (ISO 32000-2, 9.10.3; PdfPig throws on it), and leaving the glyph
             // unmapped makes readers fall back to reading its code as a character (MuPDF and PDFium extract
             // a glyph 45 as '-'), so it maps to an invisible character instead; the glyph that does carry
             // the character keeps the real text.
-            if (glyph.ClusterLength <= 0)
-            {
-                if (!LigatureGlyphToText.ContainsKey(glyph.GlyphIndex))
-                    LigatureGlyphToText[glyph.GlyphIndex] = NoText;
-                if (cids is not null)
-                    cids[i] = glyph.GlyphIndex;
-                continue;
-            }
-
-            var cid = MapGlyphToText(glyph.GlyphIndex, source, glyph.ClusterStart, glyph.ClusterLength);
+            var cid = MapGlyphToText(glyph.GlyphIndex, glyph.ClusterLength > 0 ? source.AsSpan(glyph.ClusterStart, glyph.ClusterLength) : NoText);
             if (cid != glyph.GlyphIndex && cids is null)
             {
                 cids = new int[glyphs.Count];
@@ -133,29 +124,35 @@ internal class CharacterMapInfo
     }
 
     /// <summary>
-    /// <see cref="MapGlyphToText(int, string)"/> for a piece of <paramref name="source"/>, without cutting the piece out
+    /// <see cref="MapGlyphToText(int, string)"/> for a piece of the text drawn, or <see cref="NoText"/>, without making a string of the piece
     /// unless it is going to be kept. A word drawn again maps every one of its glyphs to the text they already map to, so
     /// comparing in place spares a string per glyph of every word drawn.
     /// </summary>
-    private int MapGlyphToText(int glyphIndex, string source, int start, int length)
+    /// <returns>The code to draw the glyph with.</returns>
+    private int MapGlyphToText(int glyphIndex, ReadOnlySpan<char> piece)
     {
-        var piece = source.AsSpan(start, length);
-        var isSpace = piece.Length == 1 && piece[0] == ' ';
+        var isSpace = piece is " ";
+        var isNoText = piece is NoText;
 
         if (LigatureGlyphToText.TryGetValue(glyphIndex, out var existing))
         {
-            if (!isSpace && existing == " ")
+            if (!isSpace && !isNoText && existing == " ")
                 return glyphIndex;
 
             // Already mapped to exactly this text: setting it again changes nothing.
-            if (existing.AsSpan().SequenceEqual(piece))
+            if (piece.SequenceEqual(existing))
                 return glyphIndex;
 
             // Two different letters drawn with one glyph (an Arabic letter's body glyph is shared by the letters
-            // that differ only in their dots): one ToUnicode destination per code cannot be right for both, so the
+            // that differ only in their dots), or a vowel sign that stands for itself in one word and for nothing in another: one
+            // ToUnicode destination per code cannot be right for both, so the
             // later one is drawn with a code of its own that maps to the same glyph.
-            if (!isSpace && existing != NoText && TryGetVariantCid(glyphIndex, piece.ToString(), out var variant))
+            if (!isSpace && TryGetVariantCid(glyphIndex, piece.ToString(), out var variant))
                 return variant;
+
+            // No code is left for it, and what the glyph stands for elsewhere is not to be lost.
+            if (isNoText)
+                return glyphIndex;
         }
 
         LigatureGlyphToText[glyphIndex] = isSpace ? " " : piece.ToString();
@@ -206,11 +203,12 @@ internal class CharacterMapInfo
     /// <c>&amp;nbsp;</c> drawn after the last ordinary space would otherwise turn every word break
     /// of the document into U+00A0 on extraction - breaking <c>split(' ')</c>, search and copy and
     /// paste. The no-break space then extracts as an ordinary space, as it does from Chrome's PDFs
-    /// in pypdf and PDFium.
+    /// in pypdf and PDFium. A glyph drawn for no text (a part of a tall bracket in a formula) takes none
+    /// from the places where it is drawn for some.
     /// </summary>
     private void MapGlyphToText(int glyphIndex, string sourceText)
     {
-        if (sourceText != " " && LigatureGlyphToText.TryGetValue(glyphIndex, out var existing) && existing == " ")
+        if (LigatureGlyphToText.TryGetValue(glyphIndex, out var existing) && (sourceText.Length == 0 || (sourceText != " " && existing == " ")))
             return;
 
         LigatureGlyphToText[glyphIndex] = sourceText;
@@ -256,8 +254,7 @@ internal class CharacterMapInfo
     public Dictionary<int, int> CharacterToGlyphIndex = [];
     public HashSet<int> GlyphIndices { get; } = [];
 
-    /// <summary>Glyph index to source text, for glyphs <see cref="AddShapedText"/> produced that
-    /// represent more than one character (GSUB ligatures) or an astral codepoint.</summary>
+    /// <summary>Glyph index to the text it stands for under its own code, for the glyphs <see cref="AddShapedText"/> produced.</summary>
     public Dictionary<int, string> LigatureGlyphToText = [];
 
     /// <summary>What a glyph that carries no character of its own maps to: U+200B ZERO WIDTH SPACE.</summary>

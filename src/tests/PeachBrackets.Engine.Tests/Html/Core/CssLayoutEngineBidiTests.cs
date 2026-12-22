@@ -114,9 +114,10 @@ namespace PeachBrackets.Engine.Tests.Html.Core
             var words = WordsOf(p!);
             var one = Assert.Single(words, w => w.Text == "1");
             var two = Assert.Single(words, w => w.Text == "2");
-            // Same UAX#9 L2/L4 visual mirroring as the <bdo> tests above (see Bdo_DirRtl_ReversesPlainLatinTextInLayout)
-            // reverses the isolated run's own character order within its own scope - "עברית" becomes "תירבע".
-            var hebrew = Assert.Single(words, w => w.Text == "תירבע");
+            // The letters of the isolated run are displayed from right to left. Unlike in the <bdo> tests above (see Bdo_DirRtl_ReversesPlainLatinTextInLayout)
+            // the word keeps the order it is read in, which its font needs, and only its glyphs are turned round.
+            var hebrew = Assert.Single(words, w => w.Text == "עברית");
+            Assert.True(Assert.IsType<CssRectWord>(hebrew).DisplayOrderReversed);
 
             Assert.True(one.Left < hebrew.Left && hebrew.Left < two.Left,
                 $"expected the paragraph's own document order (1, span, 2) preserved around the isolated " +
@@ -224,11 +225,11 @@ namespace PeachBrackets.Engine.Tests.Html.Core
             var words = WordsOf(p!);
             Assert.Equal(2, words.Count);
 
-            // Same L2 per-word character reversal into visual order the plain dir="rtl" tests above show
-            // (e.g. DirRtlSpan_InLtrParagraph_IsolatesFromSurroundingDigitsAndNeutrals's "עברית" ->
-            // "תירבע") - "שלום" -> "םולש", "עולם" -> "םלוע".
-            var shalom = Assert.Single(words, w => w.Text == "םולש");
-            var olam = Assert.Single(words, w => w.Text == "םלוע");
+            // Both words are displayed from right to left, as in the plain dir="rtl" tests above
+            // (e.g. DirRtlSpan_InLtrParagraph_IsolatesFromSurroundingDigitsAndNeutrals).
+            var shalom = Assert.Single(words, w => w.Text == "שלום");
+            var olam = Assert.Single(words, w => w.Text == "עולם");
+            Assert.All(words, w => Assert.True(Assert.IsType<CssRectWord>(w).DisplayOrderReversed));
 
             // Logical order is "שלום" then "עולם" - a detected RTL base direction reorders them so the
             // first logical word ends up rightmost, the same visual pattern the plain dir="rtl" tests
@@ -262,8 +263,9 @@ namespace PeachBrackets.Engine.Tests.Html.Core
 
             var spanWords = WordsOf(span!);
             Assert.Equal(2, spanWords.Count);
-            var shalom = Assert.Single(spanWords, w => w.Text == "םולש");
-            var olam = Assert.Single(spanWords, w => w.Text == "םלוע");
+            var shalom = Assert.Single(spanWords, w => w.Text == "שלום");
+            var olam = Assert.Single(spanWords, w => w.Text == "עולם");
+            Assert.All(spanWords, w => Assert.True(Assert.IsType<CssRectWord>(w).DisplayOrderReversed));
             Assert.True(shalom.Left > olam.Left,
                 $"expected the plaintext span's own content to be detected as RTL and reordered; שלום.Left={shalom.Left}, עולם.Left={olam.Left}");
         }

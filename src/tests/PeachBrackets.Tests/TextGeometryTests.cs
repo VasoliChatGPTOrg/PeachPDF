@@ -18,6 +18,19 @@ public class TextGeometryTests
     private static async Task<HtmlDocument> LoadAsync(string body, HtmlDocumentOptions? options = null) =>
         (await TestDocument.LoadAsync(TestDocument.Wrap(body, "<style>body { font-size: 14pt }</style>"), options ?? Narrow())).Document;
 
+    /// <summary>One word of a right-to-left paragraph, in a font that has its letters.</summary>
+    private static async Task<TextRun> LoadWordAsync(string fontFile, string word)
+    {
+        var context = await TestDocument.NewContextAsync();
+        await using (var font = File.OpenRead(Path.Combine(AppContext.BaseDirectory, fontFile)))
+            await context.AddFont(font, "WordFont");
+
+        var document = await HtmlDocument.LoadAsync(TestDocument.Wrap($"<p dir='rtl' style='font: 14pt WordFont'>{word}</p>"), context, Narrow());
+        using var measuring = context.CreateCanvas(1, 1);
+        await document.LayoutAsync(measuring);
+        return Assert.Single(document.TextRuns);
+    }
+
     private static TextPosition Start(HtmlDocument document) => new(0, 0);
 
     private static TextPosition End(HtmlDocument document) => new(document.TextRuns.Count - 1, document.TextRuns[^1].Text.Length);
@@ -232,6 +245,24 @@ public class TextGeometryTests
         Assert.Equal(0, document.HitTest(0, run.CharacterOffsets[0] - 0.5, y)!.Value.CharIndex);
         Assert.Equal(hebrew.Length - 1, document.HitTest(0, run.CharacterOffsets[^1] + 0.5, y)!.Value.CharIndex);
         Assert.Equal(hebrew.Length, document.GetCaretPosition(0, run.CharacterOffsets[^1] - 5, y)!.Value.CharIndex);
+    }
+
+    [Theory]
+    [InlineData("NotoSansHebrewSubset.ttf", "\u05E9\u05D5", "\u05E9")] // a wide letter and a narrow one
+    [InlineData("NotoSansHebrewSubset.ttf", "\u05D5\u05E9", "\u05D5")]
+    [InlineData("NotoSansArabicSubset.ttf", "\u0627\u0628", "\u0627")] // an alef, which has the same form alone, because it does not join the letter after it
+    public async Task TheFirstLetterOfARightToLeftWord_TakesItsOwnWidthFromTheRightEdge(string font, string word, string first)
+    {
+        var whole = await LoadWordAsync(font, word);
+        var alone = await LoadWordAsync(font, first);
+
+        Assert.Equal(alone.Bounds.Right, whole.CharacterOffsets[0], 2);
+        Assert.Equal(whole.Bounds.Left, whole.CharacterOffsets[^1], 2);
+
+        // The letters are of different widths, so a place counted from the wrong end of the word is another one.
+        var width = whole.CharacterOffsets[0] - whole.CharacterOffsets[first.Length];
+        Assert.Equal(alone.Bounds.Width, width, 1);
+        Assert.False(Math.Abs(whole.Bounds.Width - 2 * width) < 0.5, "The test needs letters of different widths.");
     }
 
     [Fact]

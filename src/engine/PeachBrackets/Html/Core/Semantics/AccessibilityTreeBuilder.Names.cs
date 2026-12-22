@@ -25,7 +25,8 @@ namespace PeachBrackets.Html.Semantics
                 if (_text.Length > 0 && (_breakPending || (_last?.HasSpaceAfter ?? false) || word.HasSpaceBefore))
                     _text.Append(' ');
 
-                _text.Append(word.Text);
+                // A word that an override turned round is stored as it is drawn.
+                _text.Append((word as CssRectWord)?.PreMirrorText ?? word.Text);
                 _last = word;
                 _breakPending = false;
             }

@@ -128,7 +128,9 @@ namespace PeachDrawing.Text.Internal.Text
             if (descriptor.FontFace.cmap.symbol)
                 return glyphs;
 
-            if (ComposeMarks(descriptor, text, glyphs) is { } composed)
+            // The syllables of the scripts with an order of their own are put in it further down, by what the settings state for each character.
+            var ordersMarks = features.UseCategories is null && features.KhmerCategories is null;
+            if (NormalizeMarks(descriptor, text, glyphs, ordersMarks) is { } composed)
             {
                 // The settings state something for each character of the text; the marks that are part of a letter's glyph now have no glyph to state it for.
                 features = features with
@@ -350,9 +352,10 @@ namespace PeachDrawing.Text.Internal.Text
         /// <summary>
         /// Draws a letter and the marks after it with the glyph the font has for the one character they are canonically equivalent to, as HarfBuzz's normalization does before it
         /// substitutes anything. A font with accented letters and no separate accents has no other way to draw them, and in a font with both the accented letter is the better one.
+        /// The marks that stay are put in the order that the rules of the font expect (<see cref="MarkOrder"/>), whichever order the text has them in.
         /// </summary>
         /// <returns>The places, in the list as it was, of the marks that are part of a letter's glyph now, or <see langword="null"/> for none.</returns>
-        private static List<int>? ComposeMarks(OpenTypeDescriptor descriptor, string text, List<PlacedGlyph> glyphs)
+        private static List<int>? NormalizeMarks(OpenTypeDescriptor descriptor, string text, List<PlacedGlyph> glyphs, bool ordersMarks)
         {
             if (!text.AsSpan().ContainsAnyInRange('\u0300', '\uFFFF'))
                 return null;
@@ -388,6 +391,12 @@ namespace PeachDrawing.Text.Internal.Text
                     glyphs[i] = glyphs[i] with { ClusterLength = glyphs[i].ClusterLength + glyphs[i + 1].ClusterLength };
                     glyphs.RemoveAt(i + 1);
                     (composed ??= []).Add(source);
+                }
+
+                if (ordersMarks)
+                {
+                    var firstMark = CanonicalComposition.Extends(sequence[0]) ? letter : letter + 1;
+                    MarkOrder.Apply(glyphs, firstMark, i + 1 - firstMark, text);
                 }
             }
 
@@ -1019,7 +1028,10 @@ namespace PeachDrawing.Text.Internal.Text
 
                     spanLength = pos - index;
                     PlacedGlyph first = glyphs[index];
-                    PlacedGlyph last = glyphs[matched.Count > 0 ? matched[^1] : index];
+
+                    // From the first character of any component to the last one of any: glyphs that were reordered do not stand in the order of the text.
+                    int start = first.ClusterStart;
+                    int end = first.ClusterStart + first.ClusterLength;
 
                     // Component 0 is the coverage-matched first glyph; components 1..N are each
                     // matched component's own real glyph-list position, in the same order
@@ -1027,10 +1039,14 @@ namespace PeachDrawing.Text.Internal.Text
                     var componentClusterStarts = new int[matched.Count + 1];
                     componentClusterStarts[0] = first.ClusterStart;
                     for (int c = 0; c < matched.Count; c++)
-                        componentClusterStarts[c + 1] = glyphs[matched[c]].ClusterStart;
+                    {
+                        PlacedGlyph component = glyphs[matched[c]];
+                        componentClusterStarts[c + 1] = component.ClusterStart;
+                        start = Math.Min(start, component.ClusterStart);
+                        end = Math.Max(end, component.ClusterStart + component.ClusterLength);
+                    }
 
-                    merged = new PlacedGlyph(ligature.LigatureGlyph, first.ClusterStart, last.ClusterStart + last.ClusterLength - first.ClusterStart,
-                        LigatureComponentClusterStarts: componentClusterStarts);
+                    merged = new PlacedGlyph(ligature.LigatureGlyph, start, end - start, LigatureComponentClusterStarts: componentClusterStarts);
                     skippedOffsets = skipped;
                     return true;
                 }

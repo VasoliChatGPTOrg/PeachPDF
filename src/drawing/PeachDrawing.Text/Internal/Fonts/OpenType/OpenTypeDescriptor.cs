@@ -337,19 +337,16 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         /// painting, outline extraction and glyph subsetting/embedding - see <see cref="GsubShaper"/>.
         /// </summary>
         /// <remarks>
-        /// <paramref name="text"/> is always shaped in true logical (source) order - GSUB/GPOS need real
-        /// logical adjacency to match contextual rules a font author actually wrote against (e.g. a
+        /// <paramref name="text"/> is always shaped in the order it is given in - GSUB/GPOS need the
+        /// adjacency a font author actually wrote the rules against (e.g. a
         /// Format-3 <c>rlig</c> rule pairing Arabic lam with a following alef only matches lam-then-alef,
-        /// never the reverse). A plain RTL word (Hebrew, or Arabic text with no joining-form request) is
-        /// instead pre-reversed/mirrored at the character level before it ever reaches here
-        /// (<c>CssLayoutEngine.MirrorWordTextIfNeeded</c>), so for that caller "logical order" and
-        /// "display order" are already the same string by the time <paramref name="text"/> arrives.
-        /// <see cref="ShapeSettings.ReverseForDisplay"/> is the other caller's escape hatch: an
-        /// Arabic-family joining word never mutates its own text (see <c>CssRectWord</c>'s own remarks),
-        /// so its shaped glyphs still need reversing to paint in the correct right-to-left visual order -
-        /// done here, as the very last step, once GSUB/GPOS have both already run in the logical order
+        /// never the reverse, and a Hebrew point is drawn for a pen that stands at the left of its letter).
+        /// So the text of a right-to-left script comes in reading order with
+        /// <see cref="ShapeSettings.ReverseForDisplay"/>, and only its glyphs are reversed to paint from right to left -
+        /// done here, as the very last step, once GSUB/GPOS have both already run in the order
         /// they need. This mirrors how real shaping engines apply features in logical order and reverse
-        /// only at the end for an RTL run.
+        /// only at the end for an RTL run. Text of another script that an override turns round (<c>&lt;bdo dir=rtl&gt;</c>) is
+        /// reversed by its caller first (<c>Bidi.Mirror</c>) and shaped as the left-to-right text it then is.
         /// </remarks>
         public IReadOnlyList<PlacedGlyph> Shape(string text, ShapeSettings features)
         {
@@ -358,6 +355,7 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
                 KernTablePositioner.Apply(this, glyphs, text, features);
             ZeroMarkAdvances(glyphs, text, features.ReverseForDisplay);
             DropHiddenIgnorables(glyphs);
+            LeaveCoveredTextToLigatures(glyphs);
 
             if (features.ReverseForDisplay)
                 ReverseGlyphsForDisplay(glyphs, text);
@@ -476,14 +474,29 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
         }
 
         /// <summary>
+        /// Leaves every character of the text to one glyph. The cluster of a ligature is a stretch of the text, so it also covers a mark on one of its letters (the vowel of the lam in a lam-alef), or one written between a letter and the
+        /// dot that became one glyph with it. Such a mark has a glyph of its own, which keeps its place in the text but stands for none of it, or what reads the text back from the glyphs would find the mark twice.
+        /// </summary>
+        private static void LeaveCoveredTextToLigatures(List<PlacedGlyph> glyphs)
+        {
+            for (var i = 0; i < glyphs.Count; i++)
+            {
+                if (glyphs[i].ClusterLength < 2)
+                    continue;
+
+                // The marks a ligature passed over stand right after it.
+                var end = glyphs[i].ClusterStart + glyphs[i].ClusterLength;
+                for (var k = i + 1; k < glyphs.Count && glyphs[k].ClusterStart >= glyphs[i].ClusterStart && glyphs[k].ClusterStart + glyphs[k].ClusterLength <= end; k++)
+                    glyphs[k] = glyphs[k] with { ClusterLength = 0 };
+            }
+        }
+
+        /// <summary>
         /// Reverses <paramref name="glyphs"/> in place for right-to-left display, and remaps any glyph
         /// whose entire source cluster is one <c>Bidi_Mirrored</c> character (UAX #9 L4 - e.g. a
-        /// parenthesis embedded in an Arabic-family joining word) to that character's own mirror-image
-        /// glyph, when the font has one. Arabic-family letters themselves have no mirror-image codepoint
-        /// (joining, not character substitution, is what makes them read right-to-left), so this rarely
-        /// changes anything in practice - it exists for the rare case a joining word carries an
-        /// embedded mirrorable character, matching what <c>BidiMirrorResolver.ApplyMirroring</c> already
-        /// does for every other RTL word's own (pre-reversed) text.
+        /// parenthesis before a Hebrew word) to that character's own mirror-image
+        /// glyph, when the font has one - what <c>BidiMirrorResolver.ApplyMirroring</c>
+        /// does for text that is reversed before it is shaped.
         /// </summary>
         /// <remarks>
         /// A plain list reversal is correct for every glyph's own natural (advance-based) position -

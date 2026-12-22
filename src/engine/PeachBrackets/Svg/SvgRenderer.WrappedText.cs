@@ -13,22 +13,22 @@ namespace PeachBrackets.Svg
     {
         /// <summary>
         /// Lays out one <c>&lt;text&gt;</c>'s characters: auto-wrapped into line boxes when it has an <c>inline-size</c> or a <c>shape-inside</c>
-        /// (<see cref="LayoutWrappedText"/>), otherwise along text chunks (<see cref="LayoutGlyphs"/>), then reordered for bidi.
+        /// (<see cref="LayoutWrappedText"/>), otherwise along text chunks (<see cref="LayoutGlyphs"/>), each of which is put in visual order
+        /// and then anchored.
         /// </summary>
         private static void LayoutTextBlock(Canvas g, SvgTextElement text, List<GlyphInfo> glyphs, List<EmbeddingSpan> overrides, bool isVertical)
         {
+            ResolveBidiLevels(text, glyphs, overrides);
+
             if (!isVertical && text.IsAutoWrapped)
             {
-                LayoutWrappedText(g, text, glyphs, overrides);
+                LayoutWrappedText(g, text, glyphs);
                 return;
             }
 
-            var bottomToTop = text.WritingMode == WritingMode.SidewaysLr;
-            LayoutGlyphs(g, glyphs, isVertical, bottomToTop: bottomToTop);
-
-            // Bidi reordering assumes positions grow along the run; a bottom-to-top run keeps its logical order.
-            if (!bottomToTop)
-                ApplyBidiReordering(text, glyphs, overrides, isVertical);
+            var chunks = LayoutGlyphs(g, glyphs, isVertical);
+            ApplyBidiReordering(glyphs, isVertical, [.. chunks.Select(static chunk => (chunk.Start, chunk.Length))]);
+            AnchorChunks(glyphs, chunks, isVertical, bottomToTop: text.WritingMode == WritingMode.SidewaysLr);
         }
 
         /// <summary>One place a wrapped line can break, with the width of the line if it breaks there.</summary>
@@ -48,10 +48,10 @@ namespace PeachBrackets.Svg
         /// <c>&lt;text&gt;</c> is the start edge of the box and the first baseline; per-character <c>x</c>/<c>y</c>/<c>dx</c>/<c>dy</c> and
         /// <c>textLength</c> have no effect on wrapped text, while <c>rotate</c> still turns the glyph it names.
         /// </summary>
-        private static void LayoutWrappedText(Canvas g, SvgTextElement text, List<GlyphInfo> glyphs, List<EmbeddingSpan> overrides)
+        private static void LayoutWrappedText(Canvas g, SvgTextElement text, List<GlyphInfo> glyphs)
         {
-            // Measured along one unbroken line first: every glyph's Advance (and Size) is what the breaking works with.
-            LayoutGlyphs(g, glyphs, isVertical: false, measureOnly: true);
+            // Every glyph's Advance is what the breaking works with.
+            MeasureUnits(g, glyphs, isVertical: false);
 
             var count = glyphs.Count;
             var rtl = text.Direction == "rtl";
@@ -211,6 +211,7 @@ namespace PeachBrackets.Svg
                         gi.Px = x;
                         gi.Py = baseline + BaselineOffset(gi.Run);
                         gi.LineIndex = sequence;
+                        gi.InlineShift = 0;
                         x += gi.Advance;
                     }
 
@@ -246,7 +247,7 @@ namespace PeachBrackets.Svg
             }
 
             var lineRanges = lines.Select(l => (l.Start, l.Length)).ToList();
-            ApplyBidiReordering(text, glyphs, overrides, isVertical: false, lineRanges);
+            ApplyBidiReordering(glyphs, isVertical: false, lineRanges);
 
             // Alignment shifts each stretch as a whole, over its own content: the glyphs already sit in visual order within it.
             foreach (var line in lines)

@@ -1,5 +1,6 @@
 using PeachBrackets.Css;
 using PeachDrawing.Core;
+using PeachDrawing.Text.Shaping;
 using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Fragments;
 using PeachBrackets.Html.Utils;
@@ -17,8 +18,8 @@ namespace PeachBrackets.Html.Paint
     /// </summary>
     internal sealed partial class FragmentPainter
     {
-        /// <summary>One word's kept substring and where to paint it, once a line's truncation point is found.</summary>
-        private readonly record struct WordTruncation(string KeptText, Rect KeptRect, Size KeptSize, double EllipsisAnchor);
+        /// <summary>One word's kept substring, how it is shaped and where to paint it, once a line's truncation point is found.</summary>
+        private readonly record struct WordTruncation(string KeptText, ShapeSettings KeptFeatures, Rect KeptRect, Size KeptSize, double EllipsisAnchor);
 
         /// <param name="g">the device to draw into</param>
         /// <param name="box">the box whose own words are being painted - the source of font/color/text style</param>
@@ -331,7 +332,7 @@ namespace PeachBrackets.Html.Paint
                 // word's kept run and the ellipsis glyph go through DrawWordGlyphs directly, not
                 // PaintWordSequence, so they need their own copy of the same guard.
                 if (c.KeptText.Length > 0 && IsVisible(g, c.KeptRect)) DrawWordGlyphs(g, box, wf.Word, c.KeptRect, c.KeptText, c.KeptSize,
-                    precededBySeparator: wf.Word.PrecededByWordSeparator, separatorEdge: PrecedingWordEdge(g, wf.Word, c.KeptRect));
+                    precededBySeparator: wf.Word.PrecededByWordSeparator, separatorEdge: PrecedingWordEdge(g, wf.Word, c.KeptRect), partFeatures: c.KeptFeatures);
             }
 
             DrawEllipsis(g, box, wf.Word, isVertical, isRtl, plan.EllipsisAnchor, wf.Rect);
@@ -410,13 +411,16 @@ namespace PeachBrackets.Html.Paint
         }
 
         /// <summary>
-        /// Finds the longest run of characters this word can keep - taken from the start of its own text
-        /// walking forward (LTR: a prefix), or from the end walking in reverse (RTL: a suffix, since a
-        /// word's text is already stored in physical left-to-right/top-to-bottom paint order after bidi
-        /// mirroring/reordering, so "closest to the line's start" is the tail of the string, not the
-        /// head) - while still leaving room for a trailing ellipsis. Returns null if not even one
+        /// Finds the longest run of characters this word can keep - the ones closest to the line's start -
+        /// while still leaving room for a trailing ellipsis. Returns null if not even one
         /// character fits, so the caller falls back to dropping the whole word.
         /// </summary>
+        /// <remarks>
+        /// A word whose text is in physical left-to-right/top-to-bottom paint order keeps its beginning on a left-to-right
+        /// line and its end on a right-to-left one. A word that runs right to left with its text in reading order
+        /// (<see cref="CssRectWord.DisplayOrderReversed"/>) begins at the other side, so it is the other way about.
+        /// The letters that are kept have the forms they have in the whole word: the last one of a cut Arabic word still joins what followed it.
+        /// </remarks>
         private static WordTruncation? FitTruncatedWord(Canvas g, CssBox box, TextFragment wf, bool isVertical, bool isRtl, double boundaryF)
         {
             var word = wf.Word;
@@ -429,7 +433,7 @@ namespace PeachBrackets.Html.Paint
             var font = CssBox.ResolveWordFont(word, styleSource);
             var isUpright = isVertical && ResolveIsUpright(box, word);
             var ellipsisFont = ResolveEllipsisFont(styleSource, word.FontSizeScale);
-            var ellipsisExtent = MeasureRunExtent(g, "…", ellipsisFont, styleSource, isUpright);
+            var ellipsisExtent = MeasureRunExtent(g, "…", ellipsisFont, styleSource, styleSource.ActualTextShapingFeatures, isUpright);
 
             // The word's own natural anchor - where the kept run's growth starts from - never moves when
             // it's shortened; only how much of it is drawn does.
@@ -442,7 +446,8 @@ namespace PeachBrackets.Html.Paint
             // between a letter and its accent, which leaves the letter without it.
             var lengths = new List<int>();
             for (var index = 0; index < text.Length; index += lengths[^1]) lengths.Add(StringInfo.GetNextTextElementLength(text, index));
-            if (isRtl) lengths.Reverse(); // grow the candidate from the end of the string inward
+            var keepsEnd = isRtl != word is CssRectWord { DisplayOrderReversed: true };
+            if (keepsEnd) lengths.Reverse(); // grow the candidate from the end of the string inward
 
             var cumulative = new List<int>(lengths.Count);
             var acc = 0;
@@ -458,17 +463,21 @@ namespace PeachBrackets.Html.Paint
             // measurements.
             var lo = 0;
             var hi = cumulative.Count - 1;
-            var kept = 0;
+            var keptText = "";
+            var keptFeatures = default(ShapeSettings);
             var keptExtent = 0.0;
             while (lo <= hi)
             {
                 var mid = lo + (hi - lo) / 2;
                 var n = cumulative[mid];
-                var candidate = isRtl ? text[^n..] : text[..n];
-                var extent = MeasureRunExtent(g, candidate, font, styleSource, isUpright);
+                var start = keepsEnd ? text.Length - n : 0;
+                var candidate = text.Substring(start, n);
+                var features = styleSource.ResolveWordShapingFeatures(PartOf(word, text, start, n));
+                var extent = MeasureRunExtent(g, candidate, font, styleSource, features, isUpright);
                 if (anchorF + extent + ellipsisExtent <= boundaryF)
                 {
-                    kept = n;
+                    keptText = candidate;
+                    keptFeatures = features;
                     keptExtent = extent;
                     lo = mid + 1;
                 }
@@ -478,14 +487,17 @@ namespace PeachBrackets.Html.Paint
                 }
             }
 
-            if (kept == 0) return null;
+            if (keptText.Length == 0) return null;
 
-            var keptText = isRtl ? text[^kept..] : text[..kept];
             var (keptRect, ellipsisAnchor) = PlaceTruncatedRun(wf.Rect, isVertical, isRtl, keptExtent);
             var keptSize = isVertical ? new Size(wf.Rect.Width, keptExtent) : new Size(keptExtent, wf.Rect.Height);
 
-            return new WordTruncation(keptText, keptRect, keptSize, ellipsisAnchor);
+            return new WordTruncation(keptText, keptFeatures, keptRect, keptSize, ellipsisAnchor);
         }
+
+        /// <summary>A part of a word with the joining forms and categories of its own characters, or the word itself where its characters are not those of <paramref name="text"/> one for one.</summary>
+        private static CssRect PartOf(CssRect word, string text, int start, int length) =>
+            word is CssRectWord rectWord && rectWord.PreMirrorText.Length == text.Length ? rectWord.SliceForOverflowWrapMeasurement(start, length) : word;
 
         /// <summary>
         /// Where a truncated word's kept run belongs, and the physical coordinate immediately past it
@@ -526,7 +538,7 @@ namespace PeachBrackets.Html.Paint
             var styleSource = referenceWord.FirstLineStyle ?? box;
             var isUpright = isVertical && ResolveIsUpright(box, referenceWord);
             var ellipsisFont = ResolveEllipsisFont(styleSource, referenceWord.FontSizeScale);
-            var extent = MeasureRunExtent(g, "…", ellipsisFont, styleSource, isUpright);
+            var extent = MeasureRunExtent(g, "…", ellipsisFont, styleSource, styleSource.ActualTextShapingFeatures, isUpright);
 
             Rect rect;
             if (!isVertical)
@@ -570,23 +582,23 @@ namespace PeachBrackets.Html.Paint
         /// mirroring <see cref="FragmentPainter.PaintUprightVerticalRun"/>'s own per-character metric
         /// choice.
         /// </summary>
-        private static double MeasureRunExtent(Canvas g, string text, Font font, CssBox styleSource, bool isVerticalUpright)
+        private static double MeasureRunExtent(Canvas g, string text, Font font, CssBox styleSource, ShapeSettings features, bool isVerticalUpright)
         {
             if (!isVerticalUpright)
             {
-                var width = g.MeasureString(text, font, styleSource.ActualTextShapingFeatures).Width;
+                var width = g.MeasureString(text, font, features).Width;
                 // MeasureString never includes letter-spacing (see CssBox.MeasureWordsSize's identical
                 // fix/comment: N gaps for an N-glyph word, via the shaped glyph count, not the raw char
                 // count) - omitting this systematically undercounts a growing candidate's true width
                 // under letter-spacing, keeping more characters than actually fit and letting the kept
                 // run spill past the clip edge text-overflow is supposed to stay inside.
                 if (styleSource.ActualLetterSpacing != 0)
-                    width += g.CountShapedGlyphs(text, font, styleSource.ActualTextShapingFeatures) * styleSource.ActualLetterSpacing;
+                    width += g.CountShapedGlyphs(text, font, features) * styleSource.ActualLetterSpacing;
                 return width;
             }
 
             double total = 0;
-            foreach (var (_, rune, _) in CssLayoutEngine.MeasureUprightRunCharacters(g, text, font, styleSource.ActualTextShapingFeatures))
+            foreach (var (_, rune, _) in CssLayoutEngine.MeasureUprightRunCharacters(g, text, font, features))
             {
                 total += font.HasVerticalMetrics ? font.GetVerticalAdvance(rune) : font.Height;
                 total += styleSource.ActualLetterSpacing;

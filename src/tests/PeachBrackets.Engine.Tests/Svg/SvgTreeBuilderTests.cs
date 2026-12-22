@@ -1386,12 +1386,12 @@ namespace PeachBrackets.Engine.Tests.Svg
             var document = BuildFrom("""<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="0">Hello <tspan fill="#ff0000">World</tspan></text></svg>""");
 
             var text = Assert.IsType<SvgTextElement>(Assert.Single(document.Children));
-            Assert.Equal("Hello", text.Text);
-            var span = Assert.Single(text.Spans);
-            // Whitespace now collapses across the whole <text> subtree (SVG 1.1 §10.15), so the space
-            // between "Hello" and "World" is preserved on the following run's leading edge rather than
+            // Whitespace collapses across the whole <text> subtree (SVG 1.1 §10.15), so the space
+            // between "Hello" and "World" is kept, in the run it is written in, rather than
             // trimmed away per-run - the run's own text still stays separate from its parent's.
-            Assert.Equal(" World", span.Text);
+            Assert.Equal("Hello ", text.Text);
+            var span = Assert.Single(text.Spans);
+            Assert.Equal("World", span.Text);
             Assert.Equal(PaintColor.FromArgb(0xff, 0x00, 0x00), span.Fill.PaintColor);
         }
 
@@ -1596,8 +1596,8 @@ namespace PeachBrackets.Engine.Tests.Svg
             var document = BuildFrom("""<svg xmlns="http://www.w3.org/2000/svg"><text>a <tspan>b</tspan></text></svg>""");
 
             var text = Assert.IsType<SvgTextElement>(Assert.Single(document.Children));
-            Assert.Equal("a", text.Text);
-            Assert.Equal(" b", Assert.Single(text.Spans).Text);   // the boundary space survives
+            Assert.Equal("a ", text.Text);   // the boundary space survives, in the run it is written in
+            Assert.Equal("b", Assert.Single(text.Spans).Text);
         }
 
         [Fact]
@@ -1606,8 +1606,8 @@ namespace PeachBrackets.Engine.Tests.Svg
             var document = BuildFrom("""<svg xmlns="http://www.w3.org/2000/svg"><text>   a   <tspan>b</tspan>   </text></svg>""");
 
             var text = Assert.IsType<SvgTextElement>(Assert.Single(document.Children));
-            Assert.Equal("a", text.Text);                          // leading trimmed, inner collapsed to one
-            Assert.Equal(" b", Assert.Single(text.Spans).Text);    // trailing whitespace dropped entirely
+            Assert.Equal("a ", text.Text);                         // leading trimmed, inner collapsed to one, trailing dropped entirely
+            Assert.Equal("b", Assert.Single(text.Spans).Text);
         }
 
         [Fact]
@@ -1616,12 +1616,12 @@ namespace PeachBrackets.Engine.Tests.Svg
             var document = BuildFrom("""<svg xmlns="http://www.w3.org/2000/svg"><text>a <tspan>x</tspan> b</text></svg>""");
 
             var text = Assert.IsType<SvgTextElement>(Assert.Single(document.Children));
-            // Source order is preserved: loose "a", then the <tspan>, then the trailing loose " b" (which
+            // Source order is preserved: loose "a ", then the <tspan>, then the trailing loose " b" (which
             // would be dropped entirely under the old own-text-before-all-spans model). Each boundary space
-            // lands on the following run's leading edge, so the tspan carries " x".
+            // stays in the run it is written in, so the tspan has none.
             Assert.Collection(text.Content,
-                item => Assert.Equal("a", Assert.IsType<SvgTextFragment>(item).Text),
-                item => Assert.Equal(" x", Assert.IsType<SvgTextSpan>(item).Run.Text),
+                item => Assert.Equal("a ", Assert.IsType<SvgTextFragment>(item).Text),
+                item => Assert.Equal("x", Assert.IsType<SvgTextSpan>(item).Run.Text),
                 item => Assert.Equal(" b", Assert.IsType<SvgTextFragment>(item).Text));
         }
 

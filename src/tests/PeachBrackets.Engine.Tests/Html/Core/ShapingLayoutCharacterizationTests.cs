@@ -39,7 +39,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             // Real Hebrew content (strong R), unlike plain Latin above, resolves to one RTL level run
             // spanning the whole line - L2 reverses the word order (the first logical word ends up
-            // rightmost) and L4 mirrors the parenthesis pair's glyphs (BidiMirrorResolver.ApplyMirroring).
+            // rightmost) and L4 mirrors the parenthesis pair's glyphs.
             var p = await LayoutParagraph(
                 "<!DOCTYPE html><html><body><p style=\"direction:rtl; width:400px; font-size:14pt\">שלום (עולם)</p></body></html>");
             var words = WordsOf(p);
@@ -48,13 +48,11 @@ namespace PeachBrackets.Engine.Tests.Html.Core
             Assert.True(words[0].Left > words[1].Left,
                 $"expected the first logical word (שלום) to end up rightmost; [0].Left={words[0].Left}, [1].Left={words[1].Left}");
 
-            // The parenthesis pair still visually wraps the word after L2+L4 (reversing the run and then
-            // mirroring each of its characters puts an ordinary '(' back at the run's start and ')' back
-            // at its end - only the word's own internal character order is reversed in between).
-            var parenthesized = words.Single(w => w.Text.Contains('ם') && w.Text.Length > 4);
-            Assert.StartsWith("(", parenthesized.Text);
-            Assert.EndsWith(")", parenthesized.Text);
-            Assert.Equal("(םלוע)", parenthesized.Text);
+            // The word keeps the order it is read in, which is the order that the rules of a font name its letters in, and says that it is displayed from right to left. Shaping
+            // turns the glyphs round and draws each parenthesis with the glyph of the other one, so that the pair still wraps the word.
+            var parenthesized = Assert.IsType<CssRectWord>(words[1]);
+            Assert.Equal("(עולם)", parenthesized.Text);
+            Assert.True(parenthesized.DisplayOrderReversed);
         }
 
         [Fact]

@@ -390,10 +390,21 @@ namespace PeachDrawing.Text.Internal.Text
 
                 if (TryGetAnchor(subtable, mark2Glyph, markIndex, out GposAnchor markAnchor, out GposAnchor mark2Anchor))
                 {
-                    ApplyMarkAnchor(descriptor, glyphs, mark2Index, i, markAnchor, mark2Anchor, gdef);
+                    if (AreOverOneLetter(glyphs, mark2Index, i, gdef))
+                        ApplyMarkAnchor(descriptor, glyphs, mark2Index, i, markAnchor, mark2Anchor, gdef);
                     break;
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether two marks in a row belong to one letter. Over a ligature they can belong to two of the letters in it: the vowel of the lam and that of the alef in a lam-alef, each of which has its own
+        /// place on the ligature and neither of which stands on the other.
+        /// </summary>
+        private static bool AreOverOneLetter(List<PlacedGlyph> glyphs, int first, int second, GdefTable? gdef)
+        {
+            int letter = AttachedMarks.FindBase(glyphs, second, gdef);
+            return letter < 0 || ResolveLigatureComponent(glyphs[letter], glyphs[first].ClusterStart) == ResolveLigatureComponent(glyphs[letter], glyphs[second].ClusterStart);
         }
 
         /// <summary>

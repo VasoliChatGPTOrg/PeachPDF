@@ -1,5 +1,6 @@
 using PeachDrawing.Text.Unicode;
 using PeachBrackets.Css;
+using PeachBrackets.Html.Fragmentation;
 using PeachBrackets.Html.Utils;
 using System;
 using System.Collections.Generic;
@@ -26,10 +27,10 @@ namespace PeachBrackets.Html.Dom
     /// </para>
     /// <para>
     /// A plain inline box (e.g. a &lt;span&gt;/&lt;bdo&gt;/&lt;bdi&gt;) whose own <c>UnicodeBidi</c> is not
-    /// <c>normal</c> contributes a synthetic explicit push over its own text range, exactly as if a real
-    /// LRE/RLE/LRO/RLO/LRI/RLI/FSI control character opened there and a matching PDF/PDI closed it (see
-    /// <see cref="EmbeddingSpan"/>) - the CSS integration UAX#9 itself expects (CSS Writing Modes
-    /// Level 3 §5.2).
+    /// <c>normal</c> puts the control characters it is defined by around its text: an
+    /// LRE/RLE/LRO/RLO/LRI/RLI/FSI where it opens and the matching PDF/PDI where it closes (CSS Writing
+    /// Modes Level 4 §2.2, <see cref="CssUnicodeBidiMapping"/>). They belong to no text box, so nothing of
+    /// them is ever laid out, but their levels say where the text beside them stands (<see cref="SeparatorLevelsOf"/>).
     /// </para>
     /// </summary>
     internal static class CssBidiParagraphResolver
@@ -92,6 +93,12 @@ namespace PeachBrackets.Html.Dom
                 ResolveParagraph(box);
         }
 
+        /// <summary>
+        /// Resolves one of the texts of a box whose generated content holds a <c>leader()</c>, and which has no <see cref="CssBox.Text"/> for that reason. The leader sets
+        /// each of them apart from the rest of the line, so the page number of a table of contents is a paragraph of its own.
+        /// </summary>
+        public static void ResolveTextBesideLeader(CssBox box, string text) => AssignLevels(box, text, [(box, 0, text.Length)], []);
+
         // A display:contents element generates no box, so its content joins whichever paragraph its
         // parent's does once DomParser.FlattenDisplayContents splices it in - which happens after this
         // resolver runs. It is therefore transparent here, like a plain inline (CSS Display 3 §2.5: "as if
@@ -115,13 +122,13 @@ namespace PeachBrackets.Html.Dom
             box.IsRoot || box.DerivedStyle.ActualDisplay is not (Keywords.Inline or Keywords.Contents) || box is CssBoxMarker;
 
         private static bool ParticipatesInParentParagraph(CssBox box) =>
-            box.DerivedStyle.ActualDisplay is (Keywords.Inline or Keywords.Contents) && box is not (CssBoxImage or CssBoxSvg or CssBoxMarker);
+            box.DerivedStyle.ActualDisplay is (Keywords.Inline or Keywords.Contents) && box is not CssBoxMarker && !MonolithicContent.IsReplaced(box);
 
         private static void ResolveParagraph(CssBox paragraphRoot)
         {
             var text = new StringBuilder();
             var ranges = new List<(CssBox Box, int Start, int Length)>();
-            var overrides = new List<EmbeddingSpan>();
+            var placeholders = new List<(CssBox Box, int Index)>();
 
             // A paragraph root can carry its own Text directly (a ::before/::after pseudo-element's
             // generated-content box, set by CssContentEngine.ApplyContent) rather than only through a
@@ -135,33 +142,43 @@ namespace PeachBrackets.Html.Dom
                 text.Append(rootText);
             }
 
-            Flatten(paragraphRoot, text, ranges, overrides);
+            Flatten(paragraphRoot, text, ranges, placeholders);
 
-            if (text.Length == 0) return;
+            if (text.Length > 0) AssignLevels(paragraphRoot, text.ToString(), ranges, placeholders);
+        }
 
-            var paragraphText = text.ToString();
+        private static void AssignLevels(CssBox paragraphRoot, string paragraphText, List<(CssBox Box, int Start, int Length)> ranges, List<(CssBox Box, int Index)> placeholders)
+        {
             var direction = paragraphRoot.UnicodeBidi.Value == UnicodeMode.Plaintext
                 ? BaseDirection.Auto
                 : paragraphRoot.Direction.Value == DirectionMode.Rtl
                     ? BaseDirection.Rtl
                     : BaseDirection.Ltr;
 
-            // Plain ASCII in a left-to-right paragraph with no embedding or override - nearly every paragraph of an English document -
-            // has one answer, so it is written out without running the analyses (see AssignPlainAscii).
-            if (overrides.Count == 0 && direction == BaseDirection.Ltr && IsPlainAscii(paragraphText))
+            // Plain ASCII in a left-to-right paragraph with no embedding or override (their control characters are not ASCII) - nearly
+            // every paragraph of an English document - has one answer, so it is written out without running the analyses (see AssignPlainAscii).
+            if (direction == BaseDirection.Ltr && IsPlainAscii(paragraphText))
             {
                 AssignPlainAscii(paragraphText, ranges);
                 return;
             }
 
-            var result = Bidi.Analyze(paragraphText, direction, overrides);
+            var result = Bidi.Analyze(paragraphText, direction);
             var (charScripts, joiningForms, useCategories, khmerCategories) = ResolveScriptsAndJoining(paragraphText);
+            var separatorLevels = SeparatorLevelsOf(paragraphText, result.Levels, placeholders);
+
+            foreach (var (box, index) in placeholders)
+            {
+                box.PlaceholderLevel = result.Levels[index];
+                box.PlaceholderSeparatorLevel = separatorLevels is null || separatorLevels[index] == CssBox.NoSeparator ? null : separatorLevels[index];
+            }
 
             foreach (var (box, start, length) in ranges)
             {
                 var levels = new byte[length];
                 result.Levels.AsSpan(start, length).CopyTo(levels);
                 box.BidiLevels = levels;
+                box.SeparatorLevels = separatorLevels?.AsSpan(start, length).ToArray();
 
                 var scripts = new string[length];
                 Array.Copy(charScripts, start, scripts, 0, length);
@@ -185,6 +202,36 @@ namespace PeachBrackets.Html.Dom
                     box.KhmerCategories = categories;
                 }
             }
+        }
+
+        /// <summary>
+        /// For every character of a paragraph the lowest level of what stands between it and the word before it: the white space there, the edges of an isolate, and a
+        /// box that is not on the line at all (a float, an absolutely positioned one). Null for a paragraph whose characters are all of one level, which nothing can
+        /// take apart. See <see cref="CssBox.SeparatorLevels"/>.
+        /// </summary>
+        private static byte[]? SeparatorLevelsOf(string text, byte[] levels, List<(CssBox Box, int Index)> placeholders)
+        {
+            if (Array.TrueForAll(levels, level => level == levels[0])) return null;
+
+            var offTheLine = new HashSet<int>();
+            foreach (var (box, index) in placeholders)
+            {
+                if (box.IsFloated || box.IsAbsolutelyPositioned) offTheLine.Add(index);
+            }
+
+            var separators = new byte[text.Length];
+            var lowest = CssBox.NoSeparator;
+            for (var i = 0; i < text.Length; i++)
+            {
+                separators[i] = lowest;
+                if (CssUnicodeBidiMapping.IsEmbeddingControl(text[i])) continue;
+
+                lowest = HtmlUtils.IsCollapsibleWhitespace(text[i]) || CssUnicodeBidiMapping.IsIsolateControl(text[i]) || offTheLine.Contains(i)
+                    ? Math.Min(lowest, levels[i])
+                    : CssBox.NoSeparator;
+            }
+
+            return separators;
         }
 
         private static bool IsPlainAscii(string text)
@@ -222,6 +269,7 @@ namespace PeachBrackets.Html.Dom
             foreach (var (box, _, length) in ranges)
             {
                 box.BidiLevels = new byte[length];
+                box.SeparatorLevels = null;
 
                 var scripts = new string[length];
                 Array.Fill(scripts, script);
@@ -336,8 +384,7 @@ namespace PeachBrackets.Html.Dom
             return (charScripts, charJoiningForms, charUseCategories, charKhmerCategories);
         }
 
-        private static void Flatten(
-            CssBox box, StringBuilder text, List<(CssBox, int, int)> ranges, List<EmbeddingSpan> overrides)
+        private static void Flatten(CssBox box, StringBuilder text, List<(CssBox, int, int)> ranges, List<(CssBox, int)> placeholders)
         {
             // A MathML token's text held on its element (CssBox.ForeignText) is the paragraph content its text box was.
             if (box.ForeignText is { Length: > 0 } foreignText)
@@ -369,38 +416,15 @@ namespace PeachBrackets.Html.Dom
                 {
                     // unicode-bidi's embed/isolate/override act on an inline box (CSS Writing Modes 4 §2.2:
                     // "no effect on boxes that are not inline"); a display:contents element has none, so its
-                    // own unicode-bidi contributes no push. Its direction still reaches its children through
+                    // own unicode-bidi contributes nothing. Its direction still reaches its children through
                     // inheritance, which the cascade already resolved.
-                    IReadOnlyList<ExplicitPush> pushes = child.DerivedStyle.ActualDisplay == Keywords.Contents
-                        ? []
-                        : CssUnicodeBidiMapping.MapToPushes(child.UnicodeBidi.Value, child.Direction.Value);
+                    var (opening, closing) = child.DerivedStyle.ActualDisplay == Keywords.Contents
+                        ? ("", "")
+                        : CssUnicodeBidiMapping.ControlCharactersOf(CssUnicodeBidiMapping.MapToPushes(child.UnicodeBidi.Value, child.Direction.Value));
 
-                    if (pushes.Count == 0)
-                    {
-                        Flatten(child, text, ranges, overrides);
-                    }
-                    else
-                    {
-                        var start = text.Length;
-
-                        // Recorded before recursing so this box's own override(s) can be inserted here -
-                        // ahead of any overrides a nested box contributes while sharing the same Start (a
-                        // nested box with no preceding sibling text of its own) - rather than appended
-                        // after recursion returns, which would put a child's override before its
-                        // parent's for any index the two happen to share. Bidi.Analyze pushes
-                        // overrides sharing a start in list order and (deliberately) pops overrides
-                        // sharing an end in the reverse order, so outer-to-inner list order is what makes
-                        // both same-index nesting and a multi-push box's own two pushes resolve correctly.
-                        var insertAt = overrides.Count;
-                        Flatten(child, text, ranges, overrides);
-                        var length = text.Length - start;
-
-                        if (length > 0)
-                        {
-                            for (var i = 0; i < pushes.Count; i++)
-                                overrides.Insert(insertAt + i, new EmbeddingSpan(start, length, pushes[i]));
-                        }
-                    }
+                    text.Append(opening);
+                    Flatten(child, text, ranges, placeholders);
+                    text.Append(closing);
                 }
                 else
                 {
@@ -409,6 +433,7 @@ namespace PeachBrackets.Html.Dom
                     // its own, separate paragraph when the outer AssignBidiLevels walk reaches it) but
                     // still occupies a place in this paragraph's text, per UAX#9's own recommendation to
                     // treat an embedded object as one U+FFFC OBJECT REPLACEMENT CHARACTER (Bidi_Class ON).
+                    placeholders.Add((child, text.Length));
                     text.Append(ObjectReplacementCharacter);
                 }
             }

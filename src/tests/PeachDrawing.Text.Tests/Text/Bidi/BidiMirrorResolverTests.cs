@@ -42,6 +42,22 @@ namespace PeachDrawing.Text.Tests.Text.Bidi
             Assert.Equal("[a)", BidiMirrorResolver.ApplyMirroring("(a]", 1));
         }
 
+        [Theory]
+        [InlineData("cafe\u0301s", "se\u0301fac")] // a letter keeps its accent after it (UAX #9, L3), where shaping puts it on the letter
+        [InlineData("a\U0001F468\u200D\U0001F469b", "b\U0001F468\u200D\U0001F469a")] // an emoji of several characters
+        [InlineData("a\U0001F1F7\U0001F1F8b", "b\U0001F1F7\U0001F1F8a")] // a flag
+        [InlineData("(e\u0301]", "[e\u0301)")]
+        public void ApplyMirroring_OddLevel_KeepsACharacterOfSeveralCodePointsWhole(string text, string expected)
+        {
+            Assert.Equal(expected, BidiMirrorResolver.ApplyMirroring(text, 1));
+        }
+
+        [Fact]
+        public void Reverse_KeepsTheSameCharactersWhole_AndMirrorsNothing()
+        {
+            Assert.Equal("]e\u0301(", BidiMirrorResolver.Reverse("(e\u0301]"));
+        }
+
         [Fact]
         public void ApplyMirroring_EmptyString_ReturnsEmpty()
         {

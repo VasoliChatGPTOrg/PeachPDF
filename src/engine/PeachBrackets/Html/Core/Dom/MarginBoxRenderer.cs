@@ -1160,7 +1160,7 @@ namespace PeachBrackets.Html.Dom
         /// Null whenever that contract doesn't hold: no reordering happened at all (the visual string
         /// already equals <paramref name="text"/>, so there is nothing to recover), or the content mixed
         /// multiple bidi runs of different direction - a per-run reorder-and-concatenate, not a single
-        /// whole-string reversal, which <c>ReverseRunes</c> alone cannot reproduce the alignment of.
+        /// whole-string reversal, which <c>Bidi.Reverse</c> alone cannot reproduce the alignment of.
         /// </param>
         internal static string ResolveBidiText(string text, StyleDeclaration style, StyleDeclaration? pageStyle, out string? logicalText)
         {

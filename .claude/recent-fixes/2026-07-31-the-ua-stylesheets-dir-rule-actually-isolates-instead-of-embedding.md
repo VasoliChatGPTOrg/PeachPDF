@@ -2,8 +2,8 @@
 
 Closes [#554](https://github.com/jhaygood86/PeachPDF/issues/554). Files
 [#575](https://github.com/jhaygood86/PeachPDF/issues/575)/[#576](https://github.com/jhaygood86/PeachPDF/issues/576)
-for the two narrower gaps this uncovered — see
-[`.claude/accepted-gaps/synthetic-isolate-chaining-deep-nesting-edge-cases.md`](../accepted-gaps/synthetic-isolate-chaining-deep-nesting-edge-cases.md).
+for the two narrower gaps this uncovered, both closed since: see
+[2026-12-22-isolates-are-resolved-as-their-control-characters.md](2026-12-22-isolates-are-resolved-as-their-control-characters.md).
 
 ## The load-bearing idea
 

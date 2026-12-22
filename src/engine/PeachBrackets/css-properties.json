@@ -6712,11 +6712,23 @@
     },
     {
       "name": "text-anchor",
-      "comment": "CSS-OM only: the render layer does not read this property (no html or svg binding), so this entry exists to generate its CSS-OM class and carry its inheritance.",
+      "comment": "SVG 2 §11.10.2. Applied by hand in SvgTreeBuilder.ApplyCommon, like direction: only text has a place for it, and the texts in a group inherit it. An invalid value leaves the inherited one.",
       "inherited": true,
       "cssom": {"converter": "Converters.TextAnchorConverter"},
       "initialValue": "start",
-      "cssDataType": "unsupported"
+      "cssDataType": "keyword",
+      "supportedValues": [
+        "start",
+        "middle",
+        "end"
+      ],
+      "keywordComparison": "ordinal-ignore-case",
+      "svg": {
+        "propertyPath": null,
+        "inheritedFrom": "TextAnchor",
+        "invalidBehavior": "inherit",
+        "applyIn": "manual"
+      }
     },
     {
       "name": "text-justify",

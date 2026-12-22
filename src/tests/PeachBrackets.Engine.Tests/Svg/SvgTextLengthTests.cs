@@ -36,6 +36,19 @@ namespace PeachBrackets.Engine.Tests.Svg
         private static TestRecordingGraphics.PushTransformCall[] GlyphPushes(TestRecordingGraphics g) =>
             [.. g.Log.OfType<TestRecordingGraphics.PushTransformCall>().Skip(1)];
 
+        [Theory]
+        [InlineData("start", 100)]
+        [InlineData("end", 200)]
+        public void TextFromRightToLeft_HasItsGapsBetweenItsLetters(string anchor, double left)
+        {
+            // Three letters of 12 units in 100 leave two gaps of 32, and no gap outside the text.
+            var markup = $"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text x="200" y="50" font-size="20" direction="rtl" text-anchor="{anchor}" textLength="100">אבג</text></svg>""";
+            var canvas = new TestRecordingGraphics();
+            SvgRenderer.RenderInto(canvas, SvgTreeBuilder.Build(new XElementSvgSourceNode(XDocument.Parse(markup).Root!), new HtmlRenderContext { PixelsPerPoint = 1.0 }), new Rect(0, 0, 400, 100));
+
+            Assert.Equal([("ג", left), ("ב", left + 44), ("א", left + 88)], canvas.DrawStringCalls.Select(call => (call.Text, System.Math.Round(call.PaintPoint.X, 3))));
+        }
+
         [Fact]
         public void TextLength_StretchesTheRunToExactlyThatSpan()
         {

@@ -63,6 +63,8 @@ namespace PeachBrackets.Html.Paint
                 edges.Add(text.Length);
 
             var spacing = styleSource.ActualLetterSpacing;
+            // A text that is reversed only when it is shaped has its first character at the right.
+            var total = features.ReverseForDisplay ? g.MeasureString(text, font, features).Width + spacing * (edges.Count - 1) : 0;
             var previous = 0d;
             for (var i = 1; i < edges.Count; i++)
             {
@@ -75,7 +77,7 @@ namespace PeachBrackets.Html.Paint
                 if (cell.IsWhiteSpace() || IsControlOnly(cell))
                     continue;
 
-                var x = point.X + start + (width - start - markSize.Width) / 2;
+                var x = point.X + (features.ReverseForDisplay ? total - width : start) + (width - start - markSize.Width) / 2;
                 // text-shadow applies to the marks too (CSS Text Decoration 4 section 4: they are text).
                 PaintTextShadows(g, styleSource, markFont, glyph, new PaintPoint(x, y), markSize, default, null);
                 g.DrawString(glyph, markFont, color, new PaintPoint(x, y), markSize, 0, palette, null);

@@ -11,8 +11,13 @@ namespace PeachDrawing.Text.Shaping
     /// <c>GetAdvance(GlyphIndex) + XAdvanceDelta</c>.
     /// </para>
     /// <para>
-    /// A ligature is one glyph whose cluster covers the whole matched span of the text. A glyph that a multiple substitution
-    /// adds after the first output of its source has a cluster of zero length, anchored at the end of that source.
+    /// A ligature is one glyph whose cluster covers the whole matched span of the text. A mark that stands within that span and is
+    /// drawn with a glyph of its own has a cluster of zero length at its place in the text. So has a glyph that a multiple
+    /// substitution adds after the first output of its source, anchored at the end of that source. No character of the text is in
+    /// the clusters of two glyphs.
+    /// </para>
+    /// <para>
+    /// The marks of a letter come in the order that the font's rules expect, which is not always the order the text has them in.
     /// </para>
     /// <para>
     /// Two glyphs are equal when all their values are, except that the component list of a ligature is compared by reference, so

@@ -179,6 +179,7 @@ namespace PeachBrackets.Svg
             string Direction,
             WritingMode WritingMode,
             TextOrientation TextOrientation,
+            SvgTextAnchor TextAnchor,
             SvgPaint ContextFill,
             SvgPaint ContextStroke,
             bool Visible,
@@ -202,6 +203,7 @@ namespace PeachBrackets.Svg
                 Direction: "ltr",
                 WritingMode: WritingMode.HorizontalTb,
                 TextOrientation: TextOrientation.Mixed,
+                TextAnchor: SvgTextAnchor.Start,
                 ContextFill: SvgPaint.None,
                 ContextStroke: SvgPaint.None,
                 Visible: true,
@@ -1647,6 +1649,15 @@ namespace PeachBrackets.Svg
                 : directionAttr.Trim().Equals("ltr", StringComparison.OrdinalIgnoreCase) ? "ltr"
                 : inherited.Direction;
 
+            // text-anchor is inherited as well: a chart states it once for the group its labels are in, and every line of a centered label is a tspan of its own.
+            var textAnchor = DeclaredOrInitial(node, "text-anchor")?.Trim().ToLowerInvariant() switch
+            {
+                "start" => SvgTextAnchor.Start,
+                "middle" => SvgTextAnchor.Middle,
+                "end" => SvgTextAnchor.End,
+                _ => inherited.TextAnchor,
+            };
+
             // writing-mode/text-orientation are real inherited CSS properties too, carried the same way
             // direction is - resolved once here and stored only on the SvgTextElement that actually
             // consumes them (BuildTextRun), not on every SvgElement, since only text has a pen model to
@@ -1712,6 +1723,7 @@ namespace PeachBrackets.Svg
                 direction,
                 writingMode,
                 textOrientation,
+                textAnchor,
                 inherited.ContextFill,
                 inherited.ContextStroke,
                 element.Visible,
@@ -2046,7 +2058,7 @@ namespace PeachBrackets.Svg
         // The SVG properties that are inherited (css-properties.json, "inherited": true, beside the HTML ones in CssDefaults.InheritedProperties).
         private static readonly HashSet<string> InheritedSvgProperties = [with(StringComparer.OrdinalIgnoreCase),
             "fill", "stroke", "stroke-width", "stroke-miterlimit", "stroke-dashoffset", "stroke-dasharray", "fill-rule", "fill-opacity",
-            "stroke-opacity", "stroke-linecap", "stroke-linejoin", "color",
+            "stroke-opacity", "stroke-linecap", "stroke-linejoin", "color", "text-anchor",
         ];
 
         private static bool IsInheritedProperty(string name) => InheritedSvgProperties.Contains(name) || CssDefaults.InheritedProperties.Contains(name);
@@ -2827,13 +2839,7 @@ namespace PeachBrackets.Svg
 
             var resolved = ApplyCommon(run, node, inherited);
 
-            run.TextAnchor = ResolveStyledAttr(node, "text-anchor")?.Trim().ToLowerInvariant() switch
-            {
-                "middle" => SvgTextAnchor.Middle,
-                "end" => SvgTextAnchor.End,
-                _ => SvgTextAnchor.Start,
-            };
-
+            run.TextAnchor = resolved.TextAnchor;
             run.Direction = resolved.Direction;
             run.WritingMode = resolved.WritingMode;
             run.TextOrientation = resolved.TextOrientation;
@@ -2953,9 +2959,7 @@ namespace PeachBrackets.Svg
                 if (content.IsText)
                 {
                     var transformed = ApplyTextTransform(content.Text ?? "", runFont.TextTransform, state, runFont.Language);
-                    var text = state.Collapse(transformed, runFont.PreservedTabSpaces, KeepsLineBreaks(runFont.WhiteSpace));
-                    if (text.Length > 0)
-                        run.Content.Add(new SvgTextFragment { Text = text });
+                    state.Add(run, transformed, runFont.PreservedTabSpaces, KeepsLineBreaks(runFont.WhiteSpace));
                     continue;
                 }
 
@@ -2995,9 +2999,7 @@ namespace PeachBrackets.Svg
                             trefRun.Content.Clear();
                             var trefFont = ComputeFontContext(child, childFontContext);
                             var transformed = ApplyTextTransform(target.GetTextContent(), trefFont.TextTransform, state, trefFont.Language);
-                            var text = state.Collapse(transformed, trefFont.PreservedTabSpaces, KeepsLineBreaks(trefFont.WhiteSpace));
-                            if (text.Length > 0)
-                                trefRun.Content.Add(new SvgTextFragment { Text = text });
+                            state.Add(trefRun, transformed, trefFont.PreservedTabSpaces, KeepsLineBreaks(trefFont.WhiteSpace));
                         }
                         trefRun.ParentRun = run;
                         run.Content.Add(new SvgTextSpan { Run = trefRun });
@@ -3039,6 +3041,9 @@ namespace PeachBrackets.Svg
                     }
                 }
             }
+
+            if (node.Name == "text")
+                state.TrimEnd();
 
             return run;
         }
@@ -3124,17 +3129,21 @@ namespace PeachBrackets.Svg
         /// SVG's default (<c>xml:space="default"</c>) whitespace collapsing (SVG 1.1 §10.15), applied
         /// across a whole <c>&lt;text&gt;</c> subtree as one unit rather than per run: one instance is
         /// created per top-level <c>&lt;text&gt;</c> and threaded through every descendant run's build, so
-        /// a run of whitespace spanning a run boundary collapses to a single space (kept on the following
-        /// run's leading edge) and only the whole subtree's leading/trailing whitespace is trimmed.
+        /// a run of whitespace spanning a run boundary collapses to a single space and only the whole subtree's
+        /// leading/trailing whitespace is trimmed. The space stays in the run the whitespace begins in, as a space after another one is
+        /// the one that goes (CSS Text 3 §4.1.1): in the run that follows it would be the character that takes the first
+        /// position of an <c>x</c> list, and every line of a text made of <c>&lt;tspan x=…&gt;</c> lines would begin with it.
         /// </summary>
         private sealed class TextWhitespaceState
         {
             private bool _atStart = true;      // still trimming the whole subtree's leading whitespace
-            private bool _pendingSpace;        // a whitespace run has ended; emit one space before the next glyph
+
+            /// <summary>The fragment that ends with a collapsed space no character has followed yet, and the run it is in. More whitespace adds nothing to it, and at the end of the text it goes.</summary>
+            private (SvgTextElement Run, SvgTextFragment Fragment)? _openSpace;
 
             /// <summary>Cross-run <c>text-transform: capitalize</c> word-start tracking (see
             /// <see cref="ApplyTextTransform"/>) - shared across the whole subtree the same way
-            /// whitespace-collapsing state is, independent of <see cref="_atStart"/>/<see cref="_pendingSpace"/>
+            /// whitespace-collapsing state is, independent of <see cref="_atStart"/>/<see cref="_openSpace"/>
             /// since it must reflect real whitespace seen so far even for a run that doesn't itself use
             /// <c>capitalize</c>.</summary>
             public bool CapitalizeAtWordStart = true;
@@ -3148,15 +3157,37 @@ namespace PeachBrackets.Svg
             private bool _afterBreak;          // a preserved line break was just emitted (pre-line): spaces after it are removed
 
             /// <summary>
-            /// Collapses one text fragment, advancing the shared cross-run state. <paramref name="keepLineBreaks"/> is set for the <c>white-space</c> values
-            /// that keep segment breaks (<c>pre</c>, <c>pre-wrap</c>, <c>pre-line</c>, <c>break-spaces</c>); it has an effect only in wrapped text.
+            /// Collapses one stretch of text, advancing the shared cross-run state, and adds what is left of it to <paramref name="run"/>. <paramref name="keepLineBreaks"/> is set for the
+            /// <c>white-space</c> values that keep segment breaks (<c>pre</c>, <c>pre-wrap</c>, <c>pre-line</c>, <c>break-spaces</c>); it has an effect only in wrapped text.
             /// </summary>
-            public string Collapse(string raw, int preservedTabSpaces = 0, bool keepLineBreaks = false)
+            public void Add(SvgTextElement run, string raw, int preservedTabSpaces, bool keepLineBreaks)
             {
-                if (string.IsNullOrEmpty(raw))
-                    return "";
+                var text = Collapse(raw, preservedTabSpaces, keepLineBreaks && Wrapped, out var endsWithOpenSpace);
+                if (text.Length == 0)
+                    return;
 
-                keepLineBreaks &= Wrapped;
+                var fragment = new SvgTextFragment { Text = text };
+                run.Content.Add(fragment);
+                if (endsWithOpenSpace)
+                    _openSpace = (run, fragment);
+            }
+
+            /// <summary>Removes a collapsed space that nothing has followed: at the end of the text, or before a kept line break.</summary>
+            public void TrimEnd()
+            {
+                if (_openSpace is { } open && open.Fragment.Text.EndsWith(' '))
+                {
+                    open.Fragment.Text = open.Fragment.Text[..^1];
+                    if (open.Fragment.Text.Length == 0)
+                        open.Run.Content.Remove(open.Fragment);
+                }
+
+                _openSpace = null;
+            }
+
+            private string Collapse(string raw, int preservedTabSpaces, bool keepLineBreaks, out bool endsWithOpenSpace)
+            {
+                endsWithOpenSpace = false;
                 var sb = new StringBuilder(raw.Length);
 
                 if (preservedTabSpaces > 0)
@@ -3180,12 +3211,13 @@ namespace PeachBrackets.Svg
                     if (sb.Length > 0)
                     {
                         _atStart = false;
-                        _pendingSpace = false;
+                        _openSpace = null;
                     }
 
                     return sb.ToString();
                 }
 
+                var pendingSpace = false;
                 for (var i = 0; i < raw.Length; i++)
                 {
                     var ch = raw[i];
@@ -3196,8 +3228,9 @@ namespace PeachBrackets.Svg
                         if (ch == '\r' && i + 1 < raw.Length && raw[i + 1] == '\n')
                             continue;
 
+                        TrimEnd();
                         sb.Append('\n');
-                        _pendingSpace = false;
+                        pendingSpace = false;
                         _afterBreak = true;
                         _atStart = false;
                         continue;
@@ -3205,20 +3238,27 @@ namespace PeachBrackets.Svg
 
                     if (char.IsWhiteSpace(ch))
                     {
-                        if (!_atStart && !_afterBreak)
-                            _pendingSpace = true;
+                        if (!_atStart && !_afterBreak && _openSpace is null)
+                            pendingSpace = true;
                         continue;
                     }
 
-                    if (_pendingSpace)
+                    if (pendingSpace)
                     {
                         sb.Append(' ');
-                        _pendingSpace = false;
+                        pendingSpace = false;
                     }
 
                     sb.Append(ch);
                     _atStart = false;
                     _afterBreak = false;
+                    _openSpace = null;
+                }
+
+                if (pendingSpace)
+                {
+                    sb.Append(' ');
+                    endsWithOpenSpace = true;
                 }
 
                 return sb.ToString();
@@ -3228,13 +3268,13 @@ namespace PeachBrackets.Svg
             /// (see the <c>&lt;tref&gt;</c> case in <see cref="BuildTextRun"/>, where any content nodes the
             /// tref element itself carries are invalid per SVG's content model and thrown away) can be
             /// undone rather than leaking into whatever text follows in the same subtree.</summary>
-            public (bool AtStart, bool PendingSpace, bool CapitalizeAtWordStart, bool AfterBreak) Snapshot() =>
-                (_atStart, _pendingSpace, CapitalizeAtWordStart, _afterBreak);
+            public (bool AtStart, (SvgTextElement Run, SvgTextFragment Fragment)? OpenSpace, bool CapitalizeAtWordStart, bool AfterBreak) Snapshot() =>
+                (_atStart, _openSpace, CapitalizeAtWordStart, _afterBreak);
 
-            public void Restore((bool AtStart, bool PendingSpace, bool CapitalizeAtWordStart, bool AfterBreak) snapshot)
+            public void Restore((bool AtStart, (SvgTextElement Run, SvgTextFragment Fragment)? OpenSpace, bool CapitalizeAtWordStart, bool AfterBreak) snapshot)
             {
                 _atStart = snapshot.AtStart;
-                _pendingSpace = snapshot.PendingSpace;
+                _openSpace = snapshot.OpenSpace;
                 CapitalizeAtWordStart = snapshot.CapitalizeAtWordStart;
                 _afterBreak = snapshot.AfterBreak;
             }

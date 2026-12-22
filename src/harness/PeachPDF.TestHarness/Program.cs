@@ -14181,15 +14181,15 @@ var svgArabicDevanagariHtml =
 
     "<rect class=\"box\" x=\"10\" y=\"10\" width=\"680\" height=\"90\"/>" +
     "<text class=\"label\" x=\"20\" y=\"30\">Positional joining forms (Beh-Yeh-Teh, direction=\"rtl\")</text>" +
-    "<text class=\"naskh\" x=\"670\" y=\"75\" direction=\"rtl\" text-anchor=\"end\">بيت</text>" +
+    "<text class=\"naskh\" x=\"670\" y=\"75\" direction=\"rtl\">بيت</text>" +
 
     "<rect class=\"box\" x=\"10\" y=\"110\" width=\"680\" height=\"90\"/>" +
     "<text class=\"label\" x=\"20\" y=\"130\">Lam-alef ligature (rlig), direction=\"rtl\"</text>" +
-    "<text class=\"naskh\" x=\"670\" y=\"180\" direction=\"rtl\" text-anchor=\"end\">لا</text>" +
+    "<text class=\"naskh\" x=\"670\" y=\"180\" direction=\"rtl\">لا</text>" +
 
     "<rect class=\"box\" x=\"10\" y=\"210\" width=\"680\" height=\"110\"/>" +
     "<text class=\"label\" x=\"20\" y=\"230\">GPOS cursive attachment (Aref Ruqaa), direction=\"rtl\"</text>" +
-    "<text class=\"ruqaa\" x=\"670\" y=\"295\" direction=\"rtl\" text-anchor=\"end\">بيتالف</text>" +
+    "<text class=\"ruqaa\" x=\"670\" y=\"295\" direction=\"rtl\">بيتالف</text>" +
 
     "<rect class=\"box\" x=\"10\" y=\"330\" width=\"680\" height=\"90\"/>" +
     "<text class=\"label\" x=\"20\" y=\"350\">Devanagari pre-base matra / conjunct / reph reordering</text>" +

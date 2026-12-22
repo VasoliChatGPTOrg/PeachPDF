@@ -321,16 +321,17 @@ namespace PeachBrackets.Html.TextGeometry
             var visual = word.FirstLineText ?? word.Text!;
             var rtl = (word.BidiLevel & 1) == 1;
 
-            // A right-to-left word is stored in visual order, with paired punctuation mirrored; the source it came from is the logical text.
+            // A right-to-left word is stored in visual order, with paired punctuation mirrored, and the source it came from is the logical text - unless only its glyphs are reversed.
+            var isInReadingOrder = word is CssRectWord { DisplayOrderReversed: true };
             var logical = word.FirstLineText is null && word is CssRectWord rectWord && rectWord.PreMirrorText.Length == visual.Length
                 ? rectWord.PreMirrorText
-                : rtl ? ReverseRunes(visual) : visual;
+                : rtl && !isInReadingOrder ? Bidi.Reverse(visual) : visual;
 
             var font = CssBox.ResolveWordFont(word, styleSource);
             var left = frame.X(rect.Left);
             var width = rect.Width / frame.Ppp;
             var spacing = styleSource.ActualLetterSpacing / frame.Ppp;
-            var xs = Place(visual, logical, rtl, font, styleSource.ResolveWordShapingFeatures(word), left, width, spacing, out var boundaries);
+            var xs = Place(visual, logical, rtl, isInReadingOrder, font, styleSource.ResolveWordShapingFeatures(word), left, width, spacing, out var boundaries);
 
             // DrawString anchors at the top of the font and the baseline lies the font's ascent below it, shifted by what lines a differently
             // sized fragment up with its neighbours and by a synthesized sub- or superscript.
@@ -349,10 +350,11 @@ namespace PeachBrackets.Html.TextGeometry
         /// <summary>
         /// The x of the edge before each UTF-16 index of <paramref name="logical"/> and after its last (<c>length + 1</c> values), with the indices
         /// that are grapheme boundaries. The glyphs of <paramref name="visual"/> are shaped for their advances, which are scaled to fill
-        /// <paramref name="width"/> exactly (absorbing what shaping alone does not know: justification, rounding).
+        /// <paramref name="width"/> exactly (absorbing what shaping alone does not know: justification, rounding). A right-to-left word whose
+        /// <paramref name="visual"/> text is in reading order (<paramref name="isInReadingOrder"/>) begins at the right edge.
         /// </summary>
         private static double[] Place(
-            string visual, string logical, bool rtl, Font font, ShapeSettings features, double left, double width, double spacing, out int[] boundaries)
+            string visual, string logical, bool rtl, bool isInReadingOrder, Font font, ShapeSettings features, double left, double width, double spacing, out int[] boundaries)
         {
             var length = logical.Length;
             boundaries = Segmenter.FindGraphemeBoundaries(logical);
@@ -419,7 +421,7 @@ namespace PeachBrackets.Html.TextGeometry
 
                 var isBoundary = j == 0 || (boundaryIndex < boundaries.Length && boundaries[boundaryIndex] == j);
                 if (isBoundary)
-                    snapped = left + (rtl ? cumulative[length - j] : cumulative[j]);
+                    snapped = left + (!rtl ? cumulative[j] : isInReadingOrder ? cumulative[length] - cumulative[j] : cumulative[length - j]);
 
                 xs[j] = snapped;
             }
@@ -444,22 +446,6 @@ namespace PeachBrackets.Html.TextGeometry
             }
 
             return true;
-        }
-
-        private static string ReverseRunes(string text)
-        {
-            var builder = new StringBuilder(text.Length);
-            for (var i = text.Length; i > 0;)
-            {
-                var start = i - 1;
-                if (start > 0 && char.IsLowSurrogate(text[start]) && char.IsHighSurrogate(text[start - 1]))
-                    start--;
-
-                builder.Append(text, start, i - start);
-                i = start;
-            }
-
-            return builder.ToString();
         }
     }
 }

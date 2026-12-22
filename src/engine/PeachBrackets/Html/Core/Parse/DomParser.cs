@@ -5103,6 +5103,7 @@ namespace PeachBrackets.Html.Parse
             if (count == 0) return false;
 
             box.BidiLevels = box.BidiLevels?[count..];
+            box.SeparatorLevels = box.SeparatorLevels?[count..];
             box.CharScripts = box.CharScripts?[count..];
             box.JoiningForms = box.JoiningForms?[count..];
             box.UseCategories = box.UseCategories?[count..];

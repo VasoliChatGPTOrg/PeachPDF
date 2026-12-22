@@ -473,12 +473,10 @@ namespace PeachBrackets.Html.Dom
         /// call site that shapes one specific word's own text needs this instead of the plain box-level
         /// property. A no-op (returns the unmodified box-level value) for the overwhelming common case
         /// of a word with none of the four - only evaluates <see cref="ActualTextShapingFeatures"/>
-        /// once either way, so this costs nothing beyond the existing cached-property read. When the
-        /// word also carries joining forms, this also copies
-        /// its own <see cref="CssRectWord.DisplayOrderReversed"/> into <see cref="ShapeSettings.ReverseForDisplay"/>
-        /// - see that property's remarks for why an Arabic-family joining word needs shaping told to
-        /// reverse its own output instead of being handed already-reversed text the way every other RTL
-        /// word is. Always false at measurement time (bidi placement, which is what sets
+        /// once either way, so this costs nothing beyond the existing cached-property read. This also copies
+        /// the word's own <see cref="CssRectWord.DisplayOrderReversed"/> into <see cref="ShapeSettings.ReverseForDisplay"/>
+        /// - see <see cref="CssRectWord.IsShapedInReadingOrder"/> for why a word in a right-to-left script needs shaping told to
+        /// reverse its own output instead of being handed already-reversed text. Always false at measurement time (bidi placement, which is what sets
         /// <see cref="CssRectWord.DisplayOrderReversed"/>, hasn't run yet), which is correct - a shaped
         /// run's total advance is order-independent, so measurement never needs the reversal.
         /// </summary>
@@ -492,7 +490,7 @@ namespace PeachBrackets.Html.Dom
                     EffectiveUseCategories: var useCategories,
                     EffectiveKhmerCategories: var khmerCategories,
                 } rectWord
-                || (scriptTag is null && joiningForms is null && useCategories is null && khmerCategories is null))
+                || (scriptTag is null && joiningForms is null && useCategories is null && khmerCategories is null && !rectWord.DisplayOrderReversed))
             {
                 return features;
             }
@@ -513,7 +511,7 @@ namespace PeachBrackets.Html.Dom
                 JoiningForms = joiningForms,
                 UseCategories = joiningForms is null ? useCategories : null,
                 KhmerCategories = joiningForms is null && useCategories is null ? khmerCategories : null,
-                ReverseForDisplay = joiningForms is not null && rectWord.DisplayOrderReversed,
+                ReverseForDisplay = rectWord.DisplayOrderReversed,
             };
         }
 

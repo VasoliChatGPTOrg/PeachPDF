@@ -37,6 +37,14 @@ public class AccessibilityTreeTests
         Assert.True(link.IsFocusable);
     }
 
+    [Theory]
+    [InlineData("<h1 dir='rtl'>\u05E9\u05DC\u05D5\u05DD (\u05E2\u05D5\u05DC\u05DD)</h1>", "\u05E9\u05DC\u05D5\u05DD (\u05E2\u05D5\u05DC\u05DD)")]
+    [InlineData("<h1><bdo dir='rtl'>(turned) round</bdo></h1>", "(turned) round")] // a word an override turns round is stored as it is drawn
+    public async Task ANameIsReadInTheOrderOfTheText_WhicheverWayTheTextIsDisplayed(string heading, string name)
+    {
+        Assert.Equal(name, Only(await TreeAsync(heading), AccessibilityRole.Heading).Name);
+    }
+
     [Fact]
     public async Task ElementsThatMeanNothingToAReaderAreLeftOutButTheirContentIsNot()
     {

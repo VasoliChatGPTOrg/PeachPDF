@@ -1400,6 +1400,13 @@ namespace PeachBrackets.Html.Dom
             var pendingWordSeparator = false;
             CssBox? pendingWordSeparatorStyle = null;
 
+            // The box whose space stands before a word when the word before it does not carry one: the word's own, whose text begins with it, or one that holds nothing else.
+            // There is none before the word that opens a column, where the space was removed (css-text-3 phase II).
+            CssBox? BoxOfSpaceBefore(int index) =>
+                pendingWordSeparator || line.Words.TrueForAll(static w => w.IsLineBreak) ? null
+                : words[index].HasSpaceBefore ? words[index].FirstLineStyle ?? words[index].OwnerBox
+                : inlineEvents.SeparatorBefore(index);
+
             for (var i = 0; i < words.Count; i++)
             {
                 currentWordIndex = i;
@@ -1467,9 +1474,11 @@ namespace PeachBrackets.Html.Dom
                 // An inline box that opens at this word reserves its inline-start margin, border and padding before it, and one that
                 // closes at it reserves the inline-end ones after (CSS 2.1 section 8.1; the horizontal FlowBox's leftSpacing/rightSpacing).
                 // Both belong to the word's fit: a box's edge is never stranded at the end of a column away from its content.
+                // The space after the word is not part of it: at the end of a column it is removed.
                 var (openSpacing, closeSpacing) = InlineSpacingAt(i);
+                var spaceBefore = BoxOfSpaceBefore(i) is { } spaceBox ? spaceBox.ActualWordSpacing + spaceBox.ActualLetterSpacing : 0;
                 var wordDoesNotFit = permitsOverflowWrap
-                    && inlineOffset + openSpacing + wordAdvance + closeSpacing > effectiveWrapLimit + LineFitTolerance;
+                    && inlineOffset + spaceBefore + openSpacing + naturalWidth + closeSpacing > effectiveWrapLimit + LineFitTolerance;
 
                 // hyphens:auto/manual: before giving up and wrapping the whole word, see if a cached
                 // candidate break point (from CssBox.ParseToWords - either an explicit soft hyphen or an
@@ -1482,8 +1491,8 @@ namespace PeachBrackets.Html.Dom
                 if (wordDoesNotFit && !word.SuppressWrapBefore &&
                     word.HyphenationCandidates is { Count: > 0 } &&
                     IsWithinHyphenateLimitLines(blockBox, consecutiveHyphenatedColumns) &&
-                    IsWithinHyphenateLimitZone(blockBox, effectiveWrapLimit - inlineOffset - openSpacing, effectiveWrapLimit) &&
-                    TryHyphenateWord(g, word.OwnerBox, word, effectiveWrapLimit - inlineOffset - openSpacing, out var prefixWord, out var suffixWord))
+                    IsWithinHyphenateLimitZone(blockBox, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, effectiveWrapLimit) &&
+                    TryHyphenateWord(g, word.OwnerBox, word, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, out var prefixWord, out var suffixWord))
                 {
                     // Splices into both the owning box's own word list (the real source of truth
                     // TryRestoreHyphenationSplit later reads) and this method's own locally-flattened list,
@@ -1500,12 +1509,7 @@ namespace PeachBrackets.Html.Dom
                     words.Insert(i + 1, suffixWord!);
                     ShiftFloatsAfter(i);
 
-                    // TryHyphenateWord never sets this - without it, ApplyVerticalBidiReordering would
-                    // treat a hyphenated fragment as base-level LTR regardless of its true embedding level.
-                    prefixWord!.BidiLevel = word.BidiLevel;
-                    suffixWord!.BidiLevel = word.BidiLevel;
-
-                    word = prefixWord;
+                    word = prefixWord!;
                     (naturalWidth, naturalHeight) = NaturalWordSize(g, word);
                     wordRectInline = naturalWidth;
                     wordAdvance = naturalWidth + word.ActualWordSpacing;
@@ -1517,7 +1521,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 if (wordDoesNotFit && (inlineOffset <= columnStartInset || !hasOrdinaryWrapBefore) &&
-                    TryOverflowWrapWord(g, word, effectiveWrapLimit - inlineOffset - openSpacing, out var overflowPrefix,
+                    TryOverflowWrapWord(g, word, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, out var overflowPrefix,
                         out var overflowSuffix))
                 {
                     ReplaceCollectedWordWithOverflowWrapSplit(words, i, word, overflowPrefix!, overflowSuffix!);
@@ -1557,7 +1561,7 @@ namespace PeachBrackets.Html.Dom
                         runExtent += runWidth + runWord.ActualWordSpacing;
                     }
 
-                    wrapsWholeNoWrapRun = inlineOffset + runExtent > effectiveWrapLimit + LineFitTolerance;
+                    wrapsWholeNoWrapRun = inlineOffset + spaceBefore + runExtent > effectiveWrapLimit + LineFitTolerance;
                 }
 
                 // A fragment split from what was one word - a per-codepoint-font run, or a
@@ -1587,7 +1591,9 @@ namespace PeachBrackets.Html.Dom
                     (openSpacing, closeSpacing) = InlineSpacingAt(i);
                 }
 
-                // The boxes opening here begin on this column, after the room their inline-start side takes.
+                // The boxes opening here begin on this column, after the space before them and the room their inline-start side takes.
+                var separatorBox = BoxOfSpaceBefore(i);
+                if (separatorBox is not null) inlineOffset += separatorBox.ActualWordSpacing + separatorBox.ActualLetterSpacing;
                 inlineOffset += openSpacing;
                 foreach (var opening in inlineEvents.OpeningAt(i)) opening.FirstHostingLineBox = line;
 
@@ -1598,18 +1604,17 @@ namespace PeachBrackets.Html.Dom
                 word.Height = physical.Height;
 
                 // The vertical counterpart of FlowBox's own assignment - see
-                // CssRect.PrecededByWordSeparator. This flow walks one flat word list rather than
-                // recursing through inline boxes, so it never adds a whitespace-only box's own advance
-                // and the two word-level sources are all there is. Like FlowBox, never for the word
+                // CssRect.PrecededByWordSeparator. Like FlowBox, never for the word
                 // that opens a column: the space in front of it was removed (css-text-3 phase II), and
                 // the separator still pending from the column before is not between two words of this one.
                 var wordOpensTheLine = line.Words.TrueForAll(w => w.IsLineBreak);
-                word.PrecededByWordSeparator = !wordOpensTheLine && (pendingWordSeparator || word.HasSpaceBefore);
-                word.WordSeparatorStyle = !word.PrecededByWordSeparator ? null
-                    : pendingWordSeparator ? pendingWordSeparatorStyle
-                    : word.FirstLineStyle ?? word.OwnerBox;
+                word.PrecededByWordSeparator = separatorBox is not null || (!wordOpensTheLine && pendingWordSeparator);
+                word.WordSeparatorStyle = !word.PrecededByWordSeparator ? null : separatorBox ?? pendingWordSeparatorStyle;
                 pendingWordSeparator = word.HasSpaceAfter;
                 pendingWordSeparatorStyle = word.FirstLineStyle ?? word.OwnerBox;
+
+                if (wordOpensTheLine) line.VerticalStartRoom = openSpacing;
+                line.VerticalEndRoom = closeSpacing;
 
                 line.ReportExistanceOf(word);
                 (trailingRegionalIndicatorCount, trailingGraphemeContext) = UpdateTrailingTextState(
@@ -2142,11 +2147,14 @@ namespace PeachBrackets.Html.Dom
         /// per character is not this measurement's own <c>Size.Width</c> (see <see cref="NaturalWordSize"/>'s
         /// remarks for why) - each yielded <c>Size</c> is used only for the glyph's cross-axis
         /// (column-thickness) centering, which legitimately does vary per character.
+        /// The characters come in the order they are stacked in from the top: the last one of the text first where <paramref name="features"/> say that it runs right to left
+        /// (<see cref="ShapeSettings.ReverseForDisplay"/>).
         /// </summary>
         internal static IEnumerable<(string Text, Rune Rune, Size Size)> MeasureUprightRunCharacters(
             Canvas g, string text, Font font, ShapeSettings? features)
         {
-            foreach (var character in UprightRunCharacters(text))
+            var characters = UprightRunCharacters(text);
+            foreach (var character in features?.ReverseForDisplay == true ? characters.Reverse() : characters)
                 yield return (character, Rune.GetRuneAt(character, 0), g.MeasureString(character, font, features));
         }
 
@@ -2236,6 +2244,14 @@ namespace PeachBrackets.Html.Dom
                     continue;
                 }
 
+                // An inline box that holds nothing but white space ("<b>a</b> <i>b</i>") puts no word in the stream, and neither word beside it carries the space.
+                if (inlineEvents is not null && child.IsInline && child.Boxes.Count == 0 && child.Words.Count == 0 && child.Text is { Length: > 0 } space && string.IsNullOrWhiteSpace(space))
+                {
+                    await child.MeasureWordsSize(g);
+                    inlineEvents.SetSeparator(words.Count, child);
+                    continue;
+                }
+
                 // An atomic inline-level box is one unbreakable item of the column, laid out on its own - not a run of
                 // words to flow along with the text around it (css-display-3 section 2.3).
                 if (inlineEvents is not null && IsAtomicInlineLevel(child))
@@ -2275,6 +2291,9 @@ namespace PeachBrackets.Html.Dom
             /// <summary>Room an empty inline box (one with no word) takes before the word that follows it, keyed by that word.</summary>
             private readonly Dictionary<int, double> _empty = [];
 
+            /// <summary>The inline boxes that hold nothing but the space between two words, keyed by the word that follows it.</summary>
+            private readonly Dictionary<int, CssBox> _separators = [];
+
             public void Open(int wordIndex, CssBox box) => Add(_opens, wordIndex, box);
 
             public void Close(int wordIndex, CssBox box) => Add(_closes, wordIndex, box);
@@ -2288,6 +2307,10 @@ namespace PeachBrackets.Html.Dom
 
             public double EmptySpacingBefore(int wordIndex) => _empty.GetValueOrDefault(wordIndex);
 
+            public void SetSeparator(int beforeWordIndex, CssBox box) => _separators.TryAdd(beforeWordIndex, box);
+
+            public CssBox? SeparatorBefore(int wordIndex) => _separators.GetValueOrDefault(wordIndex);
+
             /// <summary>
             /// The word at <paramref name="index"/> was split in two (hyphenation, overflow-wrap): the boxes that opened at
             /// it still open at the first half, the ones that closed at it close at the second, and every later word moved up one.
@@ -2297,6 +2320,7 @@ namespace PeachBrackets.Html.Dom
                 ShiftAfter(_opens, index);
                 ShiftAfter(_closes, index);
                 ShiftAfter(_empty, index);
+                ShiftAfter(_separators, index);
 
                 if (_closes.Remove(index, out var closing)) _closes[index + 1] = closing;
             }
@@ -5547,6 +5571,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static async ValueTask FlowInlineFlexChild(Canvas g, CssBox b, CssLineBoxCoordinates coordinates)
         {
+            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !IsAtLineStart(coordinates);
+
             // coordinates.CurrentX is already past the left margin+border+padding (leftSpacing was added
             // by the caller), so Location.X sits at the border-left edge (after margin).
             // The line holds the box's margin box (CSS 2.1 §10.8.1): it starts below the box's top margin (a negative one is not modelled here).
@@ -5826,6 +5852,7 @@ namespace PeachBrackets.Html.Dom
             // A speculative wrap may have rejected this box earlier in the same layout generation.
             // Reaching real placement is the authoritative point at which it becomes fragment-visible.
             b.AllowFragmentEmissionForCurrentLayout();
+            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !IsAtLineStart(coordinates);
             await PrepareAtomicBlockContentChild(g, b, coordinates, resolvedInlineBlockWidth);
             b.ActualBottom = b.Location.Y;
             b.FirstHostingLineBox = coordinates.Line;
@@ -6875,8 +6902,9 @@ namespace PeachBrackets.Html.Dom
 
             if (HasBlockLevelDescendant(child) || (CountForcedLineBreaks(child) is > 0 and var forcedBreaks && FitsTheFragmentainer(child, forcedBreaks, blockTop))) return true;
 
-            // Content aligned within the box, or flowing right to left, is placed against the box's own edges, which the lines of its parent do not know.
-            if (child.Boxes.Count > 0 && (AlignsItsOwnLines(child) || child.Boxes.Any(static b => b is CssBoxMath))) return true;
+            // Content aligned within the box, or flowing right to left, is placed against the box's own edges, which the lines of its parent do not know. And in text of
+            // both directions the box is one character of the paragraph around it (UAX#9 section 3.3.2), so its words are put in order among themselves.
+            if (child.Boxes.Count > 0 && (AlignsItsOwnLines(child) || child.PlaceholderLevel > 0 || HoldsRightToLeftText(child) || child.Boxes.Any(static b => b is CssBoxMath))) return true;
 
             var available = PageAwareWidthBasis(child.ContainingBlock, blockTop);
 
@@ -6906,6 +6934,18 @@ namespace PeachBrackets.Html.Dom
         private static bool AlignsItsOwnLines(CssBox box) =>
             box.Direction.Value == DirectionMode.Rtl
             || box.ActualTextAlignAll is HorizontalAlignment.Right or HorizontalAlignment.Center or HorizontalAlignment.Justify or HorizontalAlignment.End;
+
+        /// <summary>Whether the inline content of <paramref name="box"/>, down to the atomic inlines in it, has a character that is not of plain left-to-right text.</summary>
+        private static bool HoldsRightToLeftText(CssBox box)
+        {
+            foreach (var child in box.Boxes)
+            {
+                if (child.BidiLevels is { } levels && Array.Exists(levels, static level => level != 0)) return true;
+                if (!DomUtils.IsAtomicInline(child) && HoldsRightToLeftText(child)) return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// How many forced line breaks (<c>&lt;br&gt;</c>, or a newline a <c>white-space</c> value preserves) <paramref name="box"/> holds in its own inline content. Any makes
@@ -9523,12 +9563,15 @@ namespace PeachBrackets.Html.Dom
                 var suffixText = text[breakAt..];
                 prefix = new CssRectWord(b, prefixText, word.HasSpaceBefore, false)
                 {
+                    BidiLevel = word.BidiLevel,
+                    SeparatorLevel = word.SeparatorLevel,
                     Width = prefixWidth,
                     Height = b.ActualFont.Height,
                     UnicodeBreakBefore = word.UnicodeBreakBefore
                 };
                 suffix = new CssRectWord(b, suffixText, false, word.HasSpaceAfter)
                 {
+                    BidiLevel = word.BidiLevel,
                     Width = g.MeasureString(suffixText, b.ActualFont, b.ActualTextShapingFeatures).Width,
                     Height = b.ActualFont.Height,
                     // The split itself is the break opportunity: re-running UAX #14 over prefix+suffix only allows
@@ -10456,170 +10499,125 @@ namespace PeachBrackets.Html.Dom
         /// which only ever repositioned whole words and never reordered or mirrored their own characters.
         /// </summary>
         /// <remarks>
-        /// Repositions one run at a time (a run is a maximal same-level span - the common case is one run
-        /// spanning the whole line) by <b>reflecting it about its own span</b> rather than reusing the
-        /// <c>Left</c> "slots" <see cref="ApplyHorizontalAlignment"/> already assigned in logical order:
-        /// an earlier version reused those slots positionally (the word that used to occupy slot <c>i</c>
-        /// handed its <c>Left</c> to whichever word the reordered sequence put there), which corrupted
-        /// layout as soon as two words in a run had different widths - a slot sized for a narrow word
-        /// (say, a lone comma) now had to hold a much wider one, overlapping its neighbor. Reflection
-        /// avoids this because it only ever repositions a word using <i>its own</i> width and <i>its
-        /// own</i> original offset from the run's start - <c>newLeft = runNewStart + runWidth -
-        /// (offsetFromRunStart + word.Width)</c> for an RTL run, or a straight carry-over of
-        /// <c>offsetFromRunStart</c> for an LTR one - so every gap the original logical-order layout
-        /// already established between adjacent words (plain inter-word spacing, justify's extra
-        /// per-word budget, whatever it is) reappears at the mirrored position instead of being
-        /// recomputed, and a line with no actual reordering to do (a plain LTR line, one run spanning the
-        /// whole line) is a true no-op - confirmed by the early return below, not just by coincidence.
+        /// The flow and <see cref="ApplyHorizontalAlignment"/> have placed the words in reading order from the left. Every word, every space between two of them and the
+        /// room of every box edge keeps the width it was given there, and the line is laid out once more from the same left end in the order it is seen in
+        /// (<see cref="LineReordering"/>), so whatever is between two words (plain inter-word spacing, justify's extra per-word budget) comes with them. A line with
+        /// nothing to reorder is left as it is by the early returns below.
         /// </remarks>
         /// <param name="lineBox">the line to reorder</param>
         private static void ApplyBidiReordering(CssLineBox lineBox)
         {
-            if (lineBox.Words.Count == 0) return;
-
             // A line of left-to-right text in a left-to-right block (nearly every line) has nothing to reorder: one level-0 run.
-            if (lineBox.OwnerBox.Direction.Value != DirectionMode.Rtl)
-            {
-                var allLevelZero = true;
-                foreach (var word in lineBox.Words)
-                {
-                    if (word.BidiLevel != 0)
-                    {
-                        allLevelZero = false;
-                        break;
-                    }
-                }
+            if (lineBox.OwnerBox.Direction.Value != DirectionMode.Rtl && lineBox.Words.TrueForAll(static word => word.BidiLevel == 0)) return;
 
-                if (allLevelZero) return;
-            }
+            var items = LineItemsOf(lineBox);
+            if (items.Count == 0) return;
 
-            var levels = new byte[lineBox.Words.Count];
-            var slots = new double[lineBox.Words.Count];
-            for (var i = 0; i < levels.Length; i++)
-            {
-                levels[i] = lineBox.Words[i].BidiLevel;
-                slots[i] = lineBox.Words[i].Left;
-            }
-
-            // L1 clause 4: a trailing run of whitespace/line-break words at the very end of the line
-            // resets to the paragraph's base level, so trailing space never visually detaches from the
-            // line's dominant direction - CssBidiParagraphResolver.ResolveParagraph already applies
-            // clauses 1-3 (which don't depend on where a line actually breaks), leaving this one for
-            // here, where the line's own end is finally known.
-            var baseLevel = lineBox.OwnerBox.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0;
-            var j = levels.Length - 1;
-            while (j >= 0 && lineBox.Words[j].IsSpaces)
-            {
-                levels[j] = baseLevel;
-                j--;
-            }
-
-            var runs = Bidi.ReorderLine(levels, 0, levels.Length);
+            var levels = LevelsOf(items, lineBox.OwnerBox);
+            var runs = LineReordering.Order(levels, items.ConvertAll(static item => item.SeparatorLevel).ToArray());
 
             if (runs.Count == 1 && !runs[0].IsRtl) return;
 
-            // A box's border and padding (and margin) on its inline-start and inline-end sides sit beside the words it opens and closes
-            // on, not between them: a word is reflected together with the room the flow reserved before it (the leading edges of the boxes
-            // that open at it) and after it (the trailing edges of the boxes that close at it), so reversing a run keeps a box's right edge
-            // at the right of its last word instead of carrying it into the gap between two words.
-            var lead = new double[lineBox.Words.Count];
-            var trail = new double[lineBox.Words.Count];
-            MeasureInlineEdgeSpacing(lineBox, slots, lead, trail);
+            var slots = items.ConvertAll(static item => item.Left).ToArray();
+            var lengths = items.ConvertAll(static item => item.Width).ToArray();
 
-            var runNewStart = slots[0] - lead[0];
-            var gapAfterRun = PlaceGapsBetweenRuns(lineBox, runs, slots, lead, trail);
-            var runNumber = 0;
+            // The flow reserves a box's margin, border and padding on the left where the box opens and those on the right where it closes, on the line that opens or
+            // closes it (or on every line under box-decoration-break: clone), as CssLineBox.UpdateRectangle counts them.
+            var edges = MeasureInlineBoxEdges(lineBox, items, slots, lengths, opensOnTheLeft: true,
+                box => box.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(box.FirstHostingLineBox, lineBox)
+                    ? box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft
+                    : 0,
+                box => box.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(box.LastHostingLineBox, lineBox)
+                    ? box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight
+                    : 0);
 
-            foreach (var run in runs)
+            LineReordering.Place(runs, lengths, edges.Gaps, edges.Boxes, (index, offset) =>
             {
-                // BidiRun.Start/Length here index into `levels`/lineBox.Words (word ordinals, one
-                // homogeneous-level unit each) rather than characters - ReorderLine only ever compares
-                // and copies the levels array, so it works unchanged at this granularity. `runs` is
-                // already in final visual (left-to-right) order, so each run's new span simply follows
-                // the previous one's.
-                var lastIndexInRun = run.Start + run.Length - 1;
-                var runOldStart = slots[run.Start] - lead[run.Start];
-
-                // The run's own content span - first word's leading edge to last word's trailing edge, i.e. every
-                // word's width, the box edges beside them and every *internal* gap between this run's own words, but NOT the
-                // trailing gap to whatever comes after the run. That gap is spacing *between* runs, not
-                // part of either one's content, so it must never take part in the reflection below - an
-                // earlier version folded it into the run's own width, which reflected it onto the run's
-                // *leading* edge instead of leaving it trailing, doubling up the gap on one side of an
-                // RTL run and erasing it on the other.
-                var runContentEnd = slots[lastIndexInRun] + lineBox.Words[lastIndexInRun].Width + trail[lastIndexInRun];
-                var runContentWidth = runContentEnd - runOldStart;
-                var trailingGap = gapAfterRun[runNumber++];
-
-                // Within an RTL run both the word order and each word's own text reverse (mirroring
-                // characters where they have a mirror image), matching how Bidi's own
-                // conformance reconstruction walks a character-granularity RTL run backwards.
-                for (var k = 0; k < run.Length; k++)
+                var left = edges.Start + offset;
+                if (items[index].Word is not { } word)
                 {
-                    var idx = run.Start + k;
-                    var word = lineBox.Words[idx];
-                    var offsetFromRunStart = slots[idx] - lead[idx] - runOldStart;
-                    var unitWidth = lead[idx] + word.Width + trail[idx];
-
-                    var newUnitLeft = run.IsRtl
-                        ? runNewStart + runContentWidth - (offsetFromRunStart + unitWidth)
-                        : runNewStart + offsetFromRunStart;
-
-                    PlaceBidiRunWord(word, newUnitLeft + lead[idx], run.Level, mirror: run.IsRtl);
+                    MoveAtomicLineUnit(lineBox, items[index].Unit!, left - slots[index]);
+                    return;
                 }
 
-                runNewStart += runContentWidth + trailingGap;
+                // Within an RTL run both the word order and each word's own text reverse (mirroring characters where they have a mirror image).
+                MirrorWordTextIfNeeded(word, levels[index], mirror: (levels[index] & 1) == 1);
+                word.Left = left;
+            });
+        }
+
+        /// <summary>One thing a line holds and moves as a whole: a word, or an atomic inline-level box with lines of its own (<see cref="IsAtomicLineUnit"/>).</summary>
+        private readonly record struct LineItem(CssRect? Word, CssBox? Unit)
+        {
+            public byte Level => Word?.BidiLevel ?? Unit!.PlaceholderLevel ?? 0;
+
+            public byte? SeparatorLevel => Word is null ? Unit!.PlaceholderSeparatorLevel : Word.SeparatorLevel;
+
+            public double Left => Word?.Left ?? Unit!.Location.X - Unit.ActualMarginLeft;
+
+            public double Width => Word?.Width ?? Unit!.ActualRight + Unit.ActualMarginRight - Left;
+
+            /// <summary>The innermost box around the item that a line can hold a part of.</summary>
+            public CssBox? Parent => Word is null ? Unit!.ParentBox : Word.OwnerBox;
+        }
+
+        /// <summary>The items of a line in reading order, the way the flow placed them from its left.</summary>
+        private static List<LineItem> LineItemsOf(CssLineBox line)
+        {
+            List<CssBox>? units = null;
+            foreach (var box in line.Rectangles.Keys)
+            {
+                if (IsAtomicLineUnit(line, box) && !IsWithinAnotherUnit(box)) (units ??= []).Add(box);
+            }
+
+            var items = new List<LineItem>(line.Words.Count + (units?.Count ?? 0));
+            foreach (var word in line.Words)
+            {
+                // The words of a unit that this line lists belong to the unit and move with it.
+                if (units is null || !IsWithinAny(word.OwnerBox, units)) items.Add(new LineItem(word, null));
+            }
+
+            if (units is null) return items;
+
+            foreach (var unit in units)
+            {
+                var item = new LineItem(null, unit);
+                var before = items.FindIndex(other => other.Left >= item.Left);
+                items.Insert(before < 0 ? items.Count : before, item);
+            }
+
+            return items;
+
+            bool IsWithinAnotherUnit(CssBox box)
+            {
+                for (var ancestor = box.ParentBox; ancestor is not null && !ReferenceEquals(ancestor, line.OwnerBox); ancestor = ancestor.ParentBox)
+                {
+                    if (IsAtomicLineUnit(line, ancestor)) return true;
+                }
+
+                return false;
             }
         }
 
         /// <summary>
-        /// The gap to leave after each run of a reordered line (indexed like <paramref name="runs"/>, in visual order). A gap is the space the flow
-        /// reserved between two words that are neighbours in reading order but in different runs. It stays between those two words when reordering
-        /// leaves them side by side - the space between a right-to-left word and the number after it, which UAX #9 N1 gives the level of the words
-        /// around it - and otherwise goes after the run of the word before it, as it always has.
+        /// The levels a line is reordered by. Clause 4 of UAX#9 L1: the white space that ends the line has the paragraph's level, so it never stands apart from the side the
+        /// line ends on. <see cref="CssBidiParagraphResolver"/> has applied clauses 1-3, which do not depend on where a line ends.
         /// </summary>
-        private static double[] PlaceGapsBetweenRuns(CssLineBox lineBox, IReadOnlyList<BidiRun> runs, double[] slots, double[] lead, double[] trail)
+        private static byte[] LevelsOf(List<LineItem> items, CssBox paragraph)
         {
-            var gaps = new double[runs.Count];
-            var runOfWord = new int[lineBox.Words.Count];
-            for (var v = 0; v < runs.Count; v++)
-            {
-                for (var k = 0; k < runs[v].Length; k++) runOfWord[runs[v].Start + k] = v;
-            }
+            var levels = items.ConvertAll(static item => item.Level).ToArray();
+            for (var i = items.Count - 1; i >= 0 && items[i].Word is { IsSpaces: true }; i--)
+                levels[i] = paragraph.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0;
 
-            for (var v = 0; v < runs.Count; v++)
-            {
-                var last = runs[v].Start + runs[v].Length - 1;
-                var runContentEnd = slots[last] + lineBox.Words[last].Width + trail[last];
-                var boundaryAfterRun = last + 1 < lineBox.Words.Count
-                    ? slots[last + 1] - lead[last + 1]
-                    : slots[last] + lineBox.Words[last].FullWidth;
-                var gap = Math.Max(0, boundaryAfterRun - runContentEnd);
-                if (gap == 0) continue;
-
-                var target = v;
-                if (last + 1 < lineBox.Words.Count)
-                {
-                    var w = runOfWord[last + 1];
-                    // Visually before: this run's last word (the reading-order end) is its left end, and the next word is the right end of the run before it.
-                    var nextRunVisualLast = runs[w].IsRtl ? runs[w].Start : runs[w].Start + runs[w].Length - 1;
-                    var visualFirst = runs[v].IsRtl ? last : runs[v].Start;
-                    if (w == v - 1 && visualFirst == last && nextRunVisualLast == last + 1)
-                        target = w;
-                }
-
-                gaps[target] += gap;
-            }
-
-            return gaps;
+            return levels;
         }
 
         /// <summary>
         /// Records, for each inline box of a bidi-reordered line whose own words are not visually contiguous, the pieces it is drawn as
         /// (<see cref="CssLineBox.SplitPieces"/>): reordering can put another box's words between two of its words, and a box is drawn
         /// around its own content only, not around what sits between (CSS 2.1 section 9.4.3, bidi: the box is split around the other text).
-        /// A piece reaches out to the border and padding of the boxes that open at its first word and close at its last, and carries the
-        /// box's own left or right edge only when the box itself opens or closes there.
+        /// A piece reaches out to the border and padding of the boxes whose leftmost word on the line is its first and whose rightmost word is its last, and carries
+        /// the box's own left or right edge only when the box itself has it there.
         /// </summary>
         private static void ComputeInlineSplitPieces(CssLineBox line)
         {
@@ -10685,24 +10683,20 @@ namespace PeachBrackets.Html.Dom
                     var hasLeft = false;
                     var hasRight = false;
 
-                    var before = InlineChainOf(line, firstWord - 1);
-                    foreach (var opening in InlineChainOf(line, firstWord))
+                    foreach (var inner in InlineChainOf(line, words[firstWord].OwnerBox))
                     {
-                        if (before.Contains(opening)) continue;
-                        if (!(opening.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(opening.FirstHostingLineBox, line))) continue;
-                        if (!IsWithin(opening, box)) continue;
-                        left -= opening.ActualBorderLeftWidth + opening.ActualPaddingLeft;
-                        if (ReferenceEquals(opening, box)) hasLeft = true;
+                        if (!(inner.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(inner.FirstHostingLineBox, line))) continue;
+                        if (!IsWithin(inner, box) || OutermostWordOf(line, inner, leftmost: true) != firstWord) continue;
+                        left -= inner.ActualBorderLeftWidth + inner.ActualPaddingLeft;
+                        if (ReferenceEquals(inner, box)) hasLeft = true;
                     }
 
-                    var after = InlineChainOf(line, lastWord + 1);
-                    foreach (var closing in InlineChainOf(line, lastWord))
+                    foreach (var inner in InlineChainOf(line, words[lastWord].OwnerBox))
                     {
-                        if (after.Contains(closing)) continue;
-                        if (!(closing.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(closing.LastHostingLineBox, line))) continue;
-                        if (!IsWithin(closing, box)) continue;
-                        right += closing.ActualBorderRightWidth + closing.ActualPaddingRight;
-                        if (ReferenceEquals(closing, box)) hasRight = true;
+                        if (!(inner.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(inner.LastHostingLineBox, line))) continue;
+                        if (!IsWithin(inner, box) || OutermostWordOf(line, inner, leftmost: false) != lastWord) continue;
+                        right += inner.ActualBorderRightWidth + inner.ActualPaddingRight;
+                        if (ReferenceEquals(inner, box)) hasRight = true;
                     }
 
                     result.Add(new InlineSplitPiece(left - union.X, right - union.X, hasLeft, hasRight));
@@ -10710,6 +10704,19 @@ namespace PeachBrackets.Html.Dom
 
                 (line.SplitPieces ??= [])[box] = result;
             }
+        }
+
+        /// <summary>The index of the word of <paramref name="box"/> that stands furthest left, or right, on a line that is in its visual order.</summary>
+        private static int OutermostWordOf(CssLineBox line, CssBox box, bool leftmost)
+        {
+            var outermost = -1;
+            for (var i = 0; i < line.Words.Count; i++)
+            {
+                if (line.Words[i] is CssRectAtomicInline || !IsWithin(line.Words[i].OwnerBox, box)) continue;
+                if (outermost < 0 || (leftmost ? line.Words[i].Left < line.Words[outermost].Left : line.Words[i].Left > line.Words[outermost].Left)) outermost = i;
+            }
+
+            return outermost;
         }
 
         private static bool IsWithin(CssBox box, CssBox ancestor)
@@ -10723,12 +10730,10 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>The inline boxes between a line's word and the block that owns the line (the ones that can carry spacing there); empty for an index outside the line.</summary>
-        private static HashSet<CssBox> InlineChainOf(CssLineBox line, int index)
+        private static HashSet<CssBox> InlineChainOf(CssLineBox line, CssBox? innermost)
         {
             var chain = new HashSet<CssBox>();
-            if (index < 0 || index >= line.Words.Count) return chain;
-
-            for (var b = line.Words[index].OwnerBox; b is not null && !ReferenceEquals(b, line.OwnerBox); b = b.ParentBox)
+            for (var b = innermost; b is not null && !ReferenceEquals(b, line.OwnerBox); b = b.ParentBox)
             {
                 if (b.IsInline && !DomUtils.IsAtomicInline(b) && b.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed) && !b.IsFloated)
                     chain.Add(b);
@@ -10737,91 +10742,90 @@ namespace PeachBrackets.Html.Dom
             return chain;
         }
 
+        /// <summary>What the flow put between and around the items of a line, in the order of its own placement.</summary>
+        /// <param name="Boxes">the inline boxes that take room beside what they hold</param>
+        /// <param name="Gaps">what is left before each item when the room of the box edges there is taken off; 0 for the first</param>
+        /// <param name="Start">where the first item's own room begins</param>
+        /// <param name="End">where that of the last one ends</param>
+        private readonly record struct InlineBoxEdges(List<LineReordering.BoxEdges> Boxes, double[] Gaps, double Start, double End);
+
         /// <summary>
-        /// For each word of a line in logical order, the room the flow reserved just before it for the boxes that open at it
-        /// (<paramref name="lead"/>) and just after it for the boxes that close at it (<paramref name="trail"/>): their margin, border and
-        /// padding on the physical left and right, counted only on the line that opens or closes the box (or on every line under
-        /// <c>box-decoration-break: clone</c>), as <see cref="CssLineBox.UpdateRectangle"/> counts it. Each is limited to the gap the
-        /// words actually have between them, so a figure the flow did not reserve in this shape can never overlap a neighbor.
+        /// Takes the room of the inline boxes' edges out of the distances between the items of a line. Each is limited to the gap the items actually have between them,
+        /// so a figure the flow did not reserve in this shape can never overlap a neighbor.
         /// </summary>
-        private static void MeasureInlineEdgeSpacing(CssLineBox lineBox, double[] slots, double[] lead, double[] trail)
+        /// <param name="line">the line</param>
+        /// <param name="items">what it holds, where the flow placed it</param>
+        /// <param name="slots">where each item begins, counted in the direction of the flow</param>
+        /// <param name="lengths">how long each item is in that direction</param>
+        /// <param name="opensOnTheLeft">whether the flow comes from the line's left, so that the side a box opens on is its left</param>
+        /// <param name="opening">the room the flow reserved on this line before the first word of a box</param>
+        /// <param name="closing">the room it reserved after the last one</param>
+        private static InlineBoxEdges MeasureInlineBoxEdges(CssLineBox line, List<LineItem> items, double[] slots, double[] lengths, bool opensOnTheLeft,
+            Func<CssBox, double> opening, Func<CssBox, double> closing)
         {
-            var words = lineBox.Words;
-            var block = lineBox.OwnerBox;
+            var boxes = new List<LineReordering.BoxEdges>();
+            var gaps = new double[items.Count];
+            var open = new Dictionary<CssBox, (int First, double Room)>();
+            double start = slots[0], end = slots[^1] + lengths[^1];
 
-            static bool Spaced(CssBox box, CssBox block) =>
-                !ReferenceEquals(box, block) && box.IsInline && !DomUtils.IsAtomicInline(box)
-                && box.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed) && !box.IsFloated;
-
-            HashSet<CssBox> ChainOf(int index)
+            var current = InlineChainOf(line, items[0].Parent);
+            foreach (var box in current)
             {
-                var chain = new HashSet<CssBox>();
-                if (index < 0 || index >= words.Count) return chain;
-                for (var b = words[index].OwnerBox; b is not null && !ReferenceEquals(b, block); b = b.ParentBox)
-                {
-                    if (Spaced(b, block)) chain.Add(b);
-                }
-
-                return chain;
+                var room = opening(box);
+                open[box] = (0, room);
+                start -= room;
             }
 
-            var previous = ChainOf(-1);
-            var current = ChainOf(0);
-
-            for (var i = 0; i < words.Count; i++)
+            for (var i = 0; i < items.Count; i++)
             {
-                var next = ChainOf(i + 1);
+                var isLast = i + 1 == items.Count;
+                var next = InlineChainOf(line, isLast ? null : items[i + 1].Parent);
+                var gap = isLast ? double.MaxValue : slots[i + 1] - (slots[i] + lengths[i]);
 
-                double closing = 0;
-                foreach (var b in current)
+                double Reserve(double room)
                 {
-                    if (!next.Contains(b) && (b.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(b.LastHostingLineBox, lineBox)))
-                        closing += b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight;
+                    var reserved = Math.Min(room, Math.Max(0, gap));
+                    gap -= reserved;
+                    return reserved;
                 }
 
-                double opening = 0;
-                foreach (var b in current)
+                foreach (var box in current)
                 {
-                    if (!previous.Contains(b) && (b.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone || ReferenceEquals(b.FirstHostingLineBox, lineBox)))
-                        opening += b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft;
+                    if (next.Contains(box) || !open.Remove(box, out var opened)) continue;
+
+                    var closed = isLast ? closing(box) : Reserve(closing(box));
+                    if (isLast) end += closed;
+                    if (opened.Room != 0 || closed != 0)
+                        boxes.Add(new LineReordering.BoxEdges(opened.First, i, opensOnTheLeft ? opened.Room : closed, opensOnTheLeft ? closed : opened.Room));
                 }
 
-                if (i + 1 < words.Count)
-                    closing = Math.Min(closing, Math.Max(0, slots[i + 1] - (slots[i] + words[i].Width)));
-                trail[i] = closing;
+                if (isLast) break;
 
-                if (i > 0)
-                    opening = Math.Min(opening, Math.Max(0, slots[i] - (slots[i - 1] + words[i - 1].Width) - trail[i - 1]));
-                lead[i] = opening;
+                foreach (var box in next)
+                {
+                    if (!current.Contains(box)) open[box] = (i + 1, Reserve(opening(box)));
+                }
 
-                previous = current;
+                gaps[i + 1] = gap;
                 current = next;
             }
-        }
 
-        private static void PlaceBidiRunWord(CssRect word, double slotLeft, byte level, bool mirror)
-        {
-            MirrorWordTextIfNeeded(word, level, mirror);
-            word.Left = slotLeft;
+            return new InlineBoxEdges(boxes, gaps, start, end);
         }
 
         /// <summary>
-        /// UAX#9 L4 mirroring's pure-text half, shared between <see cref="PlaceBidiRunWord"/> (horizontal,
-        /// writes <see cref="CssRect.Left"/>) and <see cref="PlaceVerticalBidiRunWord"/> (vertical, writes
-        /// <see cref="CssRect.Top"/>) - the one piece of bidi run placement that is genuinely axis-independent.
+        /// UAX#9 L4 mirroring's pure-text half, shared between <see cref="ApplyBidiReordering"/> and <see cref="ApplyVerticalBidiReordering"/>.
         /// </summary>
         private static void MirrorWordTextIfNeeded(CssRect word, byte level, bool mirror)
         {
             if (!mirror || word is not CssRectWord { IsSpaces: false, IsLineBreak: false } rectWord)
                 return;
 
-            if (rectWord.EffectiveJoiningForms is not null)
+            if (rectWord.IsShapedInReadingOrder)
             {
-                // An Arabic-family joining word never mutates its own text - GSUB needs it in true
-                // logical order to match real fonts' contextual rlig rules (e.g. lam-alef), which
-                // wouldn't match the reversed/mirrored order every other RTL word gets here. Only record
-                // that it displays right-to-left; CssRectWord.DisplayOrderReversed's own remarks cover
-                // how that reaches shaping instead.
+                // The text of a word in a right-to-left script is never changed: the rules of a font name its
+                // letters in reading order. Only record that it displays right-to-left; the remarks on
+                // CssRectWord.DisplayOrderReversed cover how that reaches shaping instead.
                 rectWord.MarkDisplayOrderReversed();
                 return;
             }
@@ -10868,7 +10872,7 @@ namespace PeachBrackets.Html.Dom
                 // above) - read that directly rather than through the just-derived HorizontalAlignment,
                 // so this stays correct by construction if a future writing-mode case changes how
                 // towardStart itself is derived.
-                ApplyVerticalFlushAlignment(lineBox, toBottom: finalFrame.InlineStartIsBottom,
+                ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: finalFrame.InlineStartIsBottom,
                     clientTop, clientBottom);
                 return;
             }
@@ -10884,13 +10888,13 @@ namespace PeachBrackets.Html.Dom
             switch (textAlign)
             {
                 case HorizontalAlignment.Left:
-                    ApplyVerticalFlushAlignment(lineBox, toBottom: false, clientTop, clientBottom);
+                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: false, clientTop, clientBottom);
                     break;
                 case HorizontalAlignment.Right:
-                    ApplyVerticalFlushAlignment(lineBox, toBottom: true, clientTop, clientBottom);
+                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: true, clientTop, clientBottom);
                     break;
                 case HorizontalAlignment.Center:
-                    ApplyVerticalCenterAlignment(lineBox, clientTop, clientBottom);
+                    ApplyVerticalCenterAlignment(lineBox, finalFrame, clientTop, clientBottom);
                     break;
                 case HorizontalAlignment.Justify:
                     ApplyVerticalJustifyAlignment(lineBox, finalFrame, opportunities, clientTop, clientBottom);
@@ -10910,11 +10914,11 @@ namespace PeachBrackets.Html.Dom
         /// not actually settled until <c>ApplyHeight</c> runs in the layout epilogue, well after this
         /// method's caller (<see cref="CreateVerticalLineBoxes"/>) returns.
         /// </summary>
-        private static void ApplyVerticalFlushAlignment(CssLineBox lineBox, bool toBottom, double clientTop, double clientBottom)
+        private static void ApplyVerticalFlushAlignment(CssLineBox lineBox, WritingModeFrame finalFrame, bool toBottom, double clientTop, double clientBottom)
         {
             if (lineBox.Words.Count == 0) return;
 
-            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox);
+            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
             var targetTop = toBottom ? clientBottom - (contentBottom - contentTop) : clientTop;
             var diff = targetTop - contentTop;
 
@@ -10944,11 +10948,11 @@ namespace PeachBrackets.Html.Dom
         /// box's physical top and bottom edges. See <see cref="ApplyVerticalFlushAlignment"/>'s own remarks
         /// for why the edges are passed in rather than read live off <c>lineBox.OwnerBox</c>.
         /// </summary>
-        private static void ApplyVerticalCenterAlignment(CssLineBox lineBox, double clientTop, double clientBottom)
+        private static void ApplyVerticalCenterAlignment(CssLineBox lineBox, WritingModeFrame finalFrame, double clientTop, double clientBottom)
         {
             if (lineBox.Words.Count == 0) return;
 
-            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox);
+            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
             var availableExtent = clientBottom - clientTop;
             var contentExtent = contentBottom - contentTop;
             var diff = clientTop + (availableExtent - contentExtent) / 2 - contentTop;
@@ -10966,9 +10970,10 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="ApplyVerticalFlushAlignment"/> and <see cref="ApplyVerticalCenterAlignment"/>. Scans
         /// <see cref="CssLineBox.Words"/> directly rather than reading the first/last word by document
         /// order - document order is not physical order for a vertical+RTL column (see
-        /// <see cref="ApplyVerticalBidiReordering"/>'s own remarks).
+        /// <see cref="ApplyVerticalBidiReordering"/>'s own remarks). The room that inline boxes take at the
+        /// two ends of the line is part of it (<see cref="CssLineBox.VerticalStartRoom"/>).
         /// </summary>
-        private static (double Top, double Bottom) GetColumnContentExtent(CssLineBox lineBox)
+        private static (double Top, double Bottom) GetColumnContentExtent(CssLineBox lineBox, WritingModeFrame finalFrame)
         {
             double contentTop = double.MaxValue, contentBottom = double.MinValue;
             foreach (var word in lineBox.Words)
@@ -10977,7 +10982,9 @@ namespace PeachBrackets.Html.Dom
                 contentBottom = Math.Max(contentBottom, word.Bottom);
             }
 
-            return (contentTop, contentBottom);
+            return finalFrame.InlineStartIsBottom
+                ? (contentTop - lineBox.VerticalEndRoom, contentBottom + lineBox.VerticalStartRoom)
+                : (contentTop - lineBox.VerticalStartRoom, contentBottom + lineBox.VerticalEndRoom);
         }
 
         /// <summary>
@@ -11003,7 +11010,7 @@ namespace PeachBrackets.Html.Dom
         private static void ApplyVerticalJustifyAlignment(CssLineBox lineBox, WritingModeFrame finalFrame,
             int opportunities, double clientTop, double clientBottom)
         {
-            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox);
+            var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
             var leftover = clientBottom - clientTop - (contentBottom - contentTop);
 
             // §6.1: an overflowing column is start-aligned and spills past the end edge.
@@ -11035,12 +11042,8 @@ namespace PeachBrackets.Html.Dom
         /// Not a simple <c>Left</c>&#8594;<c>Top</c> port: raw physical <see cref="CssRect.Top"/> is not
         /// monotonic in document order for vertical+<c>direction: rtl</c> content (natural placement there
         /// already flushes to physical-bottom - see <see cref="ApplyVerticalTextAlignment"/>'s own remarks),
-        /// unlike SVG's <c>GlyphInfo.Py</c>, which <c>SvgRenderer.LayoutGlyphs</c> already computes
-        /// monotonically along the pen's own advance direction. A naive axis swap here would corrupt the
-        /// run-reflection math (the "boundary between this run and the next" / "content span" logic every
-        /// run's reflection depends on being expressed in a coordinate that only ever increases along
-        /// document order). Instead, every word's physical <c>Top</c> is normalized to a logical distance
-        /// from the column's own inline-start edge before reordering, and converted back to physical
+        /// so every word's physical <c>Top</c> is normalized to a logical distance from the column's own
+        /// inline-start edge before the distances between the words are taken, and converted back to physical
         /// <c>Top</c> once each word's new position is known - exactly the quantity the original
         /// placement loop's own <c>inlineOffset</c> held before <see cref="WritingModeFrame.ToPhysical(Rect)"/>
         /// converted it, so it is guaranteed monotonically non-decreasing in document order regardless of
@@ -11053,148 +11056,40 @@ namespace PeachBrackets.Html.Dom
         {
             if (lineBox.Words.Count == 0) return;
 
-            var ownerBox = lineBox.OwnerBox;
-
             double ToLogicalOffset(CssRect w) => finalFrame.InlineStartIsBottom
                 ? clientBottom - w.Bottom
                 : w.Top - clientTop;
 
-            var levels = new byte[lineBox.Words.Count];
-            var slots = new double[lineBox.Words.Count];
-            for (var i = 0; i < levels.Length; i++)
+            double ToTop(double logicalOffset, CssRect w) => finalFrame.InlineStartIsBottom
+                ? clientBottom - logicalOffset - w.Height
+                : clientTop + logicalOffset;
+
+            // An atomic inline-level box is a word of the column (CssRectAtomicInline).
+            var items = lineBox.Words.ConvertAll(static word => new LineItem(word, null));
+            var levels = LevelsOf(items, lineBox.OwnerBox);
+            var slots = lineBox.Words.ConvertAll(ToLogicalOffset).ToArray();
+            var lengths = lineBox.Words.ConvertAll(static word => word.Height).ToArray();
+
+            var runs = LineReordering.Order(levels, items.ConvertAll(static item => item.SeparatorLevel).ToArray());
+
+            // The natural placement follows the paragraph's own direction along the column from its inline start, whichever end that is.
+            var paragraphIsRtl = lineBox.OwnerBox.Direction.Value == DirectionMode.Rtl;
+            if (runs.Count == 1 && !runs[0].IsRtl && !paragraphIsRtl) return;
+
+            // The side a box opens on is the line's left in a left-to-right paragraph and its right in a right-to-left one: the top of the column or its bottom, or under
+            // sideways-lr, whose lines are turned the other way, its bottom or its top.
+            var edges = MeasureInlineBoxEdges(lineBox, items, slots, lengths, opensOnTheLeft: !paragraphIsRtl,
+                box => ReferenceEquals(box.FirstHostingLineBox, lineBox) ? InlineAxisSpacing(box, top: !finalFrame.InlineStartIsBottom) : 0,
+                box => ReferenceEquals(box.LastHostingLineBox, lineBox) ? InlineAxisSpacing(box, top: finalFrame.InlineStartIsBottom) : 0);
+
+            LineReordering.Place(runs, lengths, edges.Gaps, edges.Boxes, (index, offset) =>
             {
-                levels[i] = lineBox.Words[i].BidiLevel;
-                slots[i] = ToLogicalOffset(lineBox.Words[i]);
-            }
+                var word = lineBox.Words[index];
+                MirrorWordTextIfNeeded(word, levels[index], mirror: (levels[index] & 1) == 1);
 
-            // L1 clause 4: a trailing run of whitespace/line-break words at the very end of the column
-            // resets to the paragraph's base level - mirrors ApplyBidiReordering's own identical clause.
-            var baseLevel = ownerBox.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0;
-            var j = levels.Length - 1;
-            while (j >= 0 && lineBox.Words[j].IsSpaces)
-            {
-                levels[j] = baseLevel;
-                j--;
-            }
-
-            var runs = Bidi.ReorderLine(levels, 0, levels.Length);
-
-            // The natural placement follows the paragraph's own direction (along the column from its inline start, whichever end that is). A run that runs the
-            // other way from the paragraph - a right-to-left run in a left-to-right paragraph, or a left-to-right one in a direction: rtl one - is reversed within itself.
-            // (A sideways-lr column also reads from the bottom, but its text is left to right, so its runs are the paragraph's direction and stay as placed.)
-            var paragraphIsRtl = baseLevel == 1;
-            // A lone left-to-right word has nothing to reverse, and its placement already carries its inline box's spacing, which a repositioning would drop.
-            if (runs.Count == 1 && (runs[0].IsRtl == paragraphIsRtl || (!runs[0].IsRtl && lineBox.Words.Count == 1))) return;
-
-            // The line's last word has no CssRect.FullHeight (there is no vertical counterpart of
-            // FullWidth) - ActualWordSpacing is added explicitly so the fallback boundary agrees with
-            // ApplyBidiReordering's own use of FullWidth here, which a plain `.Height` silently drops.
-            double SlotBoundaryAfter(int index) =>
-                index + 1 < lineBox.Words.Count
-                    ? slots[index + 1]
-                    : slots[index] + lineBox.Words[index].Height + lineBox.Words[index].ActualWordSpacing;
-
-            var runNewStart = slots[0];
-
-            // The runs come in visual order from the left, which is from the inline start for a left-to-right paragraph and from the inline end for a direction: rtl
-            // one: the offsets above are from the inline start, so the runs are taken from there.
-            foreach (var run in paragraphIsRtl ? runs.Reverse() : runs)
-            {
-                var runOldStart = slots[run.Start];
-                var lastIndexInRun = run.Start + run.Length - 1;
-
-                var runContentExtent = slots[lastIndexInRun] + lineBox.Words[lastIndexInRun].Height - runOldStart;
-                var trailingGap = SlotBoundaryAfter(lastIndexInRun) - (runOldStart + runContentExtent);
-
-                if (!run.IsRtl && paragraphIsRtl)
-                {
-                    // Reversing the slots would mirror the room an inline box reserves along the column with the words, leaving its padding on the wrong side: a box
-                    // keeps its start edge at the physical end its own direction names (the bottom, in this column) whatever order its words are in. So the run is
-                    // placed word by word from its bottom edge, up, with the physical bottom spacing of the boxes ending at a word below it and the top spacing of
-                    // those starting at the next above it.
-                    var first = run.Start;
-                    var last = lastIndexInRun;
-                    var openingAtFirst = BoxesOpeningAt(lineBox, first);
-                    var bottomBoundary = clientBottom - slots[first] + openingAtFirst.Sum(b => InlineAxisSpacing(b, top: false));
-
-                    var closingAtLast = BoxesClosingAt(lineBox, last);
-                    var y = bottomBoundary - closingAtLast.Sum(b => InlineAxisSpacing(b, top: false));
-
-                    for (var idx = last; idx >= first; idx--)
-                    {
-                        var word = lineBox.Words[idx];
-                        PlaceVerticalBidiRunWord(word, y - word.Height, run.Level, mirror: false);
-                        y -= word.Height;
-
-                        if (idx > first)
-                        {
-                            // The room between the two words as they were placed (the word spacing and the boxes' spacing on their natural sides), less what the boxes
-                            // had there, is the word spacing; the boxes' spacing then goes on the sides they have in this order.
-                            var closing = BoxesClosingAt(lineBox, idx - 1);
-                            var opening = BoxesOpeningAt(lineBox, idx);
-                            var naturalRoom = slots[idx] - (slots[idx - 1] + lineBox.Words[idx - 1].Height);
-                            var wordSpacing = naturalRoom - closing.Sum(b => InlineAxisSpacing(b, top: true)) - opening.Sum(b => InlineAxisSpacing(b, top: false));
-
-                            y -= wordSpacing + closing.Sum(b => InlineAxisSpacing(b, top: false)) + opening.Sum(b => InlineAxisSpacing(b, top: true));
-                        }
-                    }
-
-                    var visualExtent = bottomBoundary - (y - BoxesOpeningAt(lineBox, first).Sum(b => InlineAxisSpacing(b, top: true)));
-                    runNewStart += visualExtent + trailingGap;
-                    continue;
-                }
-
-                for (var k = 0; k < run.Length; k++)
-                {
-                    var idx = run.Start + k;
-                    var word = lineBox.Words[idx];
-                    var offsetFromRunStart = slots[idx] - runOldStart;
-
-                    var newLogicalOffset = run.IsRtl != paragraphIsRtl
-                        ? runNewStart + runContentExtent - (offsetFromRunStart + word.Height)
-                        : runNewStart + offsetFromRunStart;
-
-                    var newTop = finalFrame.InlineStartIsBottom
-                        ? clientBottom - newLogicalOffset - word.Height
-                        : clientTop + newLogicalOffset;
-
-                    PlaceVerticalBidiRunWord(word, newTop, run.Level, mirror: run.IsRtl);
-                }
-
-                runNewStart += runContentExtent + trailingGap;
-            }
-        }
-
-        /// <summary>The inline boxes holding the word at <paramref name="index"/> of the line, innermost first, up to (not including) the line's block.</summary>
-        private static List<CssBox> InlineBoxesOf(CssLineBox line, int index)
-        {
-            var boxes = new List<CssBox>();
-            if (index < 0 || index >= line.Words.Count) return boxes;
-
-            for (var current = line.Words[index].OwnerBox; current is not null && !ReferenceEquals(current, line.OwnerBox); current = current.ParentBox)
-                boxes.Add(current);
-
-            return boxes;
-        }
-
-        /// <summary>The inline boxes that start at the word at <paramref name="index"/>: those holding it and not the word before it on the line.</summary>
-        private static List<CssBox> BoxesOpeningAt(CssLineBox line, int index)
-        {
-            var before = InlineBoxesOf(line, index - 1);
-            return InlineBoxesOf(line, index).Where(b => !before.Contains(b)).ToList();
-        }
-
-        /// <summary>The inline boxes that end at the word at <paramref name="index"/>: those holding it and not the word after it on the line.</summary>
-        private static List<CssBox> BoxesClosingAt(CssLineBox line, int index)
-        {
-            var after = InlineBoxesOf(line, index + 1);
-            return InlineBoxesOf(line, index).Where(b => !after.Contains(b)).ToList();
-        }
-
-        private static void PlaceVerticalBidiRunWord(CssRect word, double newTop, byte level, bool mirror)
-        {
-            MirrorWordTextIfNeeded(word, level, mirror);
-            word.Top = newTop;
+                // Counted from the left, a right-to-left paragraph begins where its words end in the flow.
+                word.Top = ToTop(paragraphIsRtl ? edges.End - offset - word.Height : edges.Start + offset, word);
+            });
         }
 
         /// <summary>
@@ -12221,7 +12116,7 @@ namespace PeachBrackets.Html.Dom
             // which physical side it ends up on after mirroring.
             var isRtl = lineBox.OwnerBox.Direction.Value == DirectionMode.Rtl;
             var lineEnd = lineBox.AlignmentRight - (isRtl ? indent : 0);
-            var leftover = lineEnd - Math.Max(lineBox.Words[^1].Right, LineContentEnd(lineBox));
+            var leftover = lineEnd - Math.Max(lineBox.Words.Count == 0 ? double.MinValue : lineBox.Words[^1].Right, LineContentEnd(lineBox));
 
             // §6.1: an overflowing line is start-aligned and spills past the end edge. Distributing the
             // negative leftover instead would pull each word back through the previous one's trailing
@@ -12238,32 +12133,47 @@ namespace PeachBrackets.Html.Dom
             // Scaled from the running opportunity count rather than accumulated per gap, so the final
             // word lands exactly on the end edge instead of a rounding error short of it.
             var seen = 0;
+            var items = LineItemsOf(lineBox);
 
-            for (var i = 1; i < lineBox.Words.Count; i++)
+            for (var i = 1; i < items.Count; i++)
             {
-                if (IsJustificationOpportunity(lineBox.Words[i - 1], lineBox.Words[i]))
+                if (IsJustificationOpportunityBetween(items[i - 1], items[i]))
                     seen++;
 
-                lineBox.Words[i].Left += leftover * seen / opportunities;
+                if (items[i].Word is { } word) word.Left += leftover * seen / opportunities;
+                else MoveAtomicLineUnit(lineBox, items[i].Unit!, leftover * seen / opportunities);
             }
         }
 
         /// <summary>
         /// How many <see cref="IsJustificationOpportunity">justification opportunities</see> sit between
-        /// the words of <paramref name="lineBox"/>, in logical order. Zero for a line holding one word,
-        /// and for one whose words are all contiguous in the source.
+        /// the words of <paramref name="lineBox"/> and the boxes that stand on it as a whole, in logical order.
+        /// Zero for a line holding one of them, and for one where they are all contiguous in the source.
         /// </summary>
         private static int CountJustificationOpportunities(CssLineBox lineBox)
         {
             var opportunities = 0;
+            var items = LineItemsOf(lineBox);
 
-            for (var i = 1; i < lineBox.Words.Count; i++)
+            for (var i = 1; i < items.Count; i++)
             {
-                if (IsJustificationOpportunity(lineBox.Words[i - 1], lineBox.Words[i]))
+                if (IsJustificationOpportunityBetween(items[i - 1], items[i]))
                     opportunities++;
             }
 
             return opportunities;
+        }
+
+        /// <summary>
+        /// <see cref="IsJustificationOpportunity"/> for a line that also holds atomic inline-level boxes with lines of their own: the space on either side of
+        /// one is a word separator like any other. What the word after it says of the space before itself is not asked, because the flow counts the one before the box there too.
+        /// </summary>
+        private static bool IsJustificationOpportunityBetween(LineItem previous, LineItem item)
+        {
+            if (item.Word is not { } word) return item.Unit!.IsPrecededByWordSeparator || previous.Word is { } before && EndsWithBlockScriptLetter(before);
+            if (previous.Word is { } previousWord) return IsJustificationOpportunity(previousWord, word);
+
+            return word.HasSpaceBefore || word is CssRectWord textWord && HasInterElementWhitespaceBefore(textWord) || StartsWithBlockScriptLetter(word);
         }
 
         /// <summary>
@@ -12420,13 +12330,29 @@ namespace PeachBrackets.Html.Dom
             {
                 if (units is not null && units.Contains(b))
                 {
-                    b.OffsetLeft(diff);
-                    MoveStaticallyPlacedDescendants(b, b, diff, isVertical: true);
+                    MoveAtomicLineUnit(line, b, diff);
+                    continue;
                 }
 
                 var r = line.Rectangles[b];
                 line.Rectangles[b] = new Rect(r.X + diff, r.Y, r.Width, r.Height);
             }
+        }
+
+        /// <summary>Moves a box that has been laid out right by <paramref name="diff"/>, with everything in it and the absolutely positioned boxes that stand where they are written in it.</summary>
+        internal static void MoveAlongTheLine(CssBox box, double diff)
+        {
+            box.OffsetLeft(diff);
+            MoveStaticallyPlacedDescendants(box, box, diff, isVertical: true);
+        }
+
+        /// <summary>Moves an atomic unit of <paramref name="line"/> right by <paramref name="diff"/>: its whole subtree, which lives in line boxes of its own, and its rectangle on the line.</summary>
+        private static void MoveAtomicLineUnit(CssLineBox line, CssBox unit, double diff)
+        {
+            MoveAlongTheLine(unit, diff);
+
+            var rect = line.Rectangles[unit];
+            line.Rectangles[unit] = new Rect(rect.X + diff, rect.Y, rect.Width, rect.Height);
         }
 
         /// <summary>

@@ -91,6 +91,11 @@ namespace PeachDrawing.Text.Unicode
         /// Turns the text of one run into the text to draw left to right: for an odd level, the characters are
         /// reversed (rule L2) and every mirrorable one is replaced by its mirror image (rule L4).
         /// </summary>
+        /// <remarks>
+        /// A character is a grapheme cluster: a letter keeps its combining marks after it (rule L3), and a flag or an emoji made of several characters stays whole.
+        /// The result is for text without letters of a right-to-left script. The rules of a font name those letters in reading order, so such a run is shaped as it is
+        /// written, with <see cref="Shaping.ShapeSettings.ReverseForDisplay"/>.
+        /// </remarks>
         /// <param name="runText">The run's text in logical order.</param>
         /// <param name="level">The run's embedding level.</param>
         /// <returns><paramref name="runText"/> itself for an even level.</returns>
@@ -101,7 +106,7 @@ namespace PeachDrawing.Text.Unicode
         }
 
         /// <summary>
-        /// Reverses a string by character, keeping surrogate pairs whole, and substitutes nothing.
+        /// Reverses a string by character, a character being a grapheme cluster as for <see cref="Mirror"/>, and substitutes nothing.
         /// </summary>
         /// <remarks>
         /// The position-only half of <see cref="Mirror"/>, for producing a logical-order companion string whose
@@ -111,7 +116,7 @@ namespace PeachDrawing.Text.Unicode
         public static string Reverse(string text)
         {
             ArgumentNullException.ThrowIfNull(text);
-            return BidiMirrorResolver.ReverseRunes(text);
+            return BidiMirrorResolver.Reverse(text);
         }
     }
 }

@@ -341,6 +341,12 @@ namespace PeachBrackets.Html.Dom
         public byte BidiLevel { get; set; }
 
         /// <summary>
+        /// The lowest UAX#9 embedding level of what stands between this word and the one before it in its paragraph (<see cref="CssBox.SeparatorLevels"/>), or null when
+        /// that is not known or nothing does. Two words of one level are in one run only when what is between them is not of a lower one (<see cref="LineReordering"/>).
+        /// </summary>
+        internal byte? SeparatorLevel { get; set; }
+
+        /// <summary>
         /// The pre-<see cref="TextArea.TextTransform"/> source text this word was produced from
         /// (still HTML-decoded/soft-hyphen-stripped, just not case-transformed) - null for words that
         /// never carry real text (e.g. line breaks). All 3 CSS1 <c>text-transform</c> values are

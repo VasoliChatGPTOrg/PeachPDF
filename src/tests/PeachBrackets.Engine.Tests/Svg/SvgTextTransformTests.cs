@@ -85,15 +85,13 @@ namespace PeachBrackets.Engine.Tests.Svg
         {
             // "wor" + "ld" is one word split across a <tspan> - capitalize must still only capitalize
             // the very first letter of the whole word ("W"), not re-trigger at the tspan boundary, and
-            // "ld" (mid-word) must NOT capitalize. The whitespace between "hello" and the tspan collapses
-            // onto the *start* of the tspan's own fragment (SVG's cross-run collapsing model), not the
-            // end of "hello"'s - an implementation detail of where the space lands, not of capitalize
-            // itself.
+            // "ld" (mid-word) must NOT capitalize. The space between "hello" and the tspan stays in the run
+            // it is written in.
             var g = Render("""<text x="10" y="50" font-size="20" text-transform="capitalize">hello <tspan>wor</tspan>ld</text>""");
 
             Assert.Equal(3, g.DrawStringCalls.Count);
-            Assert.Equal("Hello", g.DrawStringCalls[0].Text);
-            Assert.Equal(" Wor", g.DrawStringCalls[1].Text);
+            Assert.Equal("Hello ", g.DrawStringCalls[0].Text);
+            Assert.Equal("Wor", g.DrawStringCalls[1].Text);
             Assert.Equal("ld", g.DrawStringCalls[2].Text);
         }
 
