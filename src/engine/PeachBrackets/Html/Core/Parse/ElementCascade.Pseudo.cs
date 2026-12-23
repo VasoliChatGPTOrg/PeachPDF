@@ -68,7 +68,7 @@ namespace PeachBrackets.Html.Parse
 
         /// <summary>
         /// The style of a pseudo-element that has no box of its own (<c>::first-line</c>, <c>::selection</c>, <c>::highlight()</c>): the declarations of the rules that name it for the element, applied over
-        /// the element's own style (the rules of such a pseudo-element are found by <c>CssData.GetFirstLineStyleRules</c>, which does not test the ancestors of a complex selector). Null when no rule does.
+        /// the element's own style (the rules of such a pseudo-element are found by <c>CssData.GetPseudoSubjectRules</c>, which does not test the ancestors of a complex selector). Null when no rule does.
         /// </summary>
         /// <param name="element">the originating element</param>
         /// <param name="name">the pseudo-element's name as a selector says it</param>
@@ -84,10 +84,8 @@ namespace PeachBrackets.Html.Parse
             _pseudoDeclared[pseudo] = default;
 
             var data = documentSheets ? _documentData : ShadowStyleMatching.TreeScopeOf(element)?.StyleData ?? _documentData;
-            var firstLine = name == PeachBrackets.Css.PseudoElementNames.FirstLine;
-            var uaRules = (firstLine ? data.GetFirstLineStyleRules(_media, element, userAgentOnly: true, _sizes) : data.GetSelectionStyleRules(_media, element, userAgentOnly: true, name, _sizes)).ToList();
-            var authorRules = (firstLine ? data.GetFirstLineStyleRules(_media, element, userAgentOnly: false, _sizes) : data.GetSelectionStyleRules(_media, element, userAgentOnly: false, name, _sizes)).ToList();
-            if (uaRules.Count == 0 && authorRules.Count == 0)
+            var rules = data.GetPseudoSubjectRules(_media, element, name, _sizes);
+            if (rules.IsEmpty)
                 return null;
 
             var builder = new StyleBuilder(_container, owner, pseudo, null, !element.IsHtmlElement);
@@ -95,7 +93,7 @@ namespace PeachBrackets.Html.Parse
             if (seedVerticalAlign)
                 builder.VerticalAlign = owner.VerticalAlign;
 
-            DomParser.ApplyPseudoSubjectDeclarations(_valueParser, builder, uaRules, authorRules);
+            DomParser.ApplyPseudoSubjectDeclarations(_valueParser, builder, rules);
             pseudo.CascadedStyle = builder.ComputedStyle;
             pseudo.Builder = builder;
             return builder;

@@ -16,6 +16,19 @@ using System.Collections.Generic;
 
 namespace PeachBrackets.Svg
 {
+    /// <summary>Whether the declaration that wins for a property among the matched rules is <c>!important</c>, and whose it is.</summary>
+    internal enum MatchedImportance
+    {
+        /// <summary>A normal declaration, which an inline <c>style=""</c> declaration beats.</summary>
+        None,
+
+        /// <summary>The document's, which an inline declaration beats only when it is <c>!important</c> too.</summary>
+        Document,
+
+        /// <summary>One of the sheet the host passes, which no declaration of the document beats (<see cref="Html.CssData.AsDocumentStart"/>).</summary>
+        Host,
+    }
+
     /// <summary>
     /// A minimal, source-agnostic view of one node of an SVG element tree, so
     /// <see cref="SvgTreeBuilder"/> can build the same <see cref="SvgDocument"/> scene graph whether
@@ -66,10 +79,9 @@ namespace PeachBrackets.Svg
         IReadOnlyDictionary<string, string?>? GetMatchedCssDeclarations() => null;
 
         /// <summary>
-        /// Whether the winning matched author-stylesheet declaration of <paramref name="name"/> is <c>!important</c>, which makes it beat
-        /// an inline <c>style=""</c> declaration that is not (CSS Cascade 4, section 6.1).
+        /// How the winning matched author-stylesheet declaration of <paramref name="name"/> stands against an inline <c>style=""</c> declaration of it (CSS Cascade 4, section 6.1).
         /// </summary>
-        bool IsMatchedCssDeclarationImportant(string name) => false;
+        MatchedImportance ImportanceOfMatchedCssDeclaration(string name) => MatchedImportance.None;
 
         /// <summary>
         /// Resolves any <c>var()</c> references in a raw value (e.g. from a <c>style=""</c> attribute)

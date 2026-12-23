@@ -1721,13 +1721,14 @@ namespace PeachBrackets.Html
         /// Init with optional document and stylesheet.
         /// </summary>
         /// <param name="htmlSource">the html to init with, init empty if not given</param>
-        /// <param name="baseCssData">optional: the stylesheet to init with, init default if not given</param>
+        /// <param name="baseCssData">optional: the stylesheet to init with, init default if not given; its rules after the built-in ones are the host's (<see cref="CssData.AsDocumentStart"/>)</param>
         /// <param name="containerSizes">Every eligible <c>@container</c> query container's resolved size
         /// from the previous layout pass - see <see cref="DomParser.GenerateCssTree"/>. <c>null</c> for
         /// every caller except <see cref="PerformLayout"/>'s own container-query convergence loop, which
         /// re-invokes this method between passes via <see cref="_lastHtmlSource"/>/<see cref="_lastBaseCssData"/>.</param>
         public async ValueTask SetHtml(string htmlSource, CssData? baseCssData = null, ContainerQuerySizes? containerSizes = null)
         {
+            baseCssData = baseCssData?.AsDocumentStart();
             _lastHtmlSource = htmlSource;
             _imagesPrefetched = false;
             _lastBaseCssData = baseCssData;
@@ -1789,6 +1790,7 @@ namespace PeachBrackets.Html
 
         private async ValueTask LoadTreeAsync(CssData? baseCssData, ContainerQuerySizes? containerSizes)
         {
+            baseCssData = baseCssData?.AsDocumentStart();
             _imagesPrefetched = false;
             _lastBaseCssData = baseCssData;
             PreviousPassContainerSizes = containerSizes;

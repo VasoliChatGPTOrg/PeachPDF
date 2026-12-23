@@ -115,14 +115,14 @@ namespace PeachBrackets.Svg
         // icons that was most of the time laying it out. The answer is the same each time - it depends on the element, the rules, the media, the custom
         // properties in scope and, for a document restyled in place, the style generation - so it is kept with the element until one of those differs.
         private sealed class MatchedStyle(CssData? cssData, string media, CssVarResolver.VarContext? varContext, int generation,
-            IReadOnlyDictionary<string, string?>? declarations, HashSet<string>? important)
+            IReadOnlyDictionary<string, string?>? declarations, IReadOnlyDictionary<string, MatchedImportance>? important)
         {
             internal readonly CssData? CssData = cssData;
             internal readonly string Media = media;
             internal readonly CssVarResolver.VarContext? VarContext = varContext;
             internal readonly int Generation = generation;
             internal readonly IReadOnlyDictionary<string, string?>? Declarations = declarations;
-            internal readonly HashSet<string>? Important = important;
+            internal readonly IReadOnlyDictionary<string, MatchedImportance>? Important = important;
         }
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CssBox, MatchedStyle> MatchedStyles = [];
@@ -145,7 +145,7 @@ namespace PeachBrackets.Svg
 
         public IReadOnlyDictionary<string, string?>? GetMatchedCssDeclarations() => Matched().Declarations;
 
-        public bool IsMatchedCssDeclarationImportant(string name) => Matched().Important?.Contains(name) == true;
+        public MatchedImportance ImportanceOfMatchedCssDeclaration(string name) => Matched().Important?.GetValueOrDefault(name) ?? MatchedImportance.None;
 
         public ISvgSourceNode? Parent =>
             _instance is { } instance && ReferenceEquals(_box, instance.Root) ? instance.Use

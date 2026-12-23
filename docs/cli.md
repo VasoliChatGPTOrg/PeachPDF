@@ -98,7 +98,7 @@ A long option takes its value as `--option=VALUE` or as the next argument (`--op
 
 | Option | Description |
 |---|---|
-| `-s`, `--style=FILE` | Apply a user style sheet. Repeatable; later sheets win. |
+| `-s`, `--style=FILE` | Apply a user style sheet. Repeatable; later sheets win. The document's own rules override its normal declarations, and its `!important` ones hold over the document's; see [Cascade & Specificity](html-css-support.md#cascade--specificity). |
 | `--no-default-style` | Ignore the default (user-agent) style sheet. |
 | `--no-author-style` | Ignore the document's own `<style>`/`<link>` style sheets. |
 | `--tex-math` | Turn LaTeX math (`\(…\)`, `\[…\]`, `$$…$$`, `$…$` and `class="math"` elements) into MathML; see [LaTeX math](supported-mathml-features.md#latex-math). |

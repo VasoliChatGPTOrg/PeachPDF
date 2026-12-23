@@ -92,9 +92,9 @@ public class UserPreferencesTests
 
     private const string SpacingStyles = "<style>p { font: 12pt serif; line-height: 1; letter-spacing: 0; margin: 0 }</style>";
 
-    private static async Task<(double Height, double NextTop)> MeasureAsync(TextSpacingOverrides? spacing)
+    private static async Task<(double Height, double NextTop)> MeasureAsync(TextSpacingOverrides? spacing, string body = SpacingBody, string styles = SpacingStyles)
     {
-        var (_, document) = await TestDocument.LoadAsync(TestDocument.Wrap(SpacingBody, SpacingStyles), new HtmlDocumentOptions { TextSpacing = spacing, MediaType = MediaType.Screen });
+        var (_, document) = await TestDocument.LoadAsync(TestDocument.Wrap(body, styles), new HtmlDocumentOptions { TextSpacing = spacing, MediaType = MediaType.Screen });
         var p = document.GetElementBounds("p")!.Value;
         var q = document.GetElementBounds("q")!.Value;
         return (p.Height, q.Y);
@@ -118,6 +118,17 @@ public class UserPreferencesTests
         // Line height 1 becomes 1.5, so the same lines are half as tall again, and the second paragraph starts two font sizes lower.
         Assert.True(spacedHeight >= plainHeight * 1.5 - 0.01, $"{spacedHeight} should be at least 1.5 times {plainHeight}");
         Assert.True(spacedNext - spacedHeight > plainNext - plainHeight + 20, "paragraph spacing should add about two font sizes");
+    }
+
+    [Fact]
+    public async Task TextSpacingWinsOverWhatTheDocumentDeclaresImportant()
+    {
+        // The document fixes its spacing with !important, in a rule and in a style attribute: it is laid out as the one that does not is.
+        var body = SpacingBody.Replace("<p id=p>", "<p id=p style='line-height: 1 !important; margin: 0 !important'>", StringComparison.Ordinal);
+        var styles = SpacingStyles.Replace("line-height: 1; letter-spacing: 0; margin: 0", "line-height: 1 !important; letter-spacing: 0 !important; margin: 0 !important", StringComparison.Ordinal);
+
+        Assert.Equal(await MeasureAsync(null), await MeasureAsync(null, body, styles));
+        Assert.Equal(await MeasureAsync(TextSpacingOverrides.Wcag), await MeasureAsync(TextSpacingOverrides.Wcag, body, styles));
     }
 
     [Fact]

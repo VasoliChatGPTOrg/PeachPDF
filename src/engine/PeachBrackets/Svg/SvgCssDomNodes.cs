@@ -181,9 +181,9 @@ namespace PeachBrackets.Svg
             => GetMatchedDeclarations(node, cssData, media, varContext, out _);
 
         /// <summary>
-        /// The same declarations as the overload without <c>important</c>, also reporting the properties whose winning declaration is <c>!important</c>.
+        /// The same declarations as the overload without <c>important</c>, also reporting the properties whose winning declaration is <c>!important</c>, and whose it is.
         /// </summary>
-        public static IReadOnlyDictionary<string, string?>? GetMatchedDeclarations(ICssDomNode node, CssData? cssData, string media, CssVarResolver.VarContext? varContext, out HashSet<string>? important)
+        public static IReadOnlyDictionary<string, string?>? GetMatchedDeclarations(ICssDomNode node, CssData? cssData, string media, CssVarResolver.VarContext? varContext, out IReadOnlyDictionary<string, MatchedImportance>? important)
         {
             important = null;
             if (cssData is null) return null;
@@ -191,21 +191,21 @@ namespace PeachBrackets.Svg
             // CSS property names are case-insensitive (unlike SVG selectors), so key case-insensitively.
             var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 
-            // Materialize once so both passes reuse the same matched/sorted list instead of re-querying.
-            var rules = cssData.GetAuthorStyleRules(MediaQueryContext.TypeOnly(media), node).ToList();
+            // Matched once: the two orders differ in where the layers and the host's rules stand.
+            var (normalRules, importantRules) = cssData.GetAuthorStyleRulesForCascade(MediaQueryContext.TypeOnly(media), node);
 
-            HashSet<string>? importantNames = null;
-            ApplyPass(importantPass: false);
-            ApplyPass(importantPass: true);
+            Dictionary<string, MatchedImportance>? importantNames = null;
+            ApplyPass(normalRules, importantPass: false);
+            ApplyPass(importantRules, importantPass: true);
 
             important = importantNames;
             return result;
 
-            void ApplyPass(bool importantPass)
+            void ApplyPass(List<CssData.LayeredStyleRule> rules, bool importantPass)
             {
                 foreach (var rule in rules)
                 {
-                    foreach (var property in rule.Style)
+                    foreach (var property in rule.Rule.Style)
                     {
                         if (property.IsImportant != importantPass) continue;
                         if (property.Name.StartsWith("--", StringComparison.Ordinal)) continue;
@@ -238,7 +238,7 @@ namespace PeachBrackets.Svg
                         // a revert/unset, or an initial with no known SVG default.
                         result[property.Name] = resolved;
                         if (importantPass)
-                            (importantNames ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(property.Name);
+                            (importantNames ??= [with(StringComparer.OrdinalIgnoreCase)])[property.Name] = rule.IsHost ? MatchedImportance.Host : MatchedImportance.Document;
                     }
                 }
             }

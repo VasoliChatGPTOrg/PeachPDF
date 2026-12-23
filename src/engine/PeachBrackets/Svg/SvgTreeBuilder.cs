@@ -1907,7 +1907,7 @@ namespace PeachBrackets.Svg
         /// <summary>Whether an <c>!important</c> declaration (a matching rule's, or the inline <c>style=""</c>'s) sets <paramref name="name"/>, which outranks an animation.</summary>
         private static bool IsImportantDeclaration(ISvgSourceNode node, string name)
         {
-            if (node.IsMatchedCssDeclarationImportant(name)) return true;
+            if (node.ImportanceOfMatchedCssDeclaration(name) != MatchedImportance.None) return true;
 
             SvgValueParsers.ParseStyleDeclarations(node.GetAttribute("style"), out var importantInline);
             return importantInline?.Contains(name) == true;
@@ -2077,9 +2077,14 @@ namespace PeachBrackets.Svg
             var styleDeclarations = SvgValueParsers.ParseStyleDeclarations(node.GetAttribute("style"), out var importantInline);
             var matched = node.GetMatchedCssDeclarations();
 
-            // An !important rule beats an inline declaration that is not itself important (CSS Cascade 4, section 6.1).
+            // An !important rule beats an inline declaration that is not itself important, and one of the host's beats every inline declaration (CSS Cascade 4, section 6.1).
             var ruleWins = styleDeclarations.ContainsKey(name) && matched is not null && matched.ContainsKey(name)
-                && importantInline?.Contains(name) != true && node.IsMatchedCssDeclarationImportant(name);
+                && node.ImportanceOfMatchedCssDeclaration(name) switch
+                {
+                    MatchedImportance.None => false,
+                    MatchedImportance.Document => importantInline?.Contains(name) != true,
+                    _ => true,
+                };
 
             // A declaration that is not a valid value for the property is dropped at parse time, so the next tier answers instead
             // (CSS Cascade 4, section 4.2). A value that still holds var() can only be judged once substituted, as the null case below.

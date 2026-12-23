@@ -1632,6 +1632,8 @@ Known gap: `:nth-column()`/`:nth-last-column()`'s same-row-only limitation descr
 
 Rule application respects real CSS specificity, not just source order: for a given element, matching rules are applied in true document order, then stably re-sorted by specificity (inline style > ID count > class/attribute/pseudo-class count > type/pseudo-element count) so a higher-specificity rule always wins over a lower-specificity one regardless of which was declared first. Equal-specificity rules still resolve by source order (last one wins), and `!important` continues to take precedence over normal declarations, applied per-origin (author `!important` beats author normal; user-agent `!important` beats everything).
 
+The style sheet the host passes (`cssData`, `--style`, `HtmlDocumentOptions.UserStyleSheet`) comes before the document's own: a normal declaration in it counts as one of an author style sheet in front of the document's, so the document's rules override it where they are at least as specific. An `!important` declaration in it is stronger than every declaration of the document, `!important` ones and those of a `style` attribute included, as [those of a user style sheet are](https://www.w3.org/TR/css-cascade-4/#cascade-origin): `p { line-height: 1.5 !important }` there gives every paragraph that line height.
+
 ---
 
 ## CSS Media Queries

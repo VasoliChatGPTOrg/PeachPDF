@@ -70,10 +70,12 @@ namespace PeachBrackets.Html
         // (null = unlayered). The layer's numeric precedence rank is resolved lazily at sort time from
         // _layerRanks - which is only known after the whole layer tree has been walked (a nested
         // sub-layer's rank depends on where its parent first appeared), so it can't be baked in here.
-        internal readonly record struct IndexedRule(IStyleRule Rule, bool IsUserAgent, int DocumentOrder, MediaList[]? EnclosingMedia, ContainerCondition[]? EnclosingContainers, string? LayerName, RuleSharing Sharing, bool IsStartingStyle = false, bool QuirksOnly = false);
+        // IsHost marks a rule of the sheet the host passes (see AsDocumentStart).
+        internal readonly record struct IndexedRule(IStyleRule Rule, bool IsUserAgent, int DocumentOrder, MediaList[]? EnclosingMedia, ContainerCondition[]? EnclosingContainers, string? LayerName, RuleSharing Sharing, bool IsStartingStyle = false, bool QuirksOnly = false, bool IsHost = false);
 
         // Whether the rule being indexed is inside an @starting-style block, which can hold @media and the like around the style rules.
         private bool _indexInStartingStyle;
+        private bool _indexInHostSheet;
         private bool _indexSawStartingStyle;
 
         /// <summary>Whether any <c>@starting-style</c> rule is in the style sheets: only then is a starting style worked out for an element.</summary>
@@ -153,8 +155,9 @@ namespace PeachBrackets.Html
 
         // A style rule paired with its resolved @layer rank, for the cascade's author passes (which
         // need the rank both to reverse layer order for !important and to band rules by layer for
-        // revert-layer). Unlayered = UnlayeredRank.
-        internal readonly record struct LayeredStyleRule(IStyleRule Rule, int LayerRank);
+        // revert-layer). Unlayered = UnlayeredRank. IsHost: the rule is one of the sheet the host passes,
+        // whose !important declarations are applied after all of the document's.
+        internal readonly record struct LayeredStyleRule(IStyleRule Rule, int LayerRank, bool IsHost = false);
 
         private const int UnlayeredRank = int.MaxValue;
 
@@ -192,7 +195,7 @@ namespace PeachBrackets.Html
         /// per-box <see cref="DoesSelectorMatch(ISelector, ICssDomNode?)"/> conjunct
         /// <see cref="MatchesAsFirstLineSelector"/> applies in its <see cref="CompoundSelector"/> case).
         /// False here proves no box can have any <c>::first-line</c> rules, so
-        /// <see cref="GetFirstLineStyleRules"/> would always return empty; true does not prove the
+        /// <see cref="GetPseudoSubjectRules"/> would always return empty; true does not prove the
         /// converse. See <c>DomParser.ResolveFirstLineStyle</c>, which uses this to skip its two
         /// candidate-gathering passes entirely on the (overwhelmingly common) documents with no
         /// <c>::first-line</c> rule at all.
@@ -565,7 +568,7 @@ namespace PeachBrackets.Html
 
         /// <summary>
         /// True when the document declares any rule whose selector could end in <c>::selection</c> - a superset like
-        /// <see cref="HasFirstLineRules"/>, so false proves <see cref="GetSelectionStyleRules"/> would always return empty.
+        /// <see cref="HasFirstLineRules"/>, so false proves <see cref="GetPseudoSubjectRules"/> would always return empty.
         /// </summary>
         internal bool HasSelectionRules
         {
@@ -586,6 +589,36 @@ namespace PeachBrackets.Html
         // The DocumentOrder the next rule indexed gets, as the finished index left it (what a clone seeded from this one goes on from).
         private int _indexedRuleCount;
 
+        // How many of the style sheets, from the first, are those a document starts from (the user agent's and the host's) rather than its own. None in sheets no document was made of yet, and in
+        // those of a declarative page, whose sheet is its own.
+        private int _startingSheetCount;
+
+        // These sheets as the start of a document, once one was made of them.
+        private CssData? _documentStart;
+
+        /// <summary>
+        /// These style sheets as the ones an HTML document starts from, before its own are added. The rules that are not the user agent's are the host's there: what they declare
+        /// <c>!important</c> holds over every declaration of the document, as the important declarations of a user style sheet do (CSS Cascade 4 section 6.1), while their normal declarations are
+        /// those of an author style sheet before the document's first. The same parsed sheet can also be a declarative page's own, so it is not marked itself.
+        /// </summary>
+        internal CssData AsDocumentStart()
+        {
+            if (_startingSheetCount == Stylesheets.Count || Stylesheets.TrueForAll(sheet => sheet.IsUserAgent))
+                return this;
+
+            if (_documentStart is { } made)
+                return made;
+
+            // One start serves every document loaded with the sheet, so its index is finished before a second load can see it.
+            var start = Clone();
+            start._startingSheetCount = start.Stylesheets.Count;
+            start._seedBase = _seedBase;
+            start.PrepareIndex();
+            return _documentStart = start;
+        }
+
+        private bool IsHostSheet(int index) => index < _startingSheetCount && !Stylesheets[index].IsUserAgent;
+
         /// <summary>Builds the selector index now, so a clone of this data is seeded with it instead of building the same index again.</summary>
         internal void PrepareIndex() => EnsureIndex();
 
@@ -604,7 +637,7 @@ namespace PeachBrackets.Html
             if (Stylesheets.Count < sheets.Count) return false;
             for (var i = 0; i < sheets.Count; i++)
             {
-                if (!ReferenceEquals(Stylesheets[i], sheets[i])) return false;
+                if (!ReferenceEquals(Stylesheets[i], sheets[i]) || IsHostSheet(i) != seed.IsHostSheet(i)) return false;
             }
 
             return true;
@@ -662,6 +695,7 @@ namespace PeachBrackets.Html
                 for (var sheet = seed?.Stylesheets.Count ?? 0; sheet < Stylesheets.Count; sheet++)
                 {
                     var stylesheet = Stylesheets[sheet];
+                    _indexInHostSheet = IsHostSheet(sheet);
                     IndexRules(stylesheet.Rules, stylesheet.IsUserAgent, null, null, null, tagIndex, classIndex, idIndex, universal, keys, layerRegistry, ref order, ref hasFirstLineRules);
                 }
             }
@@ -713,6 +747,7 @@ namespace PeachBrackets.Html
         {
             _universalRules = null;
             _consequentialUniversalRules = null;
+            _documentStart = null;
         }
 
         /// <summary>
@@ -824,7 +859,7 @@ namespace PeachBrackets.Html
                     case IStyleRule styleRule:
                         // The selector's text is made by serializing it, each time it is asked for: asked once, here, for everything the rule is checked against.
                         var selText = styleRule.Selector.Text;
-                        var indexedRule = new IndexedRule(styleRule, isUserAgent, order++, enclosingMedia, enclosingContainers, currentLayer, RuleSharing.Of(styleRule.Selector, selText), _indexInStartingStyle, MediaQueryMatcher.RequiresQuirksMode(enclosingMedia));
+                        var indexedRule = new IndexedRule(styleRule, isUserAgent, order++, enclosingMedia, enclosingContainers, currentLayer, RuleSharing.Of(styleRule.Selector, selText), _indexInStartingStyle, MediaQueryMatcher.RequiresQuirksMode(enclosingMedia), _indexInHostSheet);
 
                         if (!hasFirstLineRules && CouldMatchAsFirstLineSelector(styleRule.Selector))
                             hasFirstLineRules = true;
@@ -1261,26 +1296,28 @@ namespace PeachBrackets.Html
             GetStyleRulesByOrigin(media, node, userAgentOnly: false, containerSizes: containerSizes);
 
         /// <summary>
+        /// The rules that apply to <paramref name="node"/> through a selector that ends in <paramref name="pseudoName"/>, a pseudo-element with no box of its own
+        /// (<c>::first-line</c>, <c>::selection</c>, <c>::highlight()</c>): the user agent's, and the author's in the two orders <see cref="GetAuthorStyleRulesForCascade"/> gives them in.
         /// Same candidate-gathering (tag/class/id/universal index buckets) as
         /// <see cref="GetUserAgentStyleRules"/>/<see cref="GetAuthorStyleRules"/>, but matched via
         /// <see cref="MatchesAsFirstLineSelector"/> instead of the ordinary <see cref="DoesSelectorMatch(ISelector, ICssDomNode?)"/>.
         /// Needed because the ordinary matcher deliberately returns false for a real (non-pseudo-element)
-        /// box against any `*::first-line` selector - unlike `::before`/`::after`/`::marker`/
-        /// `::first-letter`, first-line has no synthesized box of its own for a later, separate cascade
-        /// pass to re-match against, so this is the only way its declarations are ever gathered at all.
-        /// See <c>DomParser.ResolveFirstLineStyle</c>, its only caller.
+        /// box against any such selector - unlike `::before`/`::after`/`::marker`/
+        /// `::first-letter`, these have no synthesized box of their own for a later, separate cascade
+        /// pass to re-match against, so this is the only way their declarations are ever gathered at all.
         /// </summary>
-        internal IEnumerable<IStyleRule> GetFirstLineStyleRules(MediaQueryContext media, ICssDomNode node, bool userAgentOnly, ContainerQuerySizes? containerSizes = null) =>
-            GetStyleRulesByOrigin(media, node, userAgentOnly, firstLineOnly: true, containerSizes: containerSizes);
+        internal PseudoSubjectRules GetPseudoSubjectRules(MediaQueryContext media, ICssDomNode node, string pseudoName, ContainerQuerySizes? containerSizes = null)
+        {
+            var (normal, important) = OrderForCascade(GatherMatchedRules(media, node, userAgentOnly: false, firstLineOnly: true, containerSizes, pseudoName), node, firstLineOnly: true);
+            return new PseudoSubjectRules(GetStyleRulesByOrigin(media, node, userAgentOnly: true, firstLineOnly: true, containerSizes, pseudoName), normal, important);
+        }
 
-        /// <summary>
-        /// The rules that apply to <paramref name="node"/> through a <c>::selection</c> selector, gathered the way
-        /// <see cref="GetFirstLineStyleRules"/> gathers <c>::first-line</c>'s and for the same reason: the ordinary matcher never
-        /// matches a real box against a selector that ends in <c>::selection</c>, which has no box of its own. See
-        /// <c>DomParser.ResolveSelectionStyle</c>, its only caller.
-        /// </summary>
-        internal IEnumerable<IStyleRule> GetSelectionStyleRules(MediaQueryContext media, ICssDomNode node, bool userAgentOnly, string pseudoName = PseudoElementNames.Selection, ContainerQuerySizes? containerSizes = null) =>
-            GetStyleRulesByOrigin(media, node, userAgentOnly, firstLineOnly: true, containerSizes: containerSizes, pseudoName: pseudoName);
+        /// <summary>The rules of a pseudo-element with no box of its own, see <see cref="GetPseudoSubjectRules"/>.</summary>
+        internal readonly record struct PseudoSubjectRules(List<IStyleRule> UserAgent, List<LayeredStyleRule> Normal, List<LayeredStyleRule> Important)
+        {
+            /// <summary>Whether no rule names the pseudo-element for the node.</summary>
+            internal bool IsEmpty => UserAgent.Count == 0 && Normal.Count == 0;
+        }
 
         /// <summary>
         /// Author style rules for the HTML cascade, in BOTH the normal-declaration order and the
@@ -1290,25 +1327,43 @@ namespace PeachBrackets.Html
         /// <item>Normal: ascending rank (unlayered = <see cref="UnlayeredRank"/> last, so it wins).</item>
         /// <item>Important: descending rank (unlayered first/loses, earliest layer last/wins) — the
         /// CSS Cascade 5 §6.4.2 layer-order reversal for <c>!important</c>. Specificity and source order
-        /// within a layer are NOT reversed.</item>
+        /// within a layer are NOT reversed. The rules of the host's sheet come after all of the document's
+        /// (see <see cref="AsDocumentStart"/>); <see cref="DocumentRuleCount"/> says where they begin.</item>
         /// </list>
-        /// When the document declares no cascade layers the two lists are identical (byte-for-byte the
-        /// pre-<c>@layer</c> ordering). The per-rule rank also lets the cascade band rules by layer for
-        /// <c>revert-layer</c>. Only the HTML cascade (<c>DomParser.CascadeApplyStyles</c>) needs this;
-        /// UA/first-line/SVG paths keep <see cref="GetStyleRulesByOrigin"/>.
+        /// When the document declares no cascade layers and no rule of the host's matches, the two lists are
+        /// identical (byte-for-byte the pre-<c>@layer</c> ordering). The per-rule rank also lets the cascade
+        /// band rules by layer for <c>revert-layer</c>.
         /// </summary>
-        internal (List<LayeredStyleRule> Normal, List<LayeredStyleRule> Important) GetAuthorStyleRulesForCascade(MediaQueryContext media, ICssDomNode node, ContainerQuerySizes? containerSizes = null)
+        internal (List<LayeredStyleRule> Normal, List<LayeredStyleRule> Important) GetAuthorStyleRulesForCascade(MediaQueryContext media, ICssDomNode node, ContainerQuerySizes? containerSizes = null) =>
+            OrderForCascade(GatherMatchedRules(media, node, userAgentOnly: false, firstLineOnly: false, containerSizes), node);
+
+        private (List<LayeredStyleRule> Normal, List<LayeredStyleRule> Important) OrderForCascade(List<IndexedRule> matched, ICssDomNode node, bool firstLineOnly = false)
         {
-            var matched = GatherMatchedRules(media, node, userAgentOnly: false, firstLineOnly: false, containerSizes);
-
-            List<LayeredStyleRule> Sort(bool importantOrder) => SortForCascade(matched, importantOrder, node);
-
-            var normal = Sort(importantOrder: false);
-            // With no layers every rank is UnlayeredRank, so the important order is identical - reuse the
-            // same list to skip the second sort (and keep the no-@layer path allocation-for-allocation
-            // the same as before this feature).
-            var important = HasCascadeLayers ? Sort(importantOrder: true) : normal;
+            var normal = SortForCascade(matched, importantOrder: false, node, firstLineOnly);
+            // With no layers every rank is UnlayeredRank, so the important order is identical unless a rule of
+            // the host's is among them - reuse the same list to skip the second sort (and keep the no-@layer
+            // path allocation-for-allocation the same as before this feature).
+            var important = HasCascadeLayers || matched.Exists(static indexed => indexed.IsHost) ? SortForCascade(matched, importantOrder: true, node, firstLineOnly) : normal;
             return (normal, important);
+        }
+
+        /// <summary>
+        /// How many of <paramref name="important"/>, the rules in the order their important declarations are applied in, are the document's. The host's follow them: what the <c>style</c> attribute
+        /// declares <c>!important</c> is applied between the two.
+        /// </summary>
+        internal static int DocumentRuleCount(List<LayeredStyleRule> important)
+        {
+            var firstOfHost = important.FindIndex(static rule => rule.IsHost);
+            return firstOfHost < 0 ? important.Count : firstOfHost;
+        }
+
+        /// <summary>The rules of several trees, joined in the order their important declarations are applied in, with the host's moved behind the document's as <see cref="DocumentRuleCount"/> reads them.</summary>
+        internal static List<LayeredStyleRule> HostRulesLast(List<LayeredStyleRule> important)
+        {
+            var ofDocument = DocumentRuleCount(important);
+            return important.FindIndex(ofDocument, static rule => !rule.IsHost) < 0
+                ? important
+                : [.. important.Where(static rule => !rule.IsHost), .. important.Where(static rule => rule.IsHost)];
         }
 
         private struct CascadeKey
@@ -1317,28 +1372,29 @@ namespace PeachBrackets.Html
             public int Rank;
             public Priority Specificity;
             public int DocumentOrder;
+            public bool IsHost;
         }
 
         [ThreadStatic]
         private static CascadeKey[]? _cascadeKeys;
 
         /// <summary>
-        /// Orders the matched rules for the cascade: layer rank (reversed for <c>!important</c>), then specificity, then document
-        /// order. Plain keyed insertion sort over a reused buffer - a box usually matches a handful of rules, and the LINQ
+        /// Orders the matched rules for the cascade: for <c>!important</c> the host's after the document's, then layer rank (reversed for
+        /// <c>!important</c>), then specificity, then document order. Plain keyed insertion sort over a reused buffer - a box usually matches a handful of rules, and the LINQ
         /// <c>OrderBy/ThenBy/Select/ToList</c> chain this replaces allocated roughly a dozen objects per box. The key is total
         /// (document order is unique per rule), so the result is the same as the stable sort it replaces.
         /// </summary>
-        private List<LayeredStyleRule> SortForCascade(List<IndexedRule> matched, bool importantOrder, ICssDomNode node)
+        private List<LayeredStyleRule> SortForCascade(List<IndexedRule> matched, bool importantOrder, ICssDomNode node, bool firstLineOnly = false)
         {
             var count = matched.Count;
             var result = new List<LayeredStyleRule>(count);
             if (count == 0) return result;
 
-            var keys = SortKeys(matched, importantOrder, node, firstLineOnly: false);
+            var keys = SortKeys(matched, importantOrder, node, firstLineOnly);
 
             for (var i = 0; i < count; i++)
             {
-                result.Add(new LayeredStyleRule(keys[i].Rule, keys[i].Rank));
+                result.Add(new LayeredStyleRule(keys[i].Rule, keys[i].Rank, keys[i].IsHost));
                 keys[i].Rule = null!;
             }
 
@@ -1383,6 +1439,7 @@ namespace PeachBrackets.Html
                         ? indexed.Rule.Selector.Specificity
                         : count == 1 ? Priority.Zero : GetMatchedSpecificity(indexed.Rule.Selector, node),
                     DocumentOrder = indexed.DocumentOrder,
+                    IsHost = indexed.IsHost,
                 };
 
                 var at = i;
@@ -1400,6 +1457,8 @@ namespace PeachBrackets.Html
 
         private static bool Precedes(in CascadeKey a, in CascadeKey b, bool importantOrder)
         {
+            if (importantOrder && a.IsHost != b.IsHost) return b.IsHost;
+
             if (a.Rank != b.Rank) return importantOrder ? a.Rank > b.Rank : a.Rank < b.Rank;
 
             var bySpecificity = a.Specificity.CompareTo(b.Specificity);
@@ -1424,8 +1483,8 @@ namespace PeachBrackets.Html
             // @layer cascade-layer precedence (CSS Cascade 5 §6.4.2) sorts ahead of specificity for
             // normal declarations: a rule in a lower-ranked layer loses to any rule in a higher-ranked
             // layer (or an unlayered rule) regardless of specificity. Within one layer, specificity
-            // then true document order break ties. (The !important layer-order reversal is handled by
-            // GetAuthorStyleRulesForCascade for the author passes; UA/first-line have no layers.)
+            // then true document order break ties. (The !important order is GetAuthorStyleRulesForCascade's
+            // for the author passes; the UA sheet has no layers.)
             return SortRules(matched, node, firstLineOnly);
         }
 
@@ -1571,8 +1630,7 @@ namespace PeachBrackets.Html
                 ShadowStyleMatching.State = saved;
             }
 
-            var normal = SortForCascade(matched, importantOrder: false, subject);
-            return (normal, HasCascadeLayers ? SortForCascade(matched, importantOrder: true, subject) : normal);
+            return OrderForCascade(matched, subject);
         }
 
         private List<IndexedRule> GatherMatchedRulesCore(MediaQueryContext media, ICssDomNode node, bool? userAgentOnly, bool firstLineOnly, ContainerQuerySizes? containerSizes, string pseudoName, int statefulMode)
@@ -2172,7 +2230,7 @@ namespace PeachBrackets.Html
         /// yet when this runs (once, in <see cref="EnsureIndex"/>). Can therefore return true for a
         /// selector that ends up matching no box, but can never return false for one that would have
         /// matched some box - so a false result from every rule in the document proves
-        /// <see cref="HasFirstLineRules"/> can safely stay false, and <see cref="GetFirstLineStyleRules"/>
+        /// <see cref="HasFirstLineRules"/> can safely stay false, and <see cref="GetPseudoSubjectRules"/>
         /// would always return empty.
         /// </summary>
         private static bool CouldMatchAsFirstLineSelector(ISelector selector) => CouldMatchAsPseudoSubject(selector, PseudoElementNames.FirstLine);
@@ -3287,6 +3345,7 @@ namespace PeachBrackets.Html
             // An index this one has built is the start of the clone's (see CanSeedFromBase).
             // One that has not built it yet passes on the one it was seeded with: the sheets after that one's are the clone's own to index.
             cssData._seedBase = _universalRules is not null ? this : _seedBase;
+            cssData._startingSheetCount = _startingSheetCount;
             return cssData;
         }
     }

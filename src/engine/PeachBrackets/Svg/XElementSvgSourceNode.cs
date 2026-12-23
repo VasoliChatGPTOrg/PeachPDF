@@ -169,10 +169,10 @@ namespace PeachBrackets.Svg
         public IReadOnlyDictionary<string, string?>? GetMatchedCssDeclarations() =>
             SvgCssStyling.GetMatchedDeclarations(new SvgXmlDomNode(_element, _svgRoot), _cssData, _media, _varContext);
 
-        public bool IsMatchedCssDeclarationImportant(string name)
+        public MatchedImportance ImportanceOfMatchedCssDeclaration(string name)
         {
             SvgCssStyling.GetMatchedDeclarations(new SvgXmlDomNode(_element, _svgRoot), _cssData, _media, _varContext, out var important);
-            return important?.Contains(name) == true;
+            return important?.GetValueOrDefault(name) ?? MatchedImportance.None;
         }
 
         public string? ResolveVar(string value) =>

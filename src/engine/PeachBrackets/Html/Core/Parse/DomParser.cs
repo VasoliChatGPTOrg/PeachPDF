@@ -23,6 +23,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -1265,7 +1266,7 @@ namespace PeachBrackets.Html.Parse
                 }
             }
 
-            return (normal, important);
+            return (normal, CssData.HostRulesLast(important));
         }
 
         // Keeps what an element computes to (before box generation adjusts it) on the element.
@@ -1332,7 +1333,7 @@ namespace PeachBrackets.Html.Parse
 
         /// <summary>
         /// Steps 3 to 9 of the cascade, which write the style an element computes to: the user-agent rules, the presentational hints, the author rules, the <c>style</c> attribute,
-        /// the animation origin, the important declarations of each origin, and the <c>var()</c> references once every custom property is final. It reads and writes the style
+        /// the animation origin, the important declarations of each origin (the document's, the host's, the user agent's), and the <c>var()</c> references once every custom property is final. It reads and writes the style
         /// <paramref name="box"/> carries and the element's tag and attributes, and nothing of the box tree, so a carrier that is no box's can be cascaded the same way.
         /// A declarative page has no attributes that mean a style (a <c>td</c>'s <c>width</c> is not one), which <c>presentationalHints: false</c> says.
         /// </summary>
@@ -1378,11 +1379,12 @@ namespace PeachBrackets.Html.Parse
             // Cascade precedence (lowest to highest, i.e. applied in this order so "last write wins"
             // naturally produces the correct winner): UA-normal, Author-normal (inline-normal wins
             // ties within this tier), Author-!important (inline-!important wins ties within this
-            // tier), UA-!important (per spec, origin order REVERSES for !important, so it's applied -
-            // and wins - last). Each phase's revert/revert-layer target is a snapshot of the box's
-            // state immediately before that phase ran - generalizing the pre-existing (and already
-            // tested) "revert = state right before this phase" model uniformly across all six phases,
-            // rather than a stricter, more formally origin-pure model.
+            // tier), host-!important (the sheet the host passes is the user's: see
+            // CssData.AsDocumentStart), UA-!important (per spec, origin order REVERSES for !important,
+            // so it's applied - and wins - last). Each phase's revert/revert-layer target is a snapshot
+            // of the box's state immediately before that phase ran - generalizing the pre-existing (and
+            // already tested) "revert = state right before this phase" model uniformly across all
+            // phases but the host's, rather than a stricter, more formally origin-pure model.
 
             // 3. UA normal (no cascade layers in the UA sheet, so revert-layer target == revert target)
             AssignCssBlocks(valueParser, box, uaRules, importantPass: false, null, null, null, null, pendingVarProperties);
@@ -1407,7 +1409,7 @@ namespace PeachBrackets.Html.Parse
 
             // 4. Author normal — applied in ascending layer-rank bands so revert-layer can roll back to
             // the state before each layer (= all lower-priority layers + prior origins).
-            ApplyAuthorRulesInLayerBands(valueParser, box, authorNormal, importantPass: false, uaSnapshot, uaCustomSnapshot, captureLayerBands, pendingVarProperties);
+            ApplyAuthorRulesInLayerBands(valueParser, box, CollectionsMarshal.AsSpan(authorNormal), importantPass: false, uaSnapshot, uaCustomSnapshot, captureLayerBands, pendingVarProperties);
             var needsAuthorNormalSnapshot = inlineUsesRevert || authorUsesRevert;
             var authorNormalSnapshot = needsAuthorNormalSnapshot ? CssUtils.SnapshotProperties(box) : null;
             var authorNormalCustomSnapshot = needsAuthorNormalSnapshot ? CssUtils.SnapshotCustomProperties(box) : null;
@@ -1452,25 +1454,26 @@ namespace PeachBrackets.Html.Parse
             // untested territory in real usage; documenting it here rather than resolving it silently.
             // Applied in DESCENDING layer-rank bands (unlayered first/loses, earliest layer last/wins),
             // so revert-layer in an !important declaration reveals the lower-priority !important layers.
-            ApplyAuthorRulesInLayerBands(valueParser, box, authorImportant, importantPass: true, inlineNormalSnapshot, inlineNormalCustomSnapshot, captureLayerBands, pendingVarProperties);
-            var needsAuthorImportantSnapshot = inlineUsesRevert || uaUsesRevert;
-            var authorImportantSnapshot = needsAuthorImportantSnapshot ? CssUtils.SnapshotProperties(box) : null;
-            var authorImportantCustomSnapshot = needsAuthorImportantSnapshot ? CssUtils.SnapshotCustomProperties(box) : null;
+            var important = CollectionsMarshal.AsSpan(authorImportant);
+            var ofDocument = CssData.DocumentRuleCount(authorImportant);
+            ApplyAuthorRulesInLayerBands(valueParser, box, important[..ofDocument], importantPass: true, inlineNormalSnapshot, inlineNormalCustomSnapshot, captureLayerBands, pendingVarProperties);
+            var authorImportantSnapshot = inlineUsesRevert ? CssUtils.SnapshotProperties(box) : null;
+            var authorImportantCustomSnapshot = inlineUsesRevert ? CssUtils.SnapshotCustomProperties(box) : null;
 
             // 7. Inline !important
-            var afterInlineImportantSnapshot = authorImportantSnapshot;
-            var afterInlineImportantCustomSnapshot = authorImportantCustomSnapshot;
             if (inlineRule is not null)
-            {
                 AssignCssBlock(valueParser, box, inlineRule, importantPass: true, authorImportantSnapshot, authorImportantSnapshot, authorImportantCustomSnapshot, authorImportantCustomSnapshot, pendingVarProperties);
-                var needsAfterInlineImportantSnapshot = uaUsesRevert;
-                afterInlineImportantSnapshot = needsAfterInlineImportantSnapshot ? CssUtils.SnapshotProperties(box) : null;
-                afterInlineImportantCustomSnapshot = needsAfterInlineImportantSnapshot ? CssUtils.SnapshotCustomProperties(box) : null;
-            }
+
+            // 7b. The host's !important, which the document cannot override. revert rolls back to the origin
+            // before the user's, the user agent's, and revert-layer is read as revert there.
+            ApplyAuthorRulesInLayerBands(valueParser, box, important[ofDocument..], importantPass: true, uaSnapshot, uaCustomSnapshot, captureLayerBands: false, pendingVarProperties);
+
+            var afterImportantSnapshot = uaUsesRevert ? CssUtils.SnapshotProperties(box) : null;
+            var afterImportantCustomSnapshot = uaUsesRevert ? CssUtils.SnapshotCustomProperties(box) : null;
 
             // 8. UA !important - applied globally last so it wins over everything else, per spec's
             // origin reversal for the !important tier.
-            AssignCssBlocks(valueParser, box, uaRules, importantPass: true, afterInlineImportantSnapshot, afterInlineImportantSnapshot, afterInlineImportantCustomSnapshot, afterInlineImportantCustomSnapshot, pendingVarProperties);
+            AssignCssBlocks(valueParser, box, uaRules, importantPass: true, afterImportantSnapshot, afterImportantSnapshot, afterImportantCustomSnapshot, afterImportantCustomSnapshot, pendingVarProperties);
 
             // 9. Resolve var() references now that every custom property's final cascaded value is known
             ResolveDeferredVarProperties(valueParser, box, pendingVarProperties);
@@ -1689,7 +1692,7 @@ namespace PeachBrackets.Html.Parse
         /// <summary>
         /// Resolves <see cref="CssBox.ResolvedFirstLineStyle"/> for <paramref name="box"/>: gathers
         /// whichever stylesheet rules actually apply via a <c>*::first-line</c> selector (see
-        /// <see cref="CssData.GetFirstLineStyleRules"/> - deliberately NOT the same <c>uaRules</c>/
+        /// <see cref="CssData.GetPseudoSubjectRules"/> - deliberately NOT the same <c>uaRules</c>/
         /// <c>authorRules</c> already computed above for <paramref name="box"/>'s own normal cascade,
         /// since the ordinary matcher those rely on always excludes first-line-suffixed selectors, to
         /// avoid ever applying first-line-only declarations directly to the real box), and - if any do -
@@ -1720,10 +1723,9 @@ namespace PeachBrackets.Html.Parse
             if (box.HtmlTag is not null || box.IsPseudoElement) return;
 
             var anonymous = AnonymousBoxNode.For(box);
-            var firstLineUaRules = cssData.GetFirstLineStyleRules(media, anonymous, userAgentOnly: true, containerSizes).ToList();
-            var firstLineAuthorRules = cssData.GetFirstLineStyleRules(media, anonymous, userAgentOnly: false, containerSizes).ToList();
+            var rules = cssData.GetPseudoSubjectRules(media, anonymous, PseudoElementNames.FirstLine, containerSizes);
 
-            if (firstLineUaRules.Count == 0 && firstLineAuthorRules.Count == 0) return;
+            if (rules.IsEmpty) return;
 
             var shadowBox = new CssBox(box, null);
             box.Boxes.Remove(shadowBox); // this is a detached resolution helper, never a real tree member
@@ -1738,22 +1740,23 @@ namespace PeachBrackets.Html.Parse
             // defaulted to baseline while box didn't.
             shadowBox.VerticalAlign = box.VerticalAlign;
 
-            ApplyPseudoSubjectDeclarations(valueParser, shadowBox, firstLineUaRules, firstLineAuthorRules);
+            ApplyPseudoSubjectDeclarations(valueParser, shadowBox, rules);
 
             box.ResolvedFirstLineStyle = shadowBox;
         }
 
         /// <summary>
         /// The declarations of the rules that name a pseudo-element with no box of its own (<c>::first-line</c>, <c>::selection</c>, <c>::highlight()</c>), applied to its style in the cascade's order -
-        /// user-agent normal, author normal, author important, user-agent important - with the <c>var()</c> references resolved and <c>currentcolor</c> settled. <c>revert</c> reads no earlier origin here.
+        /// user-agent normal, author normal, author important (the document's, then the host's), user-agent important - with the <c>var()</c> references resolved and <c>currentcolor</c> settled.
+        /// <c>revert</c> reads no earlier origin here.
         /// </summary>
-        internal static void ApplyPseudoSubjectDeclarations(CssValueParser valueParser, StyleCarrier target, List<IStyleRule> uaRules, List<IStyleRule> authorRules)
+        internal static void ApplyPseudoSubjectDeclarations(CssValueParser valueParser, StyleCarrier target, CssData.PseudoSubjectRules rules)
         {
             var pendingVarProperties = new PendingVarMap();
-            AssignCssBlocks(valueParser, target, uaRules, importantPass: false, null, null, null, null, pendingVarProperties);
-            AssignCssBlocks(valueParser, target, authorRules, importantPass: false, null, null, null, null, pendingVarProperties);
-            AssignCssBlocks(valueParser, target, authorRules, importantPass: true, null, null, null, null, pendingVarProperties);
-            AssignCssBlocks(valueParser, target, uaRules, importantPass: true, null, null, null, null, pendingVarProperties);
+            AssignCssBlocks(valueParser, target, rules.UserAgent, importantPass: false, null, null, null, null, pendingVarProperties);
+            ApplyAuthorRulesInLayerBands(valueParser, target, CollectionsMarshal.AsSpan(rules.Normal), importantPass: false, null, null, false, pendingVarProperties);
+            ApplyAuthorRulesInLayerBands(valueParser, target, CollectionsMarshal.AsSpan(rules.Important), importantPass: true, null, null, false, pendingVarProperties);
+            AssignCssBlocks(valueParser, target, rules.UserAgent, importantPass: true, null, null, null, null, pendingVarProperties);
             ResolveDeferredVarProperties(valueParser, target, pendingVarProperties);
             CssUtils.ApplyCurrentColor(target, valueParser);
         }
@@ -1805,12 +1808,16 @@ namespace PeachBrackets.Html.Parse
 
                 AssignCssBlocks(valueParser, shadowBox, uaRules, importantPass: false, null, null, null, null, pendingVarProperties);
                 if (box.HtmlTag is not null) TranslateAttributes(box.HtmlTag, shadowBox, valueParser);
-                ApplyAuthorRulesInLayerBands(valueParser, shadowBox, authorNormal, importantPass: false, null, null, false, pendingVarProperties);
+                ApplyAuthorRulesInLayerBands(valueParser, shadowBox, CollectionsMarshal.AsSpan(authorNormal), importantPass: false, null, null, false, pendingVarProperties);
                 if (inlineRule is not null)
                     AssignCssBlock(valueParser, shadowBox, inlineRule, importantPass: false, null, null, null, null, pendingVarProperties);
-                ApplyAuthorRulesInLayerBands(valueParser, shadowBox, authorImportant, importantPass: true, null, null, false, pendingVarProperties);
+
+                var important = CollectionsMarshal.AsSpan(authorImportant);
+                var ofDocument = CssData.DocumentRuleCount(authorImportant);
+                ApplyAuthorRulesInLayerBands(valueParser, shadowBox, important[..ofDocument], importantPass: true, null, null, false, pendingVarProperties);
                 if (inlineRule is not null)
                     AssignCssBlock(valueParser, shadowBox, inlineRule, importantPass: true, null, null, null, null, pendingVarProperties);
+                ApplyAuthorRulesInLayerBands(valueParser, shadowBox, important[ofDocument..], importantPass: true, null, null, false, pendingVarProperties);
                 AssignCssBlocks(valueParser, shadowBox, uaRules, importantPass: true, null, null, null, null, pendingVarProperties);
                 ResolveDeferredVarProperties(valueParser, shadowBox, pendingVarProperties);
                 CssUtils.ApplyCurrentColor(shadowBox, valueParser);
@@ -2402,9 +2409,8 @@ namespace PeachBrackets.Html.Parse
             else
             {
                 ICssDomNode matchNode = (ICssDomNode?)element.HtmlTag?.Node ?? AnonymousBoxNode.For(element);
-                var uaRules = cssData.GetSelectionStyleRules(media, matchNode, userAgentOnly: true, pseudoName).ToList();
-                var authorRules = cssData.GetSelectionStyleRules(media, matchNode, userAgentOnly: false, pseudoName).ToList();
-                if (uaRules.Count == 0 && authorRules.Count == 0)
+                var rules = cssData.GetPseudoSubjectRules(media, matchNode, pseudoName);
+                if (rules.IsEmpty)
                     return Store(inherited);
 
                 shadowBox = new CssBox(element, null);
@@ -2413,7 +2419,7 @@ namespace PeachBrackets.Html.Parse
                 // stays the element's unless a rule changes it). The style's ParentBox is the element, which is what the painter compares against.
                 shadowBox.InheritStyle(element);
 
-                ApplyPseudoSubjectDeclarations(valueParser, shadowBox, uaRules, authorRules);
+                ApplyPseudoSubjectDeclarations(valueParser, shadowBox, rules);
             }
 
             // A highlight inherits from its parent's highlight (CSS Pseudo-Elements 4 section 3.2), not only from its own element: an inherited property
@@ -2976,7 +2982,7 @@ namespace PeachBrackets.Html.Parse
         private static void ApplyAuthorRulesInLayerBands(
             CssValueParser valueParser,
             StyleCarrier box,
-            IReadOnlyList<CssData.LayeredStyleRule> rules,
+            ReadOnlySpan<CssData.LayeredStyleRule> rules,
             bool importantPass,
             IReadOnlyDictionary<string, string?>? revertTarget,
             IReadOnlyDictionary<string, string>? customPropertyRevertTarget,
@@ -3001,7 +3007,7 @@ namespace PeachBrackets.Html.Parse
         }
 
         /// <summary>
-        /// Puts the author's and the inline style's <c>!important</c> declarations that the animation step reads on the box ahead
+        /// Puts the author's, the inline style's and the host's <c>!important</c> declarations that the animation step reads on the box ahead
         /// of it: the <c>animation-*</c> properties, the custom properties and <c>color</c>. The step sits before the important
         /// phases (the animation origin outranks normal declarations only), but
         /// <list type="bullet">
@@ -3018,18 +3024,23 @@ namespace PeachBrackets.Html.Parse
         private static bool PreApplyImportantForAnimation(
             CssValueParser valueParser,
             StyleCarrier box,
-            IReadOnlyList<CssData.LayeredStyleRule> authorImportant,
+            List<CssData.LayeredStyleRule> authorImportant,
             IStyleRule? inlineRule,
             PendingVarMap pendingVarProperties,
             HashSet<string> importantCustomProperties)
         {
             var colorIsImportant = false;
+            var important = CollectionsMarshal.AsSpan(authorImportant);
+            var ofDocument = CssData.DocumentRuleCount(authorImportant);
 
-            foreach (var layered in authorImportant)
+            foreach (var layered in important[..ofDocument])
                 colorIsImportant |= PreApplyImportantDeclarations(valueParser, box, layered.Rule, pendingVarProperties, importantCustomProperties);
 
             if (inlineRule is not null)
                 colorIsImportant |= PreApplyImportantDeclarations(valueParser, box, inlineRule, pendingVarProperties, importantCustomProperties);
+
+            foreach (var layered in important[ofDocument..])
+                colorIsImportant |= PreApplyImportantDeclarations(valueParser, box, layered.Rule, pendingVarProperties, importantCustomProperties);
 
             return colorIsImportant;
         }

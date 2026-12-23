@@ -141,7 +141,10 @@ public sealed class HtmlDocumentOptions
     /// </summary>
     public bool EnableTexMath { get; set; }
 
-    /// <summary>CSS added to the built-in defaults and applied before the document's own style sheets, or null for none.</summary>
+    /// <summary>
+    /// CSS added to the built-in defaults and applied before the document's own style sheets, or null for none. A normal declaration in it is overridden by the document's as one of an
+    /// earlier author style sheet is; an <c>!important</c> one holds over everything the document declares, its own <c>!important</c> declarations included.
+    /// </summary>
     public string? UserStyleSheet { get; set; }
 
     /// <summary>
