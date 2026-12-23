@@ -192,6 +192,54 @@ namespace PeachBrackets.Html.Paint
             return union.ToRect();
         }
 
+        /// <summary>
+        /// The union of what <paramref name="fragment"/> and its descendants paint in this fragmentainer, their shadows and outlines included,
+        /// or null when nothing has an extent. Unlike <see cref="SubtreeExtent"/> it leaves out the parts of the box on other pages, and without
+        /// <paramref name="withText"/> also the text and the boxes that paint nothing of their own.
+        /// </summary>
+        private static Rect? PaintedExtent(BoxFragment fragment, bool withText)
+        {
+            var union = new ExtentUnion();
+            if (withText)
+                AccumulateExtent(fragment, ref union, excluded: null);
+            else
+                AccumulateDecoratedExtent(fragment, ref union);
+
+            if (union.ToRect() is not { } extent)
+                return null;
+
+            var bleed = SubtreeBleed(fragment);
+            return bleed > 0 ? new Rect(extent.X - bleed, extent.Y - bleed, extent.Width + 2 * bleed, extent.Height + 2 * bleed) : extent;
+        }
+
+        private static void AccumulateDecoratedExtent(BoxFragment node, ref ExtentUnion union)
+        {
+            var box = node.Box;
+
+            // A box of a kind of its own (an image, a formula, a form field) is taken to paint something. A list marker made of text is text.
+            var isText = box.GetType() == typeof(CssBox) || box is CssBoxMarker { ContentImage: null } or CssBoxFootnoteCall or CssBoxFootnoteMarker;
+            if (!isText || box.HasOwnBackground || HasOwnEdges(box))
+            {
+                union.Add(node.Rect);
+                foreach (var line in node.Lines)
+                    union.Add(line.Rect);
+            }
+
+            foreach (var word in node.Words)
+            {
+                if (word.Word.IsImage)
+                    union.Add(word.Rect);
+            }
+
+            foreach (var child in node.Children)
+                AccumulateDecoratedExtent(child, ref union);
+        }
+
+        private static bool HasOwnEdges(CssBox box) =>
+            box.ActualBorderTopWidth > 0 || box.ActualBorderRightWidth > 0 || box.ActualBorderBottomWidth > 0 || box.ActualBorderLeftWidth > 0
+            || box.ActualOutlineWidth > 0 || box.ActualColumnRuleWidth > 0
+            || (!string.IsNullOrEmpty(box.BoxShadow) && box.BoxShadow != Keywords.None);
+
         private static void AccumulateExtent(BoxFragment node, ref ExtentUnion union, HashSet<BoxFragment>? excluded)
         {
             union.Add(node.Rect);

@@ -1439,9 +1439,14 @@ namespace PeachBrackets.Html.Paint
             // already does - that mechanism moves a box's paint call across ancestor boundaries
             // entirely, which isn't needed or wanted here since "#eyes-a" itself already belongs to
             // this stacking context's own direct children).
+            //
+            // Where the passes would only change the order things are written in, and not what the page shows, the in-flow
+            // content is painted in document order instead (see FlowPaintsInDocumentOrder).
+            var inDocumentOrder = FlowPaintsInDocumentOrder(layerBoxes);
+
             foreach (var p in layerBoxes)
             {
-                if (!StackingOrder.ActsAsInline(p.Box) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
+                if ((inDocumentOrder || !StackingOrder.ActsAsInline(p.Box)) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
                     PaintStackingParticipant(g, p);
             }
 
@@ -1456,7 +1461,7 @@ namespace PeachBrackets.Html.Paint
 
             foreach (var p in layerBoxes)
             {
-                if (StackingOrder.ActsAsInline(p.Box) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
+                if (!inDocumentOrder && StackingOrder.ActsAsInline(p.Box) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
                     PaintStackingParticipant(g, p);
             }
 
@@ -1468,6 +1473,50 @@ namespace PeachBrackets.Html.Paint
                 if (PaintsWithPositioned(p.Box))
                     PaintStackingParticipant(g, p);
             }
+        }
+
+        /// <summary>
+        /// Whether the in-flow participants of one layer can be painted in document order with the same picture as in the block pass and the
+        /// inline pass. A participant is painted whole, its text included, so the two passes put the text of a list, a table or a quotation
+        /// ahead of the plain paragraphs before it, and a reader that takes the text in the order of the page's content (search, copying, a
+        /// screen reader without the structure tree) gets it in that order. The order shows only where something a block paints besides text
+        /// meets inline content that comes before it, so any such overlap keeps the passes, and so does a float, which belongs between them.
+        /// Text over text is in document order in Appendix E too.
+        /// </summary>
+        private static bool FlowPaintsInDocumentOrder(List<StackingOrder.StackingParticipant> layerBoxes)
+        {
+            Rect? inlineSoFar = null;
+
+            foreach (var p in layerBoxes)
+            {
+                if (PaintsWithPositioned(p.Box))
+                    continue;
+
+                if (p.Box.IsFloated)
+                    return false;
+
+                var isInline = StackingOrder.ActsAsInline(p.Box);
+                if (!isInline && inlineSoFar is null)
+                    continue;
+
+                if (PaintedExtent(p.Fragment, withText: isInline) is not { } extent)
+                    continue;
+
+                if (isInline)
+                    inlineSoFar = inlineSoFar is { } before ? Union(before, extent) : extent;
+                else if (Overlap(inlineSoFar!.Value, extent))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>Whether two extents share an area. Edges that only touch, as those of stacked blocks do up to rounding, do not.</summary>
+        private static bool Overlap(Rect a, Rect b)
+        {
+            const double touching = 0.01;
+            return Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left) > touching
+                && Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top) > touching;
         }
 
         /// <summary>

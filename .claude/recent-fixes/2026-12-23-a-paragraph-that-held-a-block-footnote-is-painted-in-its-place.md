@@ -7,5 +7,4 @@ The parser puts an anonymous block around the inline content beside a block-leve
 paragraph then has one block-level child, so `StackingOrder.ActsAsInline` left it to the block pass of `PaintLayer`, before the pass that paints its siblings.
 An anonymous block around an inline run (`IsInlineRunWrapper`) now counts as the inline content it holds, which is what CSS 2.1 Appendix E says about its text.
 
-Still open: a real block between plain paragraphs (`<p>a</p><div><p>b</p></div><p>c</p>`) is painted first, with its text. Appendix E paints only the
-backgrounds of blocks in that step.
+A real block between plain paragraphs is covered by `2026-12-23-in-flow-content-is-painted-in-document-order.md`.
