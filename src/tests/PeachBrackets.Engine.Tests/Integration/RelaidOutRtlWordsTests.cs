@@ -30,4 +30,25 @@ public class RelaidOutRtlWordsTests
         Assert.NotEmpty(before);
         Assert.Equal(before, after);
     }
+
+    // A comma after a Latin word takes the direction of the line, so in a right-to-left one it stands at the left end of the word and its last letter ends the line:
+    // the pair of the letter and the comma is not kerned, as it is where the comma follows the letter. The letter would otherwise stand off the edge of the line.
+    [Theory]
+    [InlineData("ltr", true)]
+    [InlineData("rtl", false)]
+    public async Task ALetterAndACommaAreKernedOnlyWhereTheyStandSideBySide(string direction, bool isKerned)
+    {
+        var html = $"<html><body><div style=\"font: 100px sans-serif; direction: {direction}\"><span>MAP,</span></div><div style=\"font: 100px sans-serif\"><span>MAP</span></div></body></html>";
+        List<double> widths = [];
+        await LayoutHarness.LayoutAsync(html, configureRenderContext: BundledFonts.PinSansSerifAsync, after: (root, _, g) =>
+        {
+            var words = LayoutHarness.Descendants(root).SelectMany(b => b.Words).OfType<CssRectWord>().Where(w => !w.IsSpaces).ToArray();
+            var font = LayoutHarness.Descendants(root).First(b => b.Words.Count > 0).ActualFont;
+            widths.AddRange([words.Where(w => w.Top == words[0].Top).Sum(w => w.Width), words[^1].Width, g.MeasureString(",", font).Width]);
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(isKerned, widths[0] - widths[1] - widths[2] < -1);
+        if (!isKerned) Assert.Equal(widths[1] + widths[2], widths[0], 0.001);
+    }
 }

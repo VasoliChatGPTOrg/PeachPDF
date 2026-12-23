@@ -9196,12 +9196,14 @@ namespace PeachBrackets.Html.Dom
         /// The kerning between the end of the word at <paramref name="index"/> and the start of the one after it, when nothing but a place a line may end lies between them
         /// (<c>annotation-</c> and <c>xml</c>): the words are measured one by one, which leaves out what the font does to the pair, and a browser shapes the run whole. It is
         /// added to the first word's width, so the second starts where the whole run would put it. Zero for anything else - a space between them (which a font does not kern
-        /// across), another font or shaping, letter spacing, or script whose characters break everywhere (CJK), where a measurement per pair would cost a lot and kern nothing.
+        /// across), another level of writing direction (a comma after a Latin word in a right-to-left line stands at the other end of the word, not beside its last letter),
+        /// another font or shaping, letter spacing, or script whose characters break everywhere (CJK), where a measurement per pair would cost a lot and kern nothing.
         /// </summary>
         private double KerningWithNextWord(Canvas g, int index, CssRect word, Font font)
         {
             if (index + 1 >= Words.Count || word is not CssRectWord { PreMirrorText: { Length: > 0 } text } current
                 || Words[index + 1] is not CssRectWord { PreMirrorText: { Length: > 0 } nextText } next
+                || current.BidiLevel != next.BidiLevel
                 || current.HasSpaceAfter || next.HasSpaceBefore || ActualLetterSpacing != 0
                 || text.IndexOfAny(['\n', '\t']) >= 0 || nextText.IndexOfAny(['\n', '\t']) >= 0
                 || text[^1] >= '\u2E80' || nextText[0] >= '\u2E80' || char.IsSurrogate(text[^1]) || char.IsSurrogate(nextText[0]))
