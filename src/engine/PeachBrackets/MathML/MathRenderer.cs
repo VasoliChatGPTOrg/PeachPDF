@@ -81,9 +81,18 @@ namespace PeachBrackets.MathML
                     break;
 
                 case MathPaintKind.Glyphs when box.Glyphs is { Count: > 0 }:
-                    var placements = box.Glyphs
-                        .Select(gl => new GlyphPlacement(gl.GlyphIndex, x + gl.X, y + gl.Y))
-                        .ToList();
+                    // One of the glyphs carries the operator as its text, so it is found and copied once however many parts it is built of:
+                    // the one nearest the baseline, where the text beside it stands.
+                    var carrier = box.Glyphs.MinBy(gl => System.Math.Abs(gl.Y));
+                    var placements = new List<GlyphPlacement>(box.Glyphs.Count);
+                    var told = false;
+                    foreach (var gl in box.Glyphs)
+                    {
+                        var tells = !told && gl == carrier;
+                        told |= tells;
+                        placements.Add(new GlyphPlacement(gl.GlyphIndex, x + gl.X, y + gl.Y, tells ? box.Text : null));
+                    }
+
                     g.DrawGlyphs(placements, box.Font!, box.PaintColor);
                     break;
             }

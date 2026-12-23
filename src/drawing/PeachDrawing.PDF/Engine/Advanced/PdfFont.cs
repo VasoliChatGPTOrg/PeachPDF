@@ -58,6 +58,10 @@ internal class PdfFont : PdfDictionary
             _characterMapInfo.AddShapedGlyph(glyphIndex, sourceText);
     }
 
+    /// <summary>Registers a glyph drawn by its index and gives the code to draw it with; see <see cref="Advanced.CharacterMapInfo.AddPlacedGlyph"/>.</summary>
+    internal int AddPlacedGlyph(int glyphIndex, string? sourceText) =>
+        _characterMapInfo is not null ? _characterMapInfo.AddPlacedGlyph(glyphIndex, sourceText) : glyphIndex;
+
     /// <summary>
     /// Gets or sets the CharacterMapInfo.
     /// </summary>

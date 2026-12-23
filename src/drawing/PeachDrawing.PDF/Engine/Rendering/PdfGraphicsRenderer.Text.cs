@@ -392,19 +392,16 @@ internal sealed partial class PdfGraphicsRenderer
         // own draw loop), these glyphs never go through shaping at all - nothing else registers
         // them with the embedded font's subsetter/CID map. Without this, each glyph index drawn
         // below would reference a glyph the subset font never actually includes, rendering blank.
-        // A glyph with no source text (a stretchy-operator assembly part/size variant has no
-        // Unicode meaning of its own) gets an empty ToUnicode mapping - the glyph itself still
-        // renders correctly, only copy/paste extraction is affected. A caller that knows the
-        // text (an imported document's glyphs) passes it on GlyphPlacement.Text.
+        // A caller that knows the text of a glyph (an imported document's glyphs, the one glyph of a
+        // stretched operator that stands for the operator) passes it on GlyphPlacement.Text; the others
+        // map to an invisible character. A glyph drawn for several texts gets a code for each.
         PdfFont? realizedFont = _gfxState._realizedFont;
         foreach (var glyph in glyphs)
-            realizedFont?.AddShapedGlyph(glyph.GlyphIndex, glyph.Text ?? "");
-
-        foreach (var glyph in glyphs)
         {
+            var code = realizedFont?.AddPlacedGlyph(glyph.GlyphIndex, glyph.Text) ?? glyph.GlyphIndex;
             MoveTextTo(new PaintPoint(glyph.X, glyph.Y), 0);
             _content.Append('<');
-            AppendHexCodeUnit((char)glyph.GlyphIndex);
+            AppendHexCodeUnit((char)code);
             _content.Append("> Tj\n");
         }
     }

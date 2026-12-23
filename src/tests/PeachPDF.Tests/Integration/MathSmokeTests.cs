@@ -1,6 +1,8 @@
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using PeachDrawing.PDF;
 using PeachPDF.Tests.TestSupport;
 using Xunit;
 
@@ -31,6 +33,35 @@ namespace PeachPDF.Tests.Integration
             var ms = new MemoryStream();
             doc.Save(ms);
             return Encoding.Latin1.GetString(ms.ToArray());
+        }
+
+        /// <summary>
+        /// A stretched operator is drawn by glyph index, as a size variant or as parts one of which may repeat. It used to have no text at all, so an
+        /// arrow over a letter or a tall bracket could not be found or copied.
+        /// </summary>
+        [Theory]
+        [InlineData("<mover><mn>33</mn><mo>→</mo></mover>", "→")]
+        [InlineData("<mover><mn>3333333333333333</mn><mo>→</mo></mover>", "→")]
+        [InlineData("<munder><mn>3333333333333333</mn><mo>⏟</mo></munder>", "⏟")]
+        [InlineData("<mrow><mo>(</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>)</mo></mrow>", "()")]
+        [InlineData("<mrow><mo>{</mo><mtable><mtr><mtd><mn>1</mn></mtd></mtr><mtr><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd></mtr><mtr><mtd><mn>4</mn></mtd></mtr><mtr><mtd><mn>5</mn></mtd></mtr></mtable></mrow>", "{")]
+        [InlineData("<mrow><mo>→</mo><mover><mn>3333333333333333</mn><mo>→</mo></mover></mrow>", "→→")]
+        [InlineData("<msqrt><mfrac><mn>1</mn><mn>2</mn></mfrac></msqrt>", "√")]
+        [InlineData("<mstyle displaystyle='true'><mo>∑</mo></mstyle>", "∑")]
+        public async Task AStretchedOperator_IsReadOnceFromThePage(string formula, string expected)
+        {
+            var generator = new PdfGenerator();
+            using (var stream = File.OpenRead(BundledFonts.Math))
+                await generator.AddFontFromStream(stream);
+            generator.AddFontFamilyMapping("TestMath", "STIX Two Math");
+
+            var document = await generator.GeneratePdf(
+                $"<style>math {{ font-family: TestMath }}</style><body><math>{formula}</math></body>", new PdfGenerateConfig { PageSize = PageSize.A4 });
+            using var saved = new MemoryStream();
+            document.Save(saved);
+
+            var text = PdfPageSource.Open(saved.ToArray()).GetText(0).Text;
+            Assert.Equal(expected, string.Concat(text.Where(c => !char.IsWhiteSpace(c) && !char.IsAsciiDigit(c) && c != '\u200B')));
         }
 
         [Fact]

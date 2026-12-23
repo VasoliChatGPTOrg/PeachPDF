@@ -668,6 +668,7 @@ namespace PeachBrackets.MathML
                 Descent = descent,
                 Children = [],
                 PaintKind = MathPaintKind.Glyphs,
+                Text = token.Text,
                 Font = font,
                 Glyphs = chosen.IsAssembly
                     ? [.. chosen.Parts.Select(p => new MathPositionedGlyph(p.GlyphId, p.OffsetDesignUnits * scale, 0))]
@@ -759,6 +760,7 @@ namespace PeachBrackets.MathML
                 Descent = halfGlyph - center,
                 Children = [],
                 PaintKind = MathPaintKind.Glyphs,
+                Text = token.Text,
                 Font = font,
                 Glyphs = PositionStretchedGlyphs(chosen, halfGlyph - center, scale, font, center),
                 PaintColor = token.PaintColor,
@@ -803,6 +805,7 @@ namespace PeachBrackets.MathML
                     ItalicCorrection = assembly.ItalicsCorrection * scale,
                     Children = [],
                     PaintKind = MathPaintKind.Glyphs,
+                    Text = token.Text,
                     Font = font,
                     Glyphs = PositionStretchedGlyphs(assembled, half - axis, scale, font, axis),
                     PaintColor = token.PaintColor,
@@ -829,6 +832,7 @@ namespace PeachBrackets.MathML
                 ItalicCorrection = mathTable.GlyphInfo.GetItalicsCorrection(variant.GlyphId) * scale,
                 Children = [],
                 PaintKind = MathPaintKind.Glyphs,
+                Text = token.Text,
                 Font = font,
                 Glyphs = [new MathPositionedGlyph(variant.GlyphId, 0, drop)],
                 PaintColor = token.PaintColor,
@@ -1070,6 +1074,7 @@ namespace PeachBrackets.MathML
                     Descent = descent,
                     Children = [],
                     PaintKind = MathPaintKind.Glyphs,
+                    Text = "\u221A",
                     Font = signFont,
                     Glyphs = chosen.IsAssembly
                         ? PositionStretchedGlyphs(chosen, signSize - vinculumTop, signScale)
@@ -1100,9 +1105,10 @@ namespace PeachBrackets.MathML
                 children.Add(new MathPositionedBox(index, kernBefore, -raise));
             }
 
-            children.Add(new MathPositionedBox(radicand, groupX, 0));
+            // The sign first: the text of the page is read in the order it is drawn in.
             if (signBox is not null)
                 children.Add(new MathPositionedBox(signBox, groupX - signWidth, 0));
+            children.Add(new MathPositionedBox(radicand, groupX, 0));
 
             return new MathBox
             {

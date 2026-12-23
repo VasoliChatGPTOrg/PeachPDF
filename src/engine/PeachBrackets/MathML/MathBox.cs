@@ -60,8 +60,9 @@ namespace PeachBrackets.MathML
 
         public MathPaintKind PaintKind { get; init; } = MathPaintKind.None;
 
-        /// <summary><see cref="MathPaintKind.Text"/> only: the run to draw via <c>Canvas.DrawString</c>,
-        /// at this box's own origin baseline.</summary>
+        /// <summary><see cref="MathPaintKind.Text"/>: the run to draw via <c>Canvas.DrawString</c>,
+        /// at this box's own origin baseline. For <see cref="MathPaintKind.Glyphs"/> the character the glyphs
+        /// together stand for, which a document keeps with them as their text.</summary>
         public string? Text { get; init; }
 
         /// <summary><see cref="MathPaintKind.Text"/>/<see cref="MathPaintKind.Glyphs"/> only: the font

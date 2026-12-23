@@ -243,6 +243,17 @@ internal class CharacterMapInfo
         MapGlyphToText(glyphIndex, sourceText);
     }
 
+    /// <summary>
+    /// Registers a glyph drawn by its index for <paramref name="sourceText"/>, or for no text (null or empty). Unlike <see cref="AddShapedGlyph"/> it
+    /// keeps apart the texts one glyph is drawn for: the part an arrow is lengthened with stands for the arrow once and for nothing every other time.
+    /// </summary>
+    /// <returns>The code to draw the glyph with.</returns>
+    public int AddPlacedGlyph(int glyphIndex, string? sourceText)
+    {
+        GlyphIndices.Add(glyphIndex);
+        return MapGlyphToText(glyphIndex, string.IsNullOrEmpty(sourceText) ? NoText.AsSpan() : sourceText.AsSpan());
+    }
+
     public int[] GetGlyphIndices()
     {
         int[] indices = new int[GlyphIndices.Count];
