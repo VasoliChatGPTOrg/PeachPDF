@@ -66,5 +66,24 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Single(drawn, t => t == "deep");
             Assert.Single(drawn, t => t == "two");
         }
+
+        /// <summary>
+        /// A block-level footnote leaves its paragraph with an anonymous block around the rest of its text. That paragraph used to be painted in the pass of the
+        /// blocks, ahead of every paragraph before it that has only text, and the text of the page was read in that order.
+        /// </summary>
+        [Fact]
+        public async Task AParagraphThatHeldABlockFootnote_IsPaintedInItsPlace()
+        {
+            var (_, container) = await LayoutAsync(
+                "<style>body{margin:0}p{font:10pt/12pt sans-serif}</style>"
+                + "<body><p>first</p><p>second<span style='display:block;float:footnote'>note</span> tail</p><p>third</p></body>",
+                pageWidth: 400, pageHeight: 400, margin: 20);
+
+            var g = new TestRecordingGraphics();
+            new FragmentPainter(container).Paint(g, container.FragmentTree!.Fragmentainers[0]);
+
+            string[] words = ["first", "second", "tail", "third"];
+            Assert.Equal(words, g.Log.OfType<TestRecordingGraphics.DrawStringCall>().Select(d => d.Text).Where(words.Contains));
+        }
     }
 }

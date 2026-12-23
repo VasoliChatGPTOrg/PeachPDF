@@ -7,4 +7,4 @@ units). The comma takes the direction of the line and stands at the left end of 
 spacing, but not for the same embedding level, although `ParseToWords` splits a text into words where the level changes. Text is shaped run by run, and a run
 has one level (UAX #9, HarfBuzz and browsers do the same), so words of two levels now have no pair between them.
 
-The test compares the width of `Kant,` in both directions with the widths of its parts. In a left-to-right line both have one level and are kerned as before.
+The test compares the width of `MAP,` in both directions with the widths of its parts. In a left-to-right line both have one level and are kerned as before.

@@ -271,9 +271,11 @@ namespace PeachBrackets.Html.Paint
         /// - e.g. Acid2's own "#eyes-a", a div around nothing but its resolved inline &lt;object&gt;
         /// image). <c>Boxes.Count > 0</c> guards against misclassifying a genuinely empty block box as
         /// inline (<see cref="System.Linq.Enumerable.All{T}"/> on an empty sequence is vacuously true).
+        /// An anonymous block around a run of inline content counts as that content: a paragraph whose block-level footnote has left it
+        /// holds its text in one, and painted in the block pass that text came ahead of the paragraphs before it in the reading order of the page.
         /// </summary>
         internal static bool ActsAsInline(CssBox box) =>
-            !IsFlexOrGridItem(box) && (box.IsInline || (box.Boxes.Count > 0 && box.Boxes.All(b => b.IsInline)));
+            !IsFlexOrGridItem(box) && (box.IsInline || (box.Boxes.Count > 0 && box.Boxes.All(b => b.IsInline || b.IsInlineRunWrapper)));
 
         /// <summary>
         /// Whether <paramref name="box"/> is an item of a flex or grid container. Such an item is block-level (CSS Display 3 §2.7) and paints as an
