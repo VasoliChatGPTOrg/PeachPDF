@@ -1627,6 +1627,22 @@ namespace PeachBrackets.Html.Fragmentation
         }
 
         /// <summary>
+        /// Discards everything layout has stated about the fragmentainers from <paramref name="slot"/> on - columns, repeated headers, continued boxes -
+        /// for a pass that is run again from its start.
+        /// </summary>
+        internal void ForgetRecordedFrom(int slot)
+        {
+            foreach (var key in new List<(CssBox Root, int Slot)>(_capturedInstances.Keys))
+            {
+                if (key.Slot >= slot) ClearCapturedInstances(key.Root, key.Slot);
+            }
+
+            foreach (var box in new List<CssBox>(_continuationShells.Keys)) ClearContinuationShells(box, slot);
+            foreach (var box in new List<CssBox>(_displacements.Keys)) ClearFragmentDisplacements(box, slot);
+            foreach (var box in new List<CssBox>(_inlineFrames.Keys)) ClearInlineFrames(box, slot);
+        }
+
+        /// <summary>
         /// How many nested fragmentainers <paramref name="contextRoot"/> has recorded in <paramref name="slot"/>.
         /// </summary>
         /// <summary>

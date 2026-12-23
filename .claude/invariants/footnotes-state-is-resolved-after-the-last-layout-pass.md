@@ -6,6 +6,9 @@ and `PageFloatPlacements` describe one particular layout of `Root`. `AttachFootn
 `ResolveFootnotesForThisAttempt`/`ResolvePageFloatsForThisAttempt` after it** - or the state describes a layout the
 tree has since left, and an area is attached to a page its call is not on, or dropped.
 
+The room for notes at the foot of a page (`FootnoteAreaHeightsBySlot`) is the exception: `LayoutDocument` decides it itself, page by page
+(`HtmlContainerInt.FootnotePages.cs`), and a resolve only groups the calls and draws.
+
 The footnote loop in `PerformLayout` already ends on a resolve. The `target-counter(_, page)` loop is the second
 place that relays out, and it did not (#757): 55 of 77 swept layouts of a toc-plus-footnote document lost a note
 area. A new reflow loop (another convergence pass, a per-page reflow) needs the same resolve as its last step.

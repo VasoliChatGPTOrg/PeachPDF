@@ -516,13 +516,16 @@ namespace PeachBrackets.Html.Dom
             // filling rather than merely of the page grid.
             var gridBand = container.BandStartingAt(Top);
 
-            // Where the word's line begins, not the word: a word taller than its line box (a heading set tighter than its
-            // font) pokes above it, so a line that starts at a page's top edge has words that start in the page before.
-            var lineTop = Line?.FlowTop is { } flowTop ? System.Math.Max(Top, flowTop) : Top;
-            var band = container.BandBeingFilled(lineTop, gridBand);
+            var band = container.BandBeingFilled(TopWithinLine, gridBand);
 
             return HtmlContainerInt.FallsPast(Bottom + reservedEnd, band);
         }
+
+        /// <summary>
+        /// The top that says which page this word is on. Where the word's line begins, not the word: a word taller than its line box (a heading set
+        /// tighter than its font) or raised in it pokes above it, so a line that starts at a page's top edge has words that start in the page before.
+        /// </summary>
+        private double TopWithinLine => Line?.FlowTop is { } flowTop ? System.Math.Max(Top, flowTop) : Top;
 
         /// <summary>
         /// Whether the line this word sits on, from the line's top at <paramref name="lineTop"/> down to this
@@ -592,7 +595,7 @@ namespace PeachBrackets.Html.Dom
             // name different fragmentainers, which they could if this read the context's own SlotIndex, a
             // cursor StepOverTo moves.
             var reservedEnd = clonedBottom
-                              + (container.CurrentFragmentainer?.BandEndInsetOf(container.SlotStartingAt(Top)) ?? 0);
+                              + (container.CurrentFragmentainer?.BandEndInsetOf(container.SlotStartingAt(TopWithinLine)) ?? 0);
 
             return (clonedTop, reservedEnd);
         }

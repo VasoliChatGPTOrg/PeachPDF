@@ -288,6 +288,15 @@ namespace PeachBrackets.Html.Fragmentation
         /// </remarks>
         /// <param name="slot">the fragmentainer being asked about, which the caller already knows</param>
         internal double BandEndInsetOf(int slot) =>
+            (KeepsPageReservations ? Container.TotalBandEndReservationFor(slot) : 0) + ReservedBandEndOf(slot);
+
+        /// <summary>
+        /// Whether this context keeps the room at the foot of each page its footnotes and bottom floats need, page by page: a pass can go on over
+        /// several pages (a forced break steps it on, see <see cref="StepOverTo"/>), and each has a room of its own.
+        /// </summary>
+        internal bool KeepsPageReservations { get; init; }
+
+        private double ReservedBandEndOf(int slot) =>
             _bandEndReservation is { } reservation
             && slot >= reservation.FromSlot
             && SlotIndex <= reservation.MadeAtSlot
@@ -347,7 +356,7 @@ namespace PeachBrackets.Html.Fragmentation
         {
             var previous = _bandEndReservation;
 
-            _bandEndReservation = (fromSlot, SlotIndex, BandEndInsetOf(fromSlot) + amount);
+            _bandEndReservation = (fromSlot, SlotIndex, ReservedBandEndOf(fromSlot) + amount);
 
             return previous;
         }

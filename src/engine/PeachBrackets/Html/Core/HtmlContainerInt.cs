@@ -2145,7 +2145,7 @@ namespace PeachBrackets.Html
             FootnoteAreaHeightsBySlot = [];
             _footnoteAreasBySlot = [];
             FootnoteNumberContext = null;
-            _footnoteNumberingSignature = string.Empty;
+            ForgetFootnotePages();
             ColumnFragmentainers.Clear();
             FootnoteAreaHeightsByColumn = [];
             PageFloats.Clear();
@@ -2843,9 +2843,10 @@ namespace PeachBrackets.Html
             if (HasFootnotes || HasPageFloats)
             {
                 var footnoteRootWidth = IcbWidthSeed(MaxSize.Width > 0 ? MaxSize.Width : Math.Ceiling(ActualSize.Width));
-                // Ten, not six: columns of a definite height (#2238) are as tall as that height, and the dense column-note sweep
-                // then needs up to nine passes to hold its floors (FootnoteColumnConvergenceIntegrationTests).
-                const int maxFootnotePasses = 10;
+                // Sixteen, not six: columns of a definite height (#2238) are as tall as that height, and the dense column-note sweep
+                // then needs up to thirteen passes to hold its floors (FootnoteColumnConvergenceIntegrationTests). Notes at the foot of the
+                // page need one: their room is decided while the page is filled.
+                const int maxFootnotePasses = 16;
 
                 BeginFootnoteConvergence();
 
@@ -3776,6 +3777,7 @@ namespace PeachBrackets.Html
                 ClearNamedPageElements();
                 PageGeometry.Reset();
                 ClearBlankSlotReservations();
+                BeginFootnotePages();
             }
 
             // One footnote-policy: line break per call per LayoutDocument invocation - without this, a
@@ -3822,21 +3824,14 @@ namespace PeachBrackets.Html
 
                 for (var pass = 0; pass < maxPasses; pass++)
                 {
-                    var context = new FragmentainerContext(this, Root!, slot);
+                    // The room at the foot of each page is asked of the page itself (KeepsPageReservations): a pass can fill more than one. For footnotes it
+                    // is decided when the pass ends (FootnotesNeedAnotherPass, below), for page floats by the attempt before
+                    // (ResolvePageFloatsForThisAttempt) - a page float's presence on this slot is discovered only once its natural
+                    // Location has already settled, so the very first attempt always sees zero there; the convergence loop in
+                    // PerformLayout re-enters LayoutDocument with the newly-discovered amount until it stops changing. No
+                    // RestoreBandStart: this context is fresh, discarded when the pass ends, so there is nothing to unwind.
+                    var context = new FragmentainerContext(this, Root!, slot) { KeepsPageReservations = true };
                     CurrentFragmentainer = context;
-
-                    // Seeded from the previous attempt's own resolution (ResolveFootnotesForThisAttempt/
-                    // ResolvePageFloatsForThisAttempt) - a footnote's or page float's presence on this slot
-                    // is discovered only once its natural Location has already settled, so the very first
-                    // attempt always seeds zero here; the convergence loop in PerformLayout re-enters
-                    // LayoutDocument with the newly-discovered amount until it stops changing. No
-                    // RestoreBandEnd/RestoreBandStart: this context is fresh, discarded when the pass ends,
-                    // so there is nothing to unwind.
-                    var bandEndReservation = TotalBandEndReservationFor(slot);
-                    if (bandEndReservation > 0)
-                    {
-                        context.ReserveBandEnd(slot, bandEndReservation);
-                    }
 
                     if (TopFloatAreaHeightsBySlot.TryGetValue(slot, out var topFloatAreaHeight) && topFloatAreaHeight > 0)
                     {
@@ -3853,6 +3848,8 @@ namespace PeachBrackets.Html
                     // driver back to it. Recorded before the pass runs, since that is the state re-entering
                     // it needs and nothing the pass produces can be part of it.
                     RecordPassEntry(slot, token);
+
+                    var continued = HasFootnotes ? TopsOfContinuedBoxes(token) : null;
 
                     Root!.ResumeAt(token, resumeTopOverride: null);
                     await Root.PerformLayout(g);
@@ -3892,9 +3889,25 @@ namespace PeachBrackets.Html
 
                     var next = context.OutgoingToken;
 
+                    // How far this pass reached is the context's own cursor to answer, not something to
+                    // re-derive from the record it stopped with: a forced break steps a pass over slots
+                    // without ending it (FragmentainerContext.StepOverTo), so the pass can have placed
+                    // content well past the slot it opened with.
+                    var lastSlot = next is null
+                        ? LastSlotAnyGeometryTouches(context.SlotIndex)
+                        : Math.Max(context.SlotIndex, next.ResumeSlotIndex - 1);
+
+                    if (HasFootnotes && HasRealPageGrid && await FootnotesNeedAnotherPass(g, slot, lastSlot))
+                    {
+                        DiscardPass(slot, ref token, continued!);
+                        // Same reasoning as the widows rewind above.
+                        FootnotePolicyLineBreaksTakenThisPass.Clear();
+                        continue;
+                    }
+
                     if (next is null)
                     {
-                        emitter.EmitPass(slot, LastSlotAnyGeometryTouches(context.SlotIndex), token, null);
+                        emitter.EmitPass(slot, lastSlot, token, null);
                         concluded = true;
                         break;
                     }
@@ -3931,12 +3944,7 @@ namespace PeachBrackets.Html
                     // It is not always empty: a monolithic subtree is laid out in a single pass and can
                     // cover bands past the one it started in, and a box placed far down the document means
                     // the next pass's slot is not this one plus one.
-                    //
-                    // How far this pass reached is the context's own cursor to answer, not something to
-                    // re-derive from the record it stopped with: a forced break steps a pass over slots
-                    // without ending it (FragmentainerContext.StepOverTo), so the pass can have placed
-                    // content well past the slot it opened with.
-                    emitter.EmitPass(slot, Math.Max(context.SlotIndex, next.ResumeSlotIndex - 1), token, next);
+                    emitter.EmitPass(slot, lastSlot, token, next);
 
                     // A layout that is asked to stop where it has done what it was for (see ScratchLayout) leaves the passes after it unrun: the boxes they would have laid out keep
                     // the geometry they have.
@@ -3960,6 +3968,8 @@ namespace PeachBrackets.Html
                 // statement, which sits after the loop rather than inside it.
                 if (!concluded && !_layoutTruncated && token is not null)
                     await LayoutTheRemainderMonolithically(g, emitter, token, slot);
+
+                if (!_layoutTruncated) EndFootnotePages();
             }
             finally
             {
@@ -5104,12 +5114,6 @@ namespace PeachBrackets.Html
         internal Dictionary<Fragmentation.ColumnAreaKey, double> FootnoteAreaHeightsByColumn { get; private set; } = [];
 
         /// <summary>
-        /// Every footnote number and the exact call/marker text it produced on the previous convergence
-        /// pass, in document order - the fixpoint test for numbering, alongside the reserved-height one.
-        /// </summary>
-        private string _footnoteNumberingSignature = string.Empty;
-
-        /// <summary>
         /// Space between two stacked footnote bodies on the same page. Stays here rather than moving to
         /// <see cref="FootnoteAreaRule"/> with the area's other spacing: this is how bodies stack
         /// <em>within</em> the area's content box, not part of the box model <c>@footnote</c> styles.
@@ -5249,8 +5253,7 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>
-        /// Applies <paramref name="number"/> to <paramref name="call"/> and its marker, and records both
-        /// in <paramref name="signature"/> for the convergence loop's own change detection.
+        /// Applies <paramref name="number"/> to <paramref name="call"/> and its marker, unless they show it already.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -5263,8 +5266,13 @@ namespace PeachBrackets.Html
         /// re-parse, both of which have thrown for real when they were missing.
         /// </para>
         /// </remarks>
-        private void ApplyFootnoteNumber(CssBoxFootnoteCall call, int number, StringBuilder signature)
+        /// <returns>true when the call or its marker shows something else than it was laid out with</returns>
+        private bool ApplyFootnoteNumber(CssBoxFootnoteCall call, int number)
         {
+            if (_footnoteNumbers.TryGetValue(call, out var shown) && shown == number) return false;
+
+            _footnoteNumbers[call] = number;
+
             var marker = (CssBoxFootnoteMarker)call.Body.Boxes[0];
 
             var previous = FootnoteNumberContext;
@@ -5281,10 +5289,7 @@ namespace PeachBrackets.Html
 
             ReparseFootnoteText(call);
             ReparseFootnoteText(marker);
-
-            signature.Append(number).Append('')
-                     .Append(call.Text).Append('')
-                     .Append(marker.Text).Append('');
+            return true;
         }
 
         /// <summary>
@@ -5364,11 +5369,6 @@ namespace PeachBrackets.Html
                     rowHeight = Math.Max(rowHeight, call.Body.ActualBottom - call.Body.Location.Y);
                     rowX += bodyWidth + FootnoteBodySpacing;
                 }
-
-                if (rowStarted)
-                {
-                    y += rowHeight + FootnoteBodySpacing;
-            }
 
             if (rowStarted)
             {
@@ -5532,7 +5532,6 @@ namespace PeachBrackets.Html
         /// </summary>
         private async ValueTask<bool> ResolveFootnotesForThisAttempt(Canvas g)
         {
-            var previous = FootnoteAreaHeightsBySlot;
             var previousByColumn = FootnoteAreaHeightsByColumn;
             var current = new Dictionary<int, double>();
             var currentByColumn = new Dictionary<Fragmentation.ColumnAreaKey, double>();
@@ -5547,7 +5546,7 @@ namespace PeachBrackets.Html
             _footnotePolicyForcedBreakBoxes.Clear();
             FootnotePolicyForcedLineCalls.Clear();
             var policyChanged = false;
-            var numberingSignature = new StringBuilder();
+            var renumbered = false;
 
             if (HasRealPageGrid)
             {
@@ -5568,7 +5567,7 @@ namespace PeachBrackets.Html
                     // them - and none comes once this loop has exited. Reading the anchor afterwards
                     // therefore yields (0, 0), which silently attributed every column-scoped note to
                     // whichever column happened to contain the origin.
-                    var anchor = (Top: call.OwnGeometryTop(), Left: call.OwnGeometryLeft());
+                    var anchor = FootnoteAnchorOf(call);
                     callAnchors[call] = anchor;
 
                     var slot = PageIndexOf(anchor.Top);
@@ -5609,7 +5608,7 @@ namespace PeachBrackets.Html
                     foreach (var call in calls)
                     {
                         runningNumber += slotRule.Step;
-                        ApplyFootnoteNumber(call, runningNumber, numberingSignature);
+                        renumbered |= ApplyFootnoteNumber(call, runningNumber);
                     }
 
                     var areas = PartitionFootnoteAreas(slot, calls, callAnchors, pageContentLeft, pageContentWidth);
@@ -5707,18 +5706,17 @@ namespace PeachBrackets.Html
             // areasBySlot is simply empty when there is no real page grid, so this one assignment covers
             // both arms.
             _footnoteAreasBySlot = areasBySlot;
-            FootnoteAreaHeightsBySlot = current;
             FootnoteAreaHeightsByColumn = currentByColumn;
 
-            var previousNumbering = _footnoteNumberingSignature;
-            _footnoteNumberingSignature = numberingSignature.ToString();
+            // The page-level areas are only drawn from here on. Their room was decided page by page while the pages were filled (FootnotesNeedAnotherPass),
+            // may be more than the notes take, and is not decided again.
 
             // A number that changes width ("9" -> "10") changes the CALL's own inline width, which moves
             // the flow around it and so can move the call itself onto another page - but it need not
             // change any note area's reserved height at all, so the comparison below would see nothing
             // and let the loop exit a pass early with stale numbers. Same fixpoint discipline as the
             // target-counter loop's own text signature.
-            if (!string.Equals(previousNumbering, _footnoteNumberingSignature, StringComparison.Ordinal)) return true;
+            if (renumbered) return true;
 
             // policyChanged: a footnote-policy forced break was newly requested this pass, which a bare
             // height comparison would not otherwise catch - the request itself hasn't yet moved anything
@@ -5733,12 +5731,6 @@ namespace PeachBrackets.Html
                     return true;
             }
 
-            if (current.Count != previous.Count) return true;
-            foreach (var (slot, height) in current)
-            {
-                if (!previous.TryGetValue(slot, out var previousHeight) || Math.Abs(previousHeight - height) > 0.01)
-                    return true;
-            }
             return false;
         }
 

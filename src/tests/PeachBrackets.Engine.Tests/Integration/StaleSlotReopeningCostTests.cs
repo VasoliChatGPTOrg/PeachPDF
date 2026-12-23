@@ -41,7 +41,8 @@ public class StaleSlotReopeningCostTests
         using var graphics = PdfCanvas.CreateMeasuring(context, size);
         await container.PerformLayout(graphics);
 
-        Assert.True(container.FootnoteResolvePasses > 1);
+        // Pages were laid out again to make room for their notes; that is now done page by page, where the whole document used to be.
+        Assert.True(container.FootnotePassReruns > 1);
         Assert.True(container.FragmentTree!.Fragmentainers.Count >= 40);
         Assert.True(container.BuildDraftCalls is > 0 and < 200_000, $"Unexpected box visits: {container.BuildDraftCalls}");
     }

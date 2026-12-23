@@ -101,14 +101,16 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task FloatReferenceColumn_PlacesTheAreaAtTheColumnBandBottomNotThePageBottom()
         {
-            var (_, container) = await LayoutAsync(ColumnDoc("column"), pageHeight: 300);
+            // The columns end above the page's foot because the container has a height. (The room a note takes does not shorten the band it is in: in a
+            // container without one, the columns end where the page does.)
+            var html = ColumnDoc("column").Replace("column-fill: auto", "column-fill: auto; height: 220pt");
+            var (_, container) = await LayoutAsync(html, pageHeight: 300);
 
             var record = container.ColumnFragmentainers.First(r => r.Slot == 0);
             var page = Assert.Single(container.FragmentTree!.Fragmentainers);
             var area = AreasOf(container)[0];
 
-            // The reservation shortens the column, so its band bottom sits above the page's - and the
-            // area is placed against the column's, which is the whole point.
+            // The area is placed against the column's band bottom, which is the whole point.
             Assert.True(record.BandBottom < container.PageBottomOf(0) - 1,
                 $"the column band {record.BandBottom} should stop above the page bottom {container.PageBottomOf(0)}");
 
@@ -296,6 +298,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         private static CssBoxFootnoteCall CallOf(HtmlContainerInt container, string id) =>
             container.FootnoteCalls.First(c => c.Body.HtmlTag?.TryGetAttribute("id") == id);
 
+        // Enough lines between the calls that the second is in the second column on a page of 300: a note area is as tall as its notes (it used to
+        // count its last row twice, and a column therefore ended one line early).
         private static string ColumnDoc(string reference) =>
             "<!DOCTYPE html><html><head><style>"
             + "body { margin: 0; font: 10pt sans-serif }"
@@ -305,7 +309,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             + "<div id='mc'>"
             + Filler(4)
             + $"<p>Note A<sup id='fn1' style='float: footnote; float-reference: {reference}'>Column note one.</sup></p>"
-            + Filler(14)
+            + Filler(18)
             + $"<p>Note B<sup id='fn2' style='float: footnote; float-reference: {reference}'>Column note two.</sup></p>"
             + Filler(4)
             + "</div></body></html>";

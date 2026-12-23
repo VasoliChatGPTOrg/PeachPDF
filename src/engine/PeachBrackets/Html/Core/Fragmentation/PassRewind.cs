@@ -58,13 +58,18 @@ namespace PeachBrackets.Html.Fragmentation
         /// re-run a child list can be restructured (a repeating <c>&lt;thead&gt;</c> is detached and
         /// replaced by proxies), so an index alone could name a different box than the one continuing.
         /// </remarks>
-        internal static void RollBackTo(BreakToken? resume, IReadOnlyList<CssBox> fromTheStart)
+        /// <param name="rearm">
+        /// whether the boxes put back also decide their breaks afresh (<see cref="CssBox.RearmBreakDecisions"/>): for a pass that is run again with
+        /// another amount of room, where the breaks fall elsewhere and the corrections the discarded run spent are needed again. A re-entry that a
+        /// correction itself asked for must not do so, or the correction would be asked for without end.
+        /// </param>
+        internal static void RollBackTo(BreakToken? resume, IReadOnlyList<CssBox> fromTheStart, bool rearm = false)
         {
             if (resume is null)
             {
                 foreach (var child in fromTheStart)
                 {
-                    child.ResetForRefill();
+                    PutBack(child, rearm);
                 }
 
                 return;
@@ -81,7 +86,7 @@ namespace PeachBrackets.Html.Fragmentation
                 case BlockBreakToken { OwesOnlyDeferredFloats: true } owed:
                     if (owed.Box.DeferredFloats is { } deferred)
                     {
-                        foreach (var floated in deferred) floated.ResetForRefill();
+                        foreach (var floated in deferred) PutBack(floated, rearm);
                     }
 
                     break;
@@ -95,16 +100,24 @@ namespace PeachBrackets.Html.Fragmentation
 
                         if (block.ChildToken is { } childToken && ReferenceEquals(child, childToken.Box))
                         {
-                            RollBackTo(childToken, fromTheStart);
+                            RollBackTo(childToken, fromTheStart, rearm);
                         }
                         else
                         {
-                            child.ResetForRefill();
+                            PutBack(child, rearm);
                         }
                     }
 
                     break;
             }
+        }
+
+        private static void PutBack(CssBox box, bool rearm)
+        {
+            // Asked before the reset: a box the discarded passes never came to has spent nothing, and after the reset it looks like one that they did.
+            if (rearm && !box.IsPutBack && !box.NeverTouchedThisLayout) box.RearmBreakDecisions();
+
+            box.ResetForRefill();
         }
     }
 }

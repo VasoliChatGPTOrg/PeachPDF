@@ -9,8 +9,8 @@ table `<tfoot>`) correctly shrink the room `break-inside: avoid` and orphans/wid
 pushed to the next page"), it reads `HtmlContainerInt.FootnoteAreaHeightsBySlot` directly for that specific
 slot (issue #1080's `footnote-policy` needed exactly this - "does the destination page have room" - to
 decide whether forcing a call there is worth it) - correct because that dictionary already holds each
-slot's own, independently-seeded footnote amount, unlike `FragmentainerContext.BandEndInsetOf`'s own
-"composes forward from `fromSlot`" contract, which is only valid for a reservation that is a genuine
+slot's own footnote amount, unlike a reservation made with `FragmentainerContext.ReserveBandEnd`, whose
+"composes forward from `fromSlot`" contract is only valid for a reservation that is a genuine
 constant across every slot it's asked about (true of a repeating `<tfoot>`, not of a footnote area, whose
 height varies per page). This cross-slot path is still narrower than a full fix: a repeating `<tfoot>`'s
 own reservation is not visible for a non-live slot this way (it isn't tracked per-slot the way footnotes

@@ -2081,7 +2081,7 @@ A box inside a running element that declares `overflow: hidden` (or `clip`) clip
   ::footnote-marker { font-weight: bold; }
   ```
   Both pseudo-elements support the same style properties `::marker` does (`color`, font properties, `direction`) — see [`::marker`](#pseudo-elements) above. An explicit `content` override on either replaces the automatic number: a literal string, `attr()` or an image all work, and `counter(footnote)`/`counters(footnote, <sep>)` resolve to the live number — including a counter style, e.g. `content: counter(footnote, lower-roman)` for `i`, `ii`, `iii`.
-- **The note area** — a thin divider rule above the stacked footnote bodies, in document order.
+- **The note area** — a thin divider rule above the stacked footnote bodies, in document order. The text of the page ends above it: a line whose note does not fit beside it moves to the next page together with the note.
 - **The `@footnote` area rule** — style the note area itself with an `@footnote` block nested inside `@page`, the same way you'd declare `@top-center` or another page margin box:
   ```css
   @page {

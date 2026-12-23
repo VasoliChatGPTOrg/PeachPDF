@@ -3334,6 +3334,9 @@ namespace PeachBrackets.Html.Dom
                 child.ForgetPlacement();
         }
 
+        /// <summary>Whether <see cref="ResetForRefill"/> has put this box back and no pass has begun it since.</summary>
+        internal bool IsPutBack => _awaitingRefill;
+
         internal void ResetForRefill()
         {
             // A caller that resets a whole remaining child range on every page/retry (PassRewind.RollBackTo)
