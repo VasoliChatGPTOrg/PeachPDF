@@ -11,7 +11,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
     /// <summary>
     /// Tests for <see cref="PageRuleResolver"/>'s two named-page attribution policies. The cascade
     /// itself (rule matching/specificity/ordering) is covered exhaustively by
-    /// <c>PdfGeneratorSelectPageRuleTests</c> through the delegating shims; these pin the policy
+    /// <c>PdfGeneratorSelectPageRuleTests</c> and <c>PageRuleCascadeTests</c>; these pin the policy
     /// split introduced when geometry moved to layout time: paint-time selection keeps the
     /// "active by page END" semantics, while the geometry table uses "active at slot START" so a
     /// slot's band height can never depend on registrations inside the slot itself.
@@ -95,7 +95,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page chapter { margin: 10mm; }");
 
-            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext));
+            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext));
         }
 
         [Fact]
@@ -103,7 +103,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page landscape-table { size: a4 landscape; }");
 
-            var size = PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext);
+            var size = PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext);
 
             Assert.True(size.Width > size.Height);
             Assert.Equal(841.89, size.Width, 2);
@@ -115,7 +115,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page wide { size: 400pt 300pt; }");
 
-            Assert.Equal(new Size(400, 300), PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext));
+            Assert.Equal(new Size(400, 300), PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext));
         }
 
         [Fact]
@@ -123,7 +123,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page landscape-table { size: landscape; }");
 
-            Assert.Equal(new Size(792, 612), PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext));
+            Assert.Equal(new Size(792, 612), PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext));
         }
 
         [Fact]
@@ -131,7 +131,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page portrait-table { size: portrait; }");
 
-            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext));
+            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext));
         }
 
         [Fact]
@@ -141,7 +141,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
             // ParsePageSizeToPdfPoints returns null, so the base size is kept.
             var rule = ParsePageRule("@page wide { size: 50%; }");
 
-            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext));
+            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext));
         }
 
         [Fact]
@@ -149,7 +149,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page wide { size: a4 landscape; }");
 
-            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule, BasePortrait, context: null));
+            Assert.Equal(BasePortrait, PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, context: null));
         }
 
         [Fact]
@@ -157,7 +157,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         {
             var rule = ParsePageRule("@page wide { font-size: 30pt; size: 10em; }");
 
-            var size = PageRuleResolver.ResolvePageSize(rule, BasePortrait, DefaultContext);
+            var size = PageRuleResolver.ResolvePageSize(rule.Style, BasePortrait, DefaultContext);
 
             Assert.Equal(new Size(300, 300), size);
         }

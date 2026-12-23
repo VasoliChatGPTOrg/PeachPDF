@@ -494,9 +494,9 @@ namespace PeachBrackets.Engine.Tests.Integration
                 page.Content(c => c.Text("x"));
             }, stylesheet);
 
-            var rule = PageRuleResolver.SelectPageRule(container.PageRules, pageNumber: 1, activeNamedPage: "chapter");
-            Assert.NotNull(rule);
-            Assert.Equal("400pt 600pt", rule!.Style.Size);
+            var style = container.PageStyleOf(pageNumber: 1, activeNamedPage: "chapter");
+            Assert.NotNull(style);
+            Assert.Equal("400pt 600pt", style!.Size);
         }
 
         // ─── ReadOnlyMemory<char> CSS parsing ──────────────────────────────────────────────────────────

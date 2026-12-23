@@ -418,7 +418,7 @@ namespace PeachBrackets.Html
 
         /// <summary>
         /// <paramref name="ruleSelectionPageNumber"/> is the number fed to
-        /// <see cref="PageRuleResolver.SelectPageRule"/> for <c>:first</c>/<c>:left</c>/<c>:right</c>
+        /// <see cref="HtmlContainerInt.PageStyleOf"/> for <c>:first</c>/<c>:left</c>/<c>:right</c>
         /// selection — ordinarily <paramref name="pageIndex"/> + 1 (the raw grid slot number, via the
         /// single-argument overload above), but overridden by <see cref="ResolveForMaterializedPage"/>
         /// to recompute this same slot's geometry against a different (materialized) page number
@@ -440,19 +440,18 @@ namespace PeachBrackets.Html
 
             var activeName = PageRuleResolver.ActiveNameAtSlotStart(container.NamedPageElements, top);
             var isBlank = container.IsReservedBlankSlot(pageIndex);
-            var rule = PageRuleResolver.SelectPageRule(container.PageRules, ruleSelectionPageNumber, activeName, isBlank);
+            var style = container.PageStyleOf(ruleSelectionPageNumber, activeName, isBlank);
             var (mL, mT, mR, mB) = PageRuleResolver.ResolvePageMargins(
-                rule, baseLPt, baseTPt, baseRPt, baseBPt, container.PageLengthContext, container.PageScale);
+                style, baseLPt, baseTPt, baseRPt, baseBPt, container.PageLengthContext, container.PageScale);
 
             // Only resolve a per-slot sheet size when some rule in the document actually declares one -
-            // the cheap, overwhelmingly common case (including every slot of a document that HAS a size
-            // override elsewhere, but not on the rule that won here) stays the plain base reconstruction,
-            // with no PageRuleResolver.ResolvePageSize call/allocation at all.
+            // the cheap, overwhelmingly common case stays the plain base reconstruction, with no
+            // PageRuleResolver.ResolvePageSize call at all.
             double sheetPxHeight, sheetWidthPt, sheetHeightPt;
             if (HasSizeOverrides)
             {
                 var baseSizePt = new Size(baseSheetPxWidth / ppp, baseSheetPxHeight / ppp);
-                var resolved = PageRuleResolver.ResolvePageSize(rule, baseSizePt, container.PageLengthContext, container.PageScale);
+                var resolved = PageRuleResolver.ResolvePageSize(style, baseSizePt, container.PageLengthContext, container.PageScale);
                 sheetWidthPt = resolved.Width;
                 sheetHeightPt = resolved.Height;
                 sheetPxHeight = resolved.Height * ppp;
@@ -464,19 +463,14 @@ namespace PeachBrackets.Html
                 sheetPxHeight = baseSheetPxHeight;
             }
 
-            // The page box's own border/padding (issue #1147), resolved against the per-declaration-
-            // merged page style (not SelectPageRule's single-winner `rule` above - see
-            // PageRuleResolver.ResolvePageBorderAndPadding's own remarks on why border/padding, as new
-            // properties, don't inherit margin/size's older, less spec-accurate single-rule selection),
-            // and against THIS slot's own resolved sheet size (sheetWidthPt/sheetHeightPt just above) -
-            // a named page whose own `size` differs must resolve its own padding percentages against its
-            // own sheet, not the document's base one. Skipped entirely (staying the all-zero default -
-            // exactly the pre-#1147 "no border/padding" behavior) when neither override flag is set, so
-            // a border/padding-free document never pays for SelectApplicablePageStyle's own rule scan.
+            // The page box's own border/padding (issue #1147), resolved against THIS slot's own resolved
+            // sheet size (sheetWidthPt/sheetHeightPt just above) - a named page whose own `size` differs
+            // must resolve its own padding percentages against its own sheet, not the document's base one.
+            // Skipped entirely (staying the all-zero default - exactly the pre-#1147 "no border/padding"
+            // behavior) when neither override flag is set.
             var borderPadding = HasVerticalBorderPaddingOverrides || HasHorizontalBorderPaddingOverrides
                 ? PageRuleResolver.ResolvePageBorderAndPadding(
-                    PageRuleResolver.SelectApplicablePageStyle(container.PageRules, ruleSelectionPageNumber, activeName, isBlank),
-                    sheetWidthPt, sheetHeightPt,
+                    style, sheetWidthPt, sheetHeightPt,
                     container.PageLengthContext?.RemPt ?? DefaultFontResolver.FontSize, container.PageScale)
                 : default;
 

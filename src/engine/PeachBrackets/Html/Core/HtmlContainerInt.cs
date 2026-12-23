@@ -1024,9 +1024,24 @@ namespace PeachBrackets.Html
         internal double PageScale { get; set; } = 1;
 
         /// <summary>
-        /// All @page rules parsed from the document's stylesheets, in cascade order.
+        /// All @page rules parsed from the document's stylesheets, in the order of the sheets: first those of the sheets the document starts from (the user agent's and the
+        /// host's), then the document's own.
         /// </summary>
         public IReadOnlyList<PageRule> PageRules { get; internal set; } = [];
+
+        /// <summary>
+        /// How many of <see cref="PageRules"/>, from the first, are of the sheets the document starts from. A normal declaration of theirs is weaker than every one of the
+        /// document's own and an important one stronger, whatever the selectors (CSS Cascade 4 §6.1).
+        /// </summary>
+        internal int HostPageRuleCount { get; set; }
+
+        /// <summary>The declarations of the <c>@page</c> rules that apply to a page, the stronger over the weaker.</summary>
+        internal StyleDeclaration? PageStyleOf(int pageNumber, string? activeNamedPage, bool isBlank = false) =>
+            PageRuleResolver.SelectApplicablePageStyle(PageRules, pageNumber, activeNamedPage, isBlank, HostPageRuleCount);
+
+        /// <summary>The page-margin boxes of a page, each with the declarations of the <c>@page</c> rules that apply to it.</summary>
+        internal IReadOnlyList<MarginStyleRule> MarginRulesOf(int pageNumber, string? activeNamedPage, bool isBlank = false) =>
+            PageRuleResolver.SelectApplicableMarginRules(PageRules, pageNumber, activeNamedPage, isBlank, HostPageRuleCount);
 
         /// <summary>
         /// Custom properties registered with <c>@property</c> at-rules, keyed by name (case-sensitive, per
@@ -2477,7 +2492,7 @@ namespace PeachBrackets.Html
                 var pageNumber = i + 1;
                 var geom = PageGeometry.ResolveForMaterializedPage(fragmentainer.SlotIndex, pageNumber) ?? fragmentainer.Geometry;
                 var activeName = PageRuleResolver.ActiveNameAtPageEnd(_namedPageElements, geom.Top, geom.BandHeight);
-                var style = PageRuleResolver.SelectApplicablePageStyle(PageRules, pageNumber, activeName, IsReservedBlankSlot(fragmentainer.SlotIndex));
+                var style = PageStyleOf(pageNumber, activeName, IsReservedBlankSlot(fragmentainer.SlotIndex));
                 styles[i] = style;
                 pageYs[i] = geom.Top;
 
@@ -3484,8 +3499,8 @@ namespace PeachBrackets.Html
                     var pageY = geom.Top;
                     var activeName = PageRuleResolver.ActiveNameAtPageEnd(_namedPageElements, pageY, geom.BandHeight);
                     var isBlankPage = IsReservedBlankSlot(fragmentainer.SlotIndex);
-                    var applicableMargins = PageRuleResolver.SelectApplicableMarginRules(PageRules, pageNumber, activeName, isBlankPage);
-                    var applicablePageStyle = PageRuleResolver.SelectApplicablePageStyle(PageRules, pageNumber, activeName, isBlankPage);
+                    var applicableMargins = MarginRulesOf(pageNumber, activeName, isBlankPage);
+                    var applicablePageStyle = PageStyleOf(pageNumber, activeName, isBlankPage);
 
                     foreach (var marginRule in applicableMargins)
                     {
@@ -5126,12 +5141,12 @@ namespace PeachBrackets.Html
 
             var pageNumber = slot + 1;
             var activeName = PageRuleResolver.ActiveNameAtSlotStart(_namedPageElements, PageTopOf(slot));
-            var rule = PageRuleResolver.SelectApplicableMarginRules(PageRules, pageNumber, activeName)
+            var rule = MarginRulesOf(pageNumber, activeName)
                 .FirstOrDefault(m => string.Equals(m.Selector?.Text?.Trim(), "footnote", StringComparison.OrdinalIgnoreCase));
 
             if (rule is null) return FootnoteAreaRule.Ua;
 
-            var pageStyle = PageRuleResolver.SelectApplicablePageStyle(PageRules, pageNumber, activeName);
+            var pageStyle = PageStyleOf(pageNumber, activeName);
             var remPt = PageLengthContext?.RemPt ?? DefaultFontResolver.FontSize;
 
             var topPadding = string.IsNullOrWhiteSpace(rule.Style.MarginTop)
@@ -5216,7 +5231,7 @@ namespace PeachBrackets.Html
 
             var pageNumber = slot + 1;
             var activeName = PageRuleResolver.ActiveNameAtSlotStart(_namedPageElements, PageTopOf(slot));
-            var declaration = PageRuleResolver.SelectApplicablePageStyle(PageRules, pageNumber, activeName)?.CounterReset;
+            var declaration = PageStyleOf(pageNumber, activeName)?.CounterReset;
 
             if (string.IsNullOrWhiteSpace(declaration)) return 0;
 

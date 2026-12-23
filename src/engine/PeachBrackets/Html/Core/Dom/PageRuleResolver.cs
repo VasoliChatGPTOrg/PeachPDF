@@ -60,35 +60,37 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Selects the most specific @page rule for the given page.
-        /// Priority (last wins): base → named page → :right/:left → :first.
+        /// The declarations that apply to a page, from the weakest to the strongest. <c>@page</c> rules cascade as style rules do (css-page-3 §4.4), so what decides first is
+        /// whose sheet a declaration is in and whether it is important (CSS Cascade 4 §6.1): the normal ones of the sheets the document starts from, the document's own normal
+        /// ones, its own important ones, and the important ones of the sheets it starts from. Then the specificity of the rule's selector decides, then its place in the sheets.
         /// </summary>
-        internal static PageRule? SelectPageRule(
-            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false)
-        {
-            var ordered = GetOrderedApplicableRules(rules, pageNumber, activeNamedPage, isBlank);
-            return ordered.Count > 0 ? ordered[^1] : null;
-        }
+        /// <param name="rules">the rules, in the order of the sheets</param>
+        /// <param name="pageNumber">the number of the page, from one</param>
+        /// <param name="activeNamedPage">the named page in effect on it</param>
+        /// <param name="isBlank">whether a directional break put the page in</param>
+        /// <param name="hostRuleCount">how many of the rules, from the first, are of the sheets the document starts from (<see cref="HtmlContainerInt.HostPageRuleCount"/>)</param>
+        internal static List<PageRuleStep> CascadeOf(IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false, int hostRuleCount = 0) =>
+            InCascadeOrder(rules, hostRuleCount, rule => SpecificityOn(rule, pageNumber, activeNamedPage, isBlank));
+
+        /// <summary>The declarations of the rules without a selector alone, from the weakest to the strongest: what every page has unless a rule for it says otherwise.</summary>
+        internal static List<PageRuleStep> CascadeOfEveryPage(IReadOnlyList<PageRule> rules, int hostRuleCount = 0) =>
+            InCascadeOrder(rules, hostRuleCount, rule => rule.Selector is null ? 0 : null);
 
         /// <summary>
-        /// Resolves the effective set of margin-box declarations (<c>@top-left</c>, <c>@bottom-right</c>,
-        /// etc.) for the given page — the CSS cascade for <c>@page</c> rules is per-declaration, not
-        /// per-rule, so a page can (and, in css4.pub's real dictionary CSS, does) simultaneously match a
-        /// low-specificity base named-page rule that defines <c>@top-left/@top-center/@top-right</c> AND
-        /// a higher-specificity compound <c>name:left</c>/<c>name:right</c> rule that only defines
-        /// <c>@bottom-left</c>/<c>@bottom-right</c>/<c>@right-top</c> — both sets of margin boxes must
-        /// render together (merged by box name, with a more specific rule's own definition of a given
-        /// box name winning over a less specific rule's), not just whichever single rule
-        /// <see cref="SelectPageRule"/> would pick as "the" applicable one for page-level properties like
-        /// <c>margin</c>/<c>size</c>.
+        /// Resolves the effective set of margin-box declarations (<c>@top-left</c>, <c>@bottom-right</c>, etc.) for the given page: every box any applicable rule names, with
+        /// the strongest declaration of each property. The rules of css4.pub's dictionary give a page its running headers through a rule for the page name and its page number
+        /// through one for the name and the side; both sets of boxes belong to the page.
         /// </summary>
         internal static IReadOnlyList<MarginStyleRule> SelectApplicableMarginRules(
-            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false)
+            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false, int hostRuleCount = 0) =>
+            MarginRulesOf(CascadeOf(rules, pageNumber, activeNamedPage, isBlank, hostRuleCount));
+
+        /// <summary>The margin boxes the rules of <paramref name="cascade"/> name, in the order they are first named, each with its strongest declarations.</summary>
+        internal static IReadOnlyList<MarginStyleRule> MarginRulesOf(List<PageRuleStep> cascade)
         {
-            var ordered = GetOrderedApplicableRules(rules, pageNumber, activeNamedPage, isBlank);
             var merged = new Dictionary<string, MarginStyleRule>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var rule in ordered)
+            foreach (var (rule, important) in cascade)
             {
                 foreach (var margin in rule.Margins)
                 {
@@ -101,11 +103,7 @@ namespace PeachBrackets.Html.Dom
                         merged[name] = mergedRule;
                     }
 
-                    // Per-declaration merge, not whole-rule replacement: a later (higher-precedence)
-                    // rule's own properties win, but properties it doesn't redeclare survive from an
-                    // earlier, less-specific rule for the same box name - matching real CSS cascade
-                    // (and Prince), which resolves @page per-declaration like any other stylesheet rule.
-                    MergeDeclarationsInto(mergedRule.Style, margin.Style);
+                    MergeDeclarationsInto(mergedRule.Style, margin.Style, important);
                 }
             }
 
@@ -113,50 +111,47 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Resolves the effective, per-declaration-merged page-context style (the properties declared
-        /// directly on matching <c>@page</c> rules themselves, not inside any margin-box block) for the
-        /// given page. Per CSS Paged Media, margin boxes inherit these when they don't declare a property
-        /// themselves - see <c>MarginBoxRenderer.Render</c>'s <c>pageStyle</c> parameter. Uses the
-        /// same ascending-precedence merge as <see cref="SelectApplicableMarginRules"/>, independently of
-        /// <see cref="SelectPageRule"/>'s single-winner selection (still used, unchanged, for page-level
-        /// <c>margin</c>/<c>size</c> via <see cref="ResolvePageMargins"/>).
+        /// Resolves the style of the page context for the given page: the strongest declaration of each property the applicable <c>@page</c> rules declare themselves, outside
+        /// any margin box. The page's margins, its <c>size</c>, its border and its background are read from it, and the margin boxes inherit from it (see
+        /// <c>MarginBoxRenderer.Render</c>'s <c>pageStyle</c> parameter). Null when no rule applies.
         /// </summary>
         internal static StyleDeclaration? SelectApplicablePageStyle(
-            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false)
+            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank = false, int hostRuleCount = 0) =>
+            StyleOf(CascadeOf(rules, pageNumber, activeNamedPage, isBlank, hostRuleCount));
+
+        /// <summary>The strongest declaration of each property the rules of <paramref name="cascade"/> declare themselves; null when it has no rule.</summary>
+        internal static StyleDeclaration? StyleOf(List<PageRuleStep> cascade)
         {
-            var ordered = GetOrderedApplicableRules(rules, pageNumber, activeNamedPage, isBlank);
             StyleDeclaration? merged = null;
 
-            foreach (var rule in ordered)
+            foreach (var (rule, important) in cascade)
             {
                 if (rule.Style is null) continue;
 
                 merged ??= new StyleDeclaration(rule.Parser);
-                MergeDeclarationsInto(merged, rule.Style);
+                MergeDeclarationsInto(merged, rule.Style, important);
             }
 
             return merged;
         }
 
         /// <summary>
-        /// Resolves the four page margins for the winning rule, in true PDF points, falling back
-        /// per-side to the base margins for sides the rule doesn't declare (or declares with a value
+        /// Resolves the four margins of a page from its style (<see cref="SelectApplicablePageStyle"/>), in true PDF points, falling back
+        /// per side to the base margins for a side the style doesn't declare (or declares with a value
         /// the page-geometry layer can't resolve: viewport-relative/ch units, or any relative unit
         /// when no <paramref name="context"/> was captured).
         /// </summary>
         internal static (double L, double T, double R, double B) ResolvePageMargins(
-            PageRule? rule, double baseL, double baseT, double baseR, double baseB,
+            StyleDeclaration? style, double baseL, double baseT, double baseR, double baseB,
             PageLengthContext? context = null, double scale = 1)
         {
-            if (rule == null) return (baseL, baseT, baseR, baseB);
-            var s = rule.Style;
+            if (style is not { } s) return (baseL, baseT, baseR, baseB);
 
-            // Re-base the em/ex length basis on the winning page rule's own font-size when it sets one
-            // (css-page-3 §7.1 / issue #162); otherwise keep the captured context, whose EmPt already carries
-            // the base @page font (or the root font). rem and 100% are unaffected.
+            // An em of the page context is one of its own font-size when it has one (css-page-3 §7.1 / issue #162); otherwise keep the captured
+            // context, whose EmPt already carries the base @page font (or the root font). rem and 100% are unaffected.
             var ctx = context;
-            if (context is { } c0 && s is { } fs && fs.FontSize.Length > 0)
-                ctx = c0 with { EmPt = MarginBoxRenderer.ResolveFontSizePt(fs.FontSize) };
+            if (context is { } c0 && s.FontSize.Length > 0)
+                ctx = c0 with { EmPt = MarginBoxRenderer.ResolveFontSizePt(s.FontSize) };
 
             return (
                 Resolve(s.MarginLeft)   ?? baseL,
@@ -165,7 +160,7 @@ namespace PeachBrackets.Html.Dom
                 Resolve(s.MarginBottom, vertical: true) ?? baseB
             );
 
-            // css-page-3 §6: top/bottom percentages resolve against the page height (issue #1931). What the rule declares is scaled with the page
+            // css-page-3 §6: top/bottom percentages resolve against the page height (issue #1931). What the style declares is scaled with the page
             // (the base margins arrive scaled already).
             double? Resolve(string value, bool vertical = false) => (ctx is { } c
                 ? DomParser.ParseLengthToPdfPoints(value, vertical ? c.ForVertical() : c)
@@ -173,27 +168,26 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Resolves the physical sheet size for the winning rule, in true PDF points, falling back to
-        /// <paramref name="baseSizePt"/> when the rule declares no <c>size</c>, or declares one that
+        /// Resolves the physical sheet size of a page from its style (<see cref="SelectApplicablePageStyle"/>), in true PDF points, falling back to
+        /// <paramref name="baseSizePt"/> when the style declares no <c>size</c>, or declares one that
         /// can't be resolved here (percentages/viewport units have no sheet-relative basis, css-page-3
         /// §7.1) - <see cref="DomParser.ParsePageSizeToPdfPoints"/> already returns null for exactly
         /// those cases. A bare orientation keyword rotates <paramref name="baseSizePt"/> itself (see
-        /// that method), so a named/pseudo rule's <c>size: landscape</c> rotates whichever size this
-        /// rule would otherwise fall back to - the same base-vs-per-page relationship
+        /// that method), so a named/pseudo rule's <c>size: landscape</c> rotates whichever size the
+        /// page would otherwise fall back to - the same base-vs-per-page relationship
         /// <see cref="ResolvePageMargins"/> already has with its own base-margin parameters, just for
         /// one property instead of four.
         /// </summary>
-        internal static Size ResolvePageSize(PageRule? rule, Size baseSizePt, PageLengthContext? context = null, double scale = 1)
+        internal static Size ResolvePageSize(StyleDeclaration? style, Size baseSizePt, PageLengthContext? context = null, double scale = 1)
         {
-            if (rule?.Style.Size is not { Length: > 0 } sizeValue) return baseSizePt;
+            if (style?.Size is not { Length: > 0 } sizeValue) return baseSizePt;
 
-            // Re-base the em/ex length basis on the winning rule's own font-size, mirroring
-            // ResolvePageMargins's identical treatment (css-page-3 §7.1 / issue #162).
+            // The em/ex basis is the page's own font-size, as in ResolvePageMargins (css-page-3 §7.1 / issue #162).
             var ctx = context;
-            if (context is { } c0 && rule.Style.FontSize.Length > 0)
-                ctx = c0 with { EmPt = MarginBoxRenderer.ResolveFontSizePt(rule.Style.FontSize) };
+            if (context is { } c0 && style.FontSize.Length > 0)
+                ctx = c0 with { EmPt = MarginBoxRenderer.ResolveFontSizePt(style.FontSize) };
 
-            // A page scale multiplies what the rule declares; the base size arrives scaled, so an orientation keyword rotates it as it is.
+            // A page scale multiplies what the style declares; the base size arrives scaled, so an orientation keyword rotates it as it is.
             if (ctx is not { } c) return baseSizePt;
             if (scale == 1) return DomParser.ParsePageSizeToPdfPoints(sizeValue, c, baseSizePt) ?? baseSizePt;
             var unscaledBase = new Size(baseSizePt.Width / scale, baseSizePt.Height / scale);
@@ -205,12 +199,7 @@ namespace PeachBrackets.Html.Dom
         /// "the page box has an area for content ... and surrounding margins, and optionally a border
         /// and padding area between them, exactly as for a normal box" - closing issue #1147, the
         /// border/padding counterpart of <see cref="ResolvePageMargins"/>/<see cref="ResolvePageSize"/>).
-        /// <paramref name="style"/> is the per-declaration-merged page-context style
-        /// (<see cref="SelectApplicablePageStyle"/>) - the same merge already used for the page box's
-        /// own <c>background</c> and font-property inheritance - rather than <see cref="SelectPageRule"/>'s
-        /// single-winner selection those two legacy page-level properties still use, since border/padding
-        /// are new properties with no back-compat reason to prefer the older, less spec-accurate
-        /// selection. Reuses <see cref="MarginBoxRenderer.BorderExtent(StyleDeclaration,StyleDeclaration,double,bool)"/>/
+        /// <paramref name="style"/> is the page's style (<see cref="SelectApplicablePageStyle"/>), as for those two. Reuses <see cref="MarginBoxRenderer.BorderExtent(StyleDeclaration,StyleDeclaration,double,bool)"/>/
         /// <see cref="MarginBoxRenderer.PaddingExtent(StyleDeclaration,StyleDeclaration,double,double,bool)"/>
         /// directly (border-width never accepts a percentage; padding does) rather than re-deriving the
         /// same box-model parsing a second time.
@@ -247,105 +236,72 @@ namespace PeachBrackets.Html.Dom
                 paddingLeft, paddingTop, paddingRight, paddingBottom);
         }
 
-        /// <summary>
-        /// Copies every declared property from <paramref name="source"/> into <paramref name="target"/>,
-        /// overwriting same-named properties already present - the shared per-declaration merge step for
-        /// <see cref="SelectApplicableMarginRules"/> and <see cref="SelectApplicablePageStyle"/>, also reused
-        /// by <see cref="Parse.DomParser.BuildDeclarativePageRules"/> to merge a declarative page's own
-        /// synthesized base <c>@page</c> rule with a document-level stylesheet's own base rule.
-        /// </summary>
-        internal static void MergeDeclarationsInto(StyleDeclaration target, StyleDeclaration source)
+        /// <summary>Puts the normal or the important declarations of <paramref name="source"/> into <paramref name="target"/>, over those of the same properties it has.</summary>
+        private static void MergeDeclarationsInto(StyleDeclaration target, StyleDeclaration source, bool important)
         {
-            foreach (var property in source.Declarations)
+            foreach (var property in source)
             {
-                target.SetProperty(property);
+                if (property.IsImportant == important) target.SetProperty(property);
+            }
+        }
+
+        private static List<PageRuleStep> InCascadeOrder(IReadOnlyList<PageRule> rules, int hostRuleCount, Func<PageRule, int?> specificityOf)
+        {
+            var host = Applicable(0, hostRuleCount);
+            var own = Applicable(hostRuleCount, rules.Count);
+
+            return
+            [
+                .. host.Select(rule => new PageRuleStep(rule, Important: false)), .. own.Select(rule => new PageRuleStep(rule, Important: false)),
+                .. own.Select(rule => new PageRuleStep(rule, Important: true)), .. host.Select(rule => new PageRuleStep(rule, Important: true)),
+            ];
+
+            // OrderBy is stable, so of two rules that are as specific as each other the later one stays the stronger.
+            List<PageRule> Applicable(int from, int to)
+            {
+                var applicable = new List<(PageRule Rule, int Specificity)>();
+                for (var i = from; i < to; i++)
+                {
+                    if (specificityOf(rules[i]) is { } specificity) applicable.Add((rules[i], specificity));
+                }
+
+                return [.. applicable.OrderBy(match => match.Specificity).Select(match => match.Rule)];
             }
         }
 
         /// <summary>
-        /// Every <c>@page</c> rule that applies to this page, in ascending cascade precedence (base rule
-        /// first if present, then named/pseudo matches from lowest to highest specificity score —
-        /// preserving declaration order among equal scores, so a later-declared rule still wins ties —
-        /// then <c>:first</c> last, since it always outranks everything else per spec). Shared by
-        /// <see cref="SelectPageRule"/> (single-winner page-level properties) and
-        /// <see cref="SelectApplicableMarginRules"/> (per-margin-box-name cascade merge).
+        /// The specificity of the most specific selector of <paramref name="rule"/> that matches the page, null when none does. css-page-3 §4.4 compares a page name first,
+        /// then <c>:first</c> or <c>:blank</c>, then <c>:left</c> or <c>:right</c>; a rule without a selector applies to every page and is the least specific.
         /// </summary>
-        private static List<PageRule> GetOrderedApplicableRules(
-            IReadOnlyList<PageRule> rules, int pageNumber, string? activeNamedPage, bool isBlank)
+        private static int? SpecificityOn(PageRule rule, int pageNumber, string? activeNamedPage, bool isBlank)
         {
-            var result = new List<PageRule>();
-            if (rules.Count == 0)
-                return result;
+            const int side = 1;
+            const int kind = 2;
+            const int name = 4;
 
-            PageRule? baseRule = null;
-            var pageSpecific = new List<PageRule>();
-            var matches = new List<(PageRule Rule, int Score)>();
+            if ((rule.Selector as PageSelector)?.Entries is not { Count: > 0 } entries) return 0;
 
-            foreach (var rule in rules)
+            int? specificity = null;
+            foreach (var entry in entries)
             {
-                var entries = (rule.Selector as PageSelector)?.Entries;
+                // Page names are case-sensitive CSS custom-idents; pseudo-class keywords are matched case-insensitively.
+                if (entry.Name is not null && entry.Name != activeNamedPage) continue;
 
-                if (entries is not { Count: > 0 })
+                // ":blank" (css-page-3 §5.1) matches only a page a directional break inserted (isBlank), never one that merely has nothing on it.
+                var (matches, pseudo) = entry.Pseudo?.ToLowerInvariant() switch
                 {
-                    baseRule = rule;
-                    continue;
-                }
+                    null => (true, 0),
+                    "left" => (!IsRightPage(pageNumber), side),
+                    "right" => (IsRightPage(pageNumber), side),
+                    "first" => (pageNumber == 1, kind),
+                    "blank" => (isBlank, kind),
+                    _ => (false, 0),
+                };
 
-                foreach (var entry in entries)
-                {
-                    // Page names are case-sensitive CSS custom-idents; pseudo-class keywords
-                    // (first/left/right) are matched case-insensitively.
-                    var nameMatches = entry.Name is null || entry.Name == activeNamedPage;
-                    var pseudo = entry.Pseudo?.ToLowerInvariant();
-                    var isFirst = pseudo == "first";
-                    var isBlankPseudo = pseudo == "blank";
-
-                    // ":first" (optionally combined with a matching name) always outranks every other
-                    // selector shape, regardless of declaration order — per the CSS Paged Media spec,
-                    // this is a special case, not part of the additive name/pseudo specificity score
-                    // below (a compound "chapter1:first" still requires the name to match; a bare
-                    // ":first" applies unconditionally on page 1).
-                    if (isFirst)
-                    {
-                        if (nameMatches && pageNumber == 1)
-                            pageSpecific.Add(rule);
-                        continue;
-                    }
-
-                    // ":blank" (css-page-3 §5.1) ranks with ":first" at the page-specific tier, above
-                    // :left/:right; among the two, declaration order decides. It matches only a page a
-                    // directional break inserted (isBlank), never one that merely has nothing on it.
-                    if (isBlankPseudo)
-                    {
-                        if (nameMatches && isBlank)
-                            pageSpecific.Add(rule);
-                        continue;
-                    }
-
-                    var pseudoMatches = pseudo switch
-                    {
-                        null => true,
-                        "left" => !IsRightPage(pageNumber),
-                        "right" => IsRightPage(pageNumber),
-                        _ => false
-                    };
-
-                    if (!nameMatches || !pseudoMatches) continue;
-
-                    // Specificity: name+pseudo(left/right) > name-alone > pseudo(left/right)-alone.
-                    var score = (entry.Name != null ? 2 : 0) + (entry.Pseudo != null ? 1 : 0);
-                    matches.Add((rule, score));
-                }
+                if (matches) specificity = Math.Max(specificity ?? 0, (entry.Name is null ? 0 : name) + pseudo);
             }
 
-            if (baseRule != null) result.Add(baseRule);
-            // OrderBy is a stable sort — equal-score matches keep their original (declaration) order, so
-            // the later-declared one still ends up last (highest precedence), matching the prior single-
-            // winner behavior's ">=" tie-break.
-            result.AddRange(matches.OrderBy(m => m.Score).Select(m => m.Rule));
-            result.AddRange(pageSpecific);
-
-            return result;
+            return specificity;
         }
 
         /// <summary>
@@ -359,6 +315,14 @@ namespace PeachBrackets.Html.Dom
         /// <c>break-before: right</c> targets are by construction the pages <c>@page :right</c> styles.
         /// </remarks>
         internal static bool IsRightPage(int pageNumber) => pageNumber % 2 != 0;
+    }
+
+    /// <summary>The declarations of an <c>@page</c> rule that take their place in the cascade together: its normal ones or its important ones.</summary>
+    internal readonly record struct PageRuleStep(PageRule Rule, bool Important)
+    {
+        /// <summary>The value the rule itself declares for <paramref name="property"/> with this importance, null when it declares none.</summary>
+        internal string? ValueOf(string property) =>
+            Rule.Style?.GetProperty(property) is { } declaration && declaration.IsImportant == Important ? declaration.Value : null;
     }
 
     /// <summary>

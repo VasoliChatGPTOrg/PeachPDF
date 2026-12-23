@@ -105,20 +105,9 @@ namespace PeachBrackets.Html.Pages
             var geom = fragmentainer.Geometry;
             var pageY = geom.Top;
             var isBlankPage = _container.IsReservedBlankSlot(fragmentainer.SlotIndex);
-            var applicableMargins = SelectApplicableMarginRules(
-                _container.PageRules,
-                pageNumber,
-                _container.NamedPageElements,
-                pageY,
-                geom.BandHeight,
-                isBlankPage);
-            var applicablePageStyle = SelectApplicablePageStyle(
-                _container.PageRules,
-                pageNumber,
-                _container.NamedPageElements,
-                pageY,
-                geom.BandHeight,
-                isBlankPage);
+            var activeName = PageRuleResolver.ActiveNameAtPageEnd(_container.NamedPageElements, pageY, geom.BandHeight);
+            var applicableMargins = _container.MarginRulesOf(pageNumber, activeName, isBlankPage);
+            var applicablePageStyle = _container.PageStyleOf(pageNumber, activeName, isBlankPage);
 
             var extras = PagePrintExtras.Resolve(applicablePageStyle?.Bleed, applicablePageStyle?.Marks, _container.PageLengthContext);
 
@@ -365,8 +354,8 @@ namespace PeachBrackets.Html.Pages
         public PagePrintExtras ResolvePrintExtras(FragmentainerFragment fragmentainer, int pageNumber)
         {
             var geom = fragmentainer.Geometry;
-            var style = SelectApplicablePageStyle(
-                _container.PageRules, pageNumber, _container.NamedPageElements, geom.Top, geom.BandHeight,
+            var style = _container.PageStyleOf(
+                pageNumber, PageRuleResolver.ActiveNameAtPageEnd(_container.NamedPageElements, geom.Top, geom.BandHeight),
                 _container.IsReservedBlankSlot(fragmentainer.SlotIndex));
             return PagePrintExtras.Resolve(style?.Bleed, style?.Marks, _container.PageLengthContext);
         }
@@ -439,40 +428,6 @@ namespace PeachBrackets.Html.Pages
             foreach (var cachedImage in marginBoxImageCache.Values)
                 cachedImage?.Dispose();
         }
-
-        internal static PageRule? SelectPageRule(
-            IReadOnlyList<PageRule> rules,
-            int pageNumber,
-            IReadOnlyList<NamedPageElement> namedPageElements,
-            double pageY,
-            double pageHeight,
-            bool isBlank = false)
-            => PageRuleResolver.SelectPageRule(rules, pageNumber,
-                PageRuleResolver.ActiveNameAtPageEnd(namedPageElements, pageY, pageHeight), isBlank);
-
-        internal static IReadOnlyList<MarginStyleRule> SelectApplicableMarginRules(
-            IReadOnlyList<PageRule> rules,
-            int pageNumber,
-            IReadOnlyList<NamedPageElement> namedPageElements,
-            double pageY,
-            double pageHeight,
-            bool isBlank = false)
-            => PageRuleResolver.SelectApplicableMarginRules(rules, pageNumber,
-                PageRuleResolver.ActiveNameAtPageEnd(namedPageElements, pageY, pageHeight), isBlank);
-
-        internal static StyleDeclaration? SelectApplicablePageStyle(
-            IReadOnlyList<PageRule> rules,
-            int pageNumber,
-            IReadOnlyList<NamedPageElement> namedPageElements,
-            double pageY,
-            double pageHeight,
-            bool isBlank = false)
-            => PageRuleResolver.SelectApplicablePageStyle(rules, pageNumber,
-                PageRuleResolver.ActiveNameAtPageEnd(namedPageElements, pageY, pageHeight), isBlank);
-
-        internal static (double L, double T, double R, double B) ResolvePageMargins(
-            PageRule? rule, double baseL, double baseT, double baseR, double baseB)
-            => PageRuleResolver.ResolvePageMargins(rule, baseL, baseT, baseR, baseB);
 
         /// <summary>
         /// Paints one page's css-gcpm-3 <c>content: element()</c> margin-box content - real, laid-out

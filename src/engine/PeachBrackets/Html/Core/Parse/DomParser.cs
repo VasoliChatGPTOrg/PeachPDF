@@ -305,7 +305,7 @@ namespace PeachBrackets.Html.Parse
                 var rootFontPt = htmlBox.GetEmHeight();
                 if (htmlContainer.PageLengthContext is not { } captured || Math.Abs(captured.RemPt - rootFontPt) > 0.001)
                 {
-                    CascadeApplyPageStyles(htmlContainer, root, cssData, rootFontPt: rootFontPt);
+                    CascadeApplyPageStyles(htmlContainer, root, rootFontPt);
                 }
             }
 
@@ -477,82 +477,43 @@ namespace PeachBrackets.Html.Parse
         /// parsed <c>@page</c> rules (<c>Layout.IDocumentBuilder.Stylesheet</c>), for assignment to
         /// <see cref="HtmlContainerInt.PageRules"/>.
         /// <para>
-        /// Naively concatenating the two lists is wrong: <see cref="Dom.PageRuleResolver"/> keeps only the
-        /// LAST base-selector rule it sees for margin/size resolution, so if the stylesheet's own base rule
-        /// sorted after the declarative one, the header/footer's margin-box content would be silently
-        /// dropped entirely, not merged. This merges the two base rules into one instead (margin boxes
-        /// merged per name, declarative wins a name both declare; page-level properties copied from the
-        /// stylesheet's base rule except whichever margin/size property the caller marks explicit, so
-        /// <c>PdfGenerator.AddDeclarativePage</c>'s own Track A geometry resolution is never
-        /// silently re-overridden per-page by <see cref="Html.PageGeometryTable"/>'s separate
-        /// per-page <see cref="Dom.PageRuleResolver"/> lookup). Named/pseudo-class stylesheet rules append
+        /// Naively concatenating the two lists is wrong: the stylesheet's own margins and size would override the ones the page builder set. This merges the base rules into
+        /// one instead (margin boxes per name, the declarative page's own declarations over the stylesheet's normal ones; page-level properties copied from the
+        /// stylesheet's base rules except whichever margin/size property the caller marks explicit: what the page builder set
+        /// itself outranks the stylesheet's base <c>@page</c> rules, as an inline style does for an ordinary property). Named/pseudo-class stylesheet rules append
         /// as-is - there is no declarative equivalent to conflict with.
         /// </para>
         /// </summary>
         internal static IReadOnlyList<PageRule> BuildDeclarativePageRules(
-            IReadOnlyList<PageRule> declarativeRules, CssData? stylesheetCssData,
+            IReadOnlyList<PageRule> declarativeRules, CssData? stylesheetCssData, MediaQueryContext media,
             bool marginLeftIsExplicit, bool marginTopIsExplicit,
             bool marginRightIsExplicit, bool marginBottomIsExplicit, bool sizeIsExplicit)
         {
             if (stylesheetCssData is null)
                 return declarativeRules;
 
-            var stylesheetRules = stylesheetCssData.EnumerateRulesRecursive().OfType<PageRule>().ToList();
+            var stylesheetRules = stylesheetCssData.EnumerateRulesRecursive(media).OfType<PageRule>().ToList();
             if (stylesheetRules.Count == 0)
                 return declarativeRules;
 
             var declarativeBase = declarativeRules.FirstOrDefault(r => r.Selector is null);
-            var stylesheetBase = stylesheetRules.LastOrDefault(r => r.Selector is null);
-
+            var stylesheetBase = PageRuleResolver.CascadeOfEveryPage(stylesheetRules);
             var result = new List<PageRule>();
 
-            if (declarativeBase is null && stylesheetBase is not null)
+            if (stylesheetBase.Count > 0)
             {
-                var strippedBase = new PageRule(stylesheetBase.Parser);
-                foreach (var margin in stylesheetBase.Margins)
-                {
-                    var copy = new MarginStyleRule(margin.Parser) { Selector = margin.Selector };
-                    PageRuleResolver.MergeDeclarationsInto(copy.Style, margin.Style);
-                    strippedBase.AppendChild(copy);
-                }
-                CopyPageStyleExceptExplicitGeometry(strippedBase.Style, stylesheetBase.Style,
+                var merged = new PageRule(stylesheetBase[0].Rule.Parser);
+                var margins = declarativeBase is null ? stylesheetBase : PageRuleResolver.CascadeOfEveryPage([.. stylesheetRules, declarativeBase]);
+                foreach (var margin in PageRuleResolver.MarginRulesOf(margins))
+                    merged.AppendChild(margin);
+
+                CopyPageStyleExceptExplicitGeometry(merged.Style, PageRuleResolver.StyleOf(stylesheetBase)!,
                     marginLeftIsExplicit, marginTopIsExplicit, marginRightIsExplicit, marginBottomIsExplicit, sizeIsExplicit);
-                result.Add(strippedBase);
+                result.Add(merged);
             }
-            else if (declarativeBase is not null && stylesheetBase is null)
+            else if (declarativeBase is not null)
             {
                 result.Add(declarativeBase);
-            }
-            else if (declarativeBase is not null && stylesheetBase is not null)
-            {
-                var merged = new PageRule(declarativeBase.Parser);
-
-                // Stylesheet's own margin boxes first (lower precedence), then the declarative
-                // (Header/Footer-synthesized) ones layered on top - a name both declare resolves with the
-                // declarative call winning, matching PageRuleResolver's own "later/more-specific wins"
-                // per-name merge.
-                var mergedMarginsByName = new Dictionary<string, MarginStyleRule>(StringComparer.OrdinalIgnoreCase);
-                foreach (var margin in stylesheetBase.Margins.Concat(declarativeBase.Margins))
-                {
-                    var name = margin.Selector?.Text?.Trim().ToLowerInvariant();
-                    if (string.IsNullOrEmpty(name)) continue;
-
-                    if (!mergedMarginsByName.TryGetValue(name, out var mergedMargin))
-                    {
-                        mergedMargin = new MarginStyleRule(margin.Parser) { Selector = margin.Selector };
-                        mergedMarginsByName[name] = mergedMargin;
-                    }
-
-                    PageRuleResolver.MergeDeclarationsInto(mergedMargin.Style, margin.Style);
-                }
-
-                foreach (var mergedMargin in mergedMarginsByName.Values)
-                    merged.AppendChild(mergedMargin);
-
-                CopyPageStyleExceptExplicitGeometry(merged.Style, stylesheetBase.Style,
-                    marginLeftIsExplicit, marginTopIsExplicit, marginRightIsExplicit, marginBottomIsExplicit, sizeIsExplicit);
-
-                result.Add(merged);
             }
 
             result.AddRange(stylesheetRules.Where(r => r.Selector is not null));
@@ -801,28 +762,11 @@ namespace PeachBrackets.Html.Parse
 
         /// <param name="htmlContainer">the container whose page geometry a base <c>@page</c> rule may adjust</param>
         /// <param name="root">the document/declarative tree root, for em/rem font-size resolution</param>
-        /// <param name="cssData">the stylesheet to read base <c>@page</c> rules from</param>
-        /// <param name="allowMarginLeft">
-        /// Whether a base rule's <c>margin-left</c> may overwrite <paramref name="htmlContainer"/>'s current
-        /// value - false when the declarative document-building API's own <c>IPageDescriptor.MarginLeft</c>
-        /// call already set it explicitly (see <c>PdfGenerator.AddDeclarativePage</c>), so an
-        /// explicit builder call always outranks a document-level stylesheet's base <c>@page</c> rule, the
-        /// same precedence an inline style gives an ordinary property. True (every
-        /// declared value applies) for the ordinary whole-document HTML path, which has no such override to
-        /// protect.
-        /// </param>
-        /// <param name="allowMarginTop">Same as <paramref name="allowMarginLeft"/>, for <c>margin-top</c>.</param>
-        /// <param name="allowMarginRight">Same as <paramref name="allowMarginLeft"/>, for <c>margin-right</c>.</param>
-        /// <param name="allowMarginBottom">Same as <paramref name="allowMarginLeft"/>, for <c>margin-bottom</c>.</param>
-        /// <param name="allowSize">Same as <paramref name="allowMarginLeft"/>, for <c>size</c>.</param>
         /// <param name="rootFontPt">
         /// The real <c>&lt;html&gt;</c> element's font size, once the cascade has resolved it, used as the
         /// <c>em</c>/<c>rem</c> basis; null (the pre-cascade pass) reads the synthetic root's default font.
         /// </param>
-        internal static void CascadeApplyPageStyles(HtmlContainerInt htmlContainer, CssBox root, CssData cssData,
-            bool allowMarginLeft = true, bool allowMarginTop = true,
-            bool allowMarginRight = true, bool allowMarginBottom = true, bool allowSize = true,
-            double? rootFontPt = null)
+        internal static void CascadeApplyPageStyles(HtmlContainerInt htmlContainer, CssBox root, double? rootFontPt = null)
         {
             // HtmlContainerInt.MarginTop/Bottom/Left/Right live in the same "internal pixel space" as
             // every other layout coordinate (PageSize, Location, box positions) - under ShrinkToFit/
@@ -845,8 +789,7 @@ namespace PeachBrackets.Html.Parse
             // PixelsPerPoint reconciliation for the identical, already-established pattern/precedent).
             var pixelsPerPoint = htmlContainer.RenderContext?.LayoutUnitsPerPoint ?? 1.0;
 
-            ApplyPageStylesOnce(htmlContainer, root, cssData, pixelsPerPoint,
-                allowMarginLeft, allowMarginTop, allowMarginRight, allowMarginBottom, allowSize, rootFontPt);
+            ApplyPageStylesOnce(htmlContainer, root, pixelsPerPoint, rootFontPt);
 
             // Issue #582 / "Direction 1": this method runs before CascadeApplyStyles and every box-tree
             // correction pass in GenerateCssTree - none of that expensive work has started yet - so if
@@ -877,15 +820,11 @@ namespace PeachBrackets.Html.Parse
                 cssPageSize != PeachBrackets.Utilities.Utils.ToPoints(htmlContainer.PageSize, pixelsPerPoint))
             {
                 htmlContainer.PageSize = PeachBrackets.Utilities.Utils.ToPixels(cssPageSize, pixelsPerPoint);
-                ApplyPageStylesOnce(htmlContainer, root, cssData, pixelsPerPoint,
-                    allowMarginLeft, allowMarginTop, allowMarginRight, allowMarginBottom, allowSize, rootFontPt);
+                ApplyPageStylesOnce(htmlContainer, root, pixelsPerPoint, rootFontPt);
             }
         }
 
-        private static void ApplyPageStylesOnce(HtmlContainerInt htmlContainer, CssBox root, CssData cssData, double pixelsPerPoint,
-            bool allowMarginLeft = true, bool allowMarginTop = true,
-            bool allowMarginRight = true, bool allowMarginBottom = true, bool allowSize = true,
-            double? rootFontPt = null)
+        private static void ApplyPageStylesOnce(HtmlContainerInt htmlContainer, CssBox root, double pixelsPerPoint, double? rootFontPt)
         {
             // ParseLength's absolute-unit branches (pt/mm/cm/in/pc, and px at the spec-correct
             // 1px = 0.75pt via Length.PointsPerPx) resolve straight to raw, unscaled points - for
@@ -912,12 +851,9 @@ namespace PeachBrackets.Html.Parse
             // The em/ex basis is the base @page context's own font-size when a base @page rule sets one
             // (css-page-3 §7.1 / issue #162), falling back to the root element's font otherwise — preserving
             // the documented root-based convention for the common case where no @page { font-size } exists.
-            // rem stays root-based. The base font-size is the last non-empty one declared on a base @page rule
-            // (document order = cascade order for equal specificity).
-            var basePageFontSize = cssData.EnumerateRulesRecursive().OfType<PageRule>()
-                .Where(r => r.Selector == null)
-                .Select(r => r.Style?.FontSize)
-                .LastOrDefault(fs => !string.IsNullOrEmpty(fs));
+            // rem stays root-based.
+            var baseCascade = PageRuleResolver.CascadeOfEveryPage(htmlContainer.PageRules, htmlContainer.HostPageRuleCount);
+            var basePageFontSize = PageRuleResolver.StyleOf(baseCascade)?.FontSize;
             var emPt = string.IsNullOrEmpty(basePageFontSize)
                 ? rootFontPt ?? root.GetEmHeight()
                 : MarginBoxRenderer.ResolveFontSizePt(basePageFontSize);
@@ -939,40 +875,38 @@ namespace PeachBrackets.Html.Parse
             // margin in place, per CSS Syntax error handling (an invalid declaration is dropped,
             // not silently resolved to zero). All previously-supported units (absolute, em/rem/ex/%,
             // calc()) still resolve identically. The once-only PixelsPerPoint scaling is preserved.
-            double? ParseMarginLength(string value, bool vertical = false)
+            double? ParseMarginLength(string? value, bool vertical = false)
             {
+                if (string.IsNullOrEmpty(value)) return null;
                 var pt = ParseLengthToPdfPoints(value, vertical ? lengthContext.ForVertical() : lengthContext);
                 return pt.HasValue ? pt.Value * pixelsPerPoint * pageScale : null;
             }
 
-            // Descend into @layer/@media/@supports/@container so a base @page nested in a layer applies.
-            foreach (var pageRule in cssData.EnumerateRulesRecursive().OfType<PageRule>())
+            // Only base @page rules (no selector) affect global margins and size. They are applied from the weakest declaration to the
+            // strongest, so one that does not resolve leaves what the next weaker one set.
+            foreach (var step in baseCascade)
             {
-                // Only base @page rules (no selector) affect global margins and size
-                if (pageRule.Selector != null)
-                    continue;
-
-                if (allowMarginLeft && pageRule.Style.MarginLeft.Length > 0 && ParseMarginLength(pageRule.Style.MarginLeft) is { } left)
+                if (ParseMarginLength(step.ValueOf(PropertyNames.MarginLeft)) is { } left)
                 {
                     htmlContainer.MarginLeft = left;
                 }
 
-                if (allowMarginTop && pageRule.Style.MarginTop.Length > 0 && ParseMarginLength(pageRule.Style.MarginTop, vertical: true) is { } top)
+                if (ParseMarginLength(step.ValueOf(PropertyNames.MarginTop), vertical: true) is { } top)
                 {
                     htmlContainer.MarginTop = top;
                 }
 
-                if (allowMarginBottom && pageRule.Style.MarginBottom.Length > 0 && ParseMarginLength(pageRule.Style.MarginBottom, vertical: true) is { } bottom)
+                if (ParseMarginLength(step.ValueOf(PropertyNames.MarginBottom), vertical: true) is { } bottom)
                 {
                     htmlContainer.MarginBottom = bottom;
                 }
 
-                if (allowMarginRight && pageRule.Style.MarginRight.Length > 0 && ParseMarginLength(pageRule.Style.MarginRight) is { } right)
+                if (ParseMarginLength(step.ValueOf(PropertyNames.MarginRight)) is { } right)
                 {
                     htmlContainer.MarginRight = right;
                 }
 
-                if (allowSize && pageRule.Style.Size.Length > 0)
+                if (step.ValueOf(PropertyNames.Size) is { Length: > 0 } size)
                 {
                     // CssPageSize is documented/consumed as true PDF points (PdfGenerator.AddPdfPages
                     // assigns it straight to orgPageSize), not internal pixel space - unlike the
@@ -982,7 +916,7 @@ namespace PeachBrackets.Html.Parse
                     // check above does.
                     var baseSizePt = PeachBrackets.Utilities.Utils.ToPoints(htmlContainer.PageSize, pixelsPerPoint);
                     var unscaledBase = new Size(baseSizePt.Width / pageScale, baseSizePt.Height / pageScale);
-                    htmlContainer.CssPageSize = ParsePageSizeToPdfPoints(pageRule.Style.Size, lengthContext, unscaledBase) is { } declared
+                    htmlContainer.CssPageSize = ParsePageSizeToPdfPoints(size, lengthContext, unscaledBase) is { } declared
                         ? new Size(declared.Width * pageScale, declared.Height * pageScale)
                         : null;
                 }
@@ -1899,7 +1833,7 @@ namespace PeachBrackets.Html.Parse
             {
                 var rootFontPt = htmlBox.GetEmHeight();
                 if (container.PageLengthContext is not { } captured || Math.Abs(captured.RemPt - rootFontPt) > 0.001)
-                    CascadeApplyPageStyles(container, root, cssData, rootFontPt: rootFontPt);
+                    CascadeApplyPageStyles(container, root, rootFontPt);
             }
 
             return cssData;
@@ -2031,8 +1965,10 @@ namespace PeachBrackets.Html.Parse
             // lookup falls back to the geometry the host configured.
             if (!htmlContainer.Continuous)
             {
-                CascadeApplyPageStyles(htmlContainer, root, cssData);
-                htmlContainer.PageRules = [.. cssData.EnumerateRulesRecursive().OfType<PageRule>()];
+                // The rules inside @layer, @supports and @media are the document's too; an @media is asked here, since no element is matched against a page rule later.
+                htmlContainer.PageRules = [.. cssData.EnumerateRulesRecursive(media).OfType<PageRule>()];
+                htmlContainer.HostPageRuleCount = scopeBaseData.EnumerateRulesRecursive(media).OfType<PageRule>().Count();
+                CascadeApplyPageStyles(htmlContainer, root);
             }
 
             // Collect @property registrations before the cascade runs — InheritStyle (step 2) and var()

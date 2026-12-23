@@ -99,8 +99,7 @@ namespace PeachBrackets.Engine.Tests.CSS.PropertyTests
         [Fact]
         public void AtPage_NamedSelector_IsNotColonPrefixed()
         {
-            // Distinguishes a named-page selector from a pseudo-class one: SelectPageRule's matching
-            // logic branches on whether the selector text starts with ':'.
+            // Distinguishes a named-page selector from a pseudo-class one.
             var sheet = ParseStyleSheet("@page chapter { margin-top: 0; }");
             var rule = sheet.Rules.OfType<PageRule>().FirstOrDefault();
             Assert.NotNull(rule);

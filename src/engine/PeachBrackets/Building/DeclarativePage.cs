@@ -73,8 +73,7 @@ public sealed class DeclarativePage
         if (_marginBoxes.Count == 0)
             return [];
 
-        // One shared, unconditional (no selector) PageRule for the whole page - PageRuleResolver's own rule selection treats a selector-less PageRule
-        // as "the" base rule, keeping only the last one seen, so a second one per margin box would silently discard the first's.
+        // One rule without a selector for the whole page: it stands for what the page builder said, against which a style sheet's rules are merged.
         var pageRule = new PageRule(new StylesheetParser());
         foreach (var (selector, content) in _marginBoxes)
         {

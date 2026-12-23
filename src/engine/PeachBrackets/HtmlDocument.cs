@@ -275,16 +275,19 @@ public sealed partial class HtmlDocument : IDisposable
             container.MarginLeft = options.MarginLeftPoints * unitsPerPoint * pageScale;
             container.PageScale = pageScale;
 
+            var sheet = new Size(options.PageWidthPoints * pageScale, options.PageHeightPoints * pageScale);
+            container.PageSize = Utils.ToPixels(sheet, unitsPerPoint);
+
+            // A document-level style sheet's own base @page rules may still adjust whole-page geometry, but only for an edge or size the page
+            // itself left unset.
             container.PageRules = DomParser.BuildDeclarativePageRules(
-                page.BuildPageRules(), styleSheet?.Data,
+                page.BuildPageRules(), styleSheet?.Data, MediaQueryContext.FromContainer(container, container.Media),
                 marginLeftIsExplicit: overrides.HasFlag(PageGeometryOverrides.MarginLeft),
                 marginTopIsExplicit: overrides.HasFlag(PageGeometryOverrides.MarginTop),
                 marginRightIsExplicit: overrides.HasFlag(PageGeometryOverrides.MarginRight),
                 marginBottomIsExplicit: overrides.HasFlag(PageGeometryOverrides.MarginBottom),
                 sizeIsExplicit: overrides.HasFlag(PageGeometryOverrides.Size));
 
-            var sheet = new Size(options.PageWidthPoints * pageScale, options.PageHeightPoints * pageScale);
-            container.PageSize = Utils.ToPixels(sheet, unitsPerPoint);
             container.SnapBoxDecorationsToCssPixels = options.SnapBoxDecorationsToCssPixels;
             container.SnapBorderWidthsToCssPixels = options.SnapBorderWidthsToCssPixels;
             container.PageNumberOffset = options.PageNumberOffset;
@@ -292,18 +295,9 @@ public sealed partial class HtmlDocument : IDisposable
             document.ApplyTextOptions(options);
             await container.SetDeclarativeRoot(page.Root.Box, options.DefaultLanguage, styleSheet?.Data, page.Dom);
 
+            // Run after the root is set (it needs the container for em/rem-relative margin resolution).
             if (styleSheet is not null)
-            {
-                // A document-level style sheet's own base @page rule may still adjust whole-page geometry, but only for an edge or size the page
-                // itself left unset. Run after the root is set (it needs the container for em/rem-relative margin resolution).
-                DomParser.CascadeApplyPageStyles(container, container.Root!, styleSheet.Data,
-                    allowMarginLeft: !overrides.HasFlag(PageGeometryOverrides.MarginLeft),
-                    allowMarginTop: !overrides.HasFlag(PageGeometryOverrides.MarginTop),
-                    allowMarginRight: !overrides.HasFlag(PageGeometryOverrides.MarginRight),
-                    allowMarginBottom: !overrides.HasFlag(PageGeometryOverrides.MarginBottom),
-                    allowSize: !overrides.HasFlag(PageGeometryOverrides.Size));
-
-            }
+                DomParser.CascadeApplyPageStyles(container, container.Root!);
 
             sheet = ResolveSheet(container, sheet, readRuleSize: styleSheet is not null);
 
