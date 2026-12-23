@@ -486,6 +486,7 @@ PeachBrackets.DocumentPage : struct
   property Double MarksPoints { get; init; }
   property Double WidthPoints { get; init; }
   property Int32 Index { get; init; }
+  property Rect PageArea { get; init; }
 PeachBrackets.DocumentPaintLayer : enum Int32
   All = 0
   Animated = 3

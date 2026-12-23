@@ -596,7 +596,12 @@ public sealed partial class HtmlDocument : IDisposable
             .Select((fragmentainer, index) =>
             {
                 var extras = _painter.ResolvePrintExtras(fragmentainer, index + 1);
-                return new DocumentPage(index, fragmentainer.Geometry.SheetWidthPt, fragmentainer.Geometry.SheetHeightPt, extras.BleedPt, extras.OutsidePt);
+                var geometry = fragmentainer.Geometry;
+                return new DocumentPage(index, geometry.SheetWidthPt, geometry.SheetHeightPt, extras.BleedPt, extras.OutsidePt)
+                {
+                    PageArea = new Rect(geometry.ContentLeftPt, geometry.ContentTopPt,
+                        geometry.BandWidth / _renderContext.LayoutUnitsPerPoint, geometry.BandHeight / _renderContext.LayoutUnitsPerPoint)
+                };
             })];
 
         // A new layout puts fixed and sticky boxes back at the top; they are moved to where the host is showing the document.

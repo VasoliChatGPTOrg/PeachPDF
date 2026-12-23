@@ -1,3 +1,5 @@
+using PeachDrawing.Core;
+
 namespace PeachBrackets;
 
 /// <summary>
@@ -23,4 +25,10 @@ public readonly record struct DocumentPage(int Index, double WidthPoints, double
 {
     /// <summary>Whether the sheet is larger than the page box (the page has a bleed or marks).</summary>
     public bool HasPrintBoxes => BleedPoints > 0 || MarksPoints > 0;
+
+    /// <summary>
+    /// The page area (css-page-3 §3) in points from the top-left corner of the page box: where the document's content is laid out, inside
+    /// the margins, border and padding the <c>@page</c> rules that apply to this page state.
+    /// </summary>
+    public Rect PageArea { get; init; }
 }
