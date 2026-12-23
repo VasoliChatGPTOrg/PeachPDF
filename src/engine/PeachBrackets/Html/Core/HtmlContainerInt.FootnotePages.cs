@@ -348,7 +348,8 @@ namespace PeachBrackets.Html
             if (!IsInRenderedTree(call)) return null;
 
             var (top, left) = FootnoteAnchorOf(call);
-            var slot = PageIndexOf(top);
+            // A line at the very top of a page is on that page, although its top is a rounding error above it.
+            var slot = SlotStartingAt(top);
             var inColumn = ColumnRecordAt(slot, top, left) is not null;
 
             if (line is null || inColumn)

@@ -37,6 +37,10 @@ From the first decision on, the room of a page only grows. Giving room back woul
   which is what makes such a document end.
 - **A raised number stands above its line.** In the first line of a page its top is on the page before (`FootnoteAnchorOf`, `CssRect.TopWithinLine`).
 
+- **The call of a block stood at the end of its paragraph.** `LocateCall` joined the text before and after a block-level source into one run and then put the
+  call behind both, so a note went to the page its paragraph ends on. It now stands between them.
+- **A line at the very top of a page can begin a rounding error above it.** The page of a call is `SlotStartingAt` of its line, not `PageIndexOf`.
+
 ## What was not done
 
 Notes at the foot of a column (`float-reference: column`) still settle over whole layouts. Without the doubled row a dense case needs thirteen of them, so

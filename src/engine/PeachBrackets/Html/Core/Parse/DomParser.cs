@@ -2700,6 +2700,9 @@ namespace PeachBrackets.Html.Parse
 
             if (previous is { IsInlineRunWrapper: true })
             {
+                // Between the two runs, where the source stood: the call says on which page the note goes.
+                var end = previous.Boxes.Count;
+
                 // The run after the source reads on from the call as one line flow.
                 if (next is { IsInlineRunWrapper: true })
                 {
@@ -2711,7 +2714,7 @@ namespace PeachBrackets.Html.Parse
                     container.Boxes.Remove(next);
                 }
 
-                return (previous, previous.Boxes.Count);
+                return (previous, end);
             }
 
             if (next is { IsInlineRunWrapper: true }) return (next, 0);

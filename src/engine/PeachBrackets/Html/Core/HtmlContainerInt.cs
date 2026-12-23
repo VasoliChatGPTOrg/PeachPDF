@@ -5570,7 +5570,7 @@ namespace PeachBrackets.Html
                     var anchor = FootnoteAnchorOf(call);
                     callAnchors[call] = anchor;
 
-                    var slot = PageIndexOf(anchor.Top);
+                    var slot = SlotStartingAt(anchor.Top);
                     if (!bySlot.TryGetValue(slot, out var list))
                         bySlot[slot] = list = [];
                     list.Add(call);

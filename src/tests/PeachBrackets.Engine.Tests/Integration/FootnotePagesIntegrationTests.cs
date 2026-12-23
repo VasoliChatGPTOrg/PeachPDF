@@ -42,10 +42,18 @@ public class FootnotePagesIntegrationTests
         Assert.InRange(container.FootnotePassReruns, 1, 2 * container.FragmentTree.Fragmentainers.Count);
     }
 
-    [Fact]
-    public async Task ANoteStandsOnThePageOfItsCall()
+    // BookProof sets a note that is a block behind the word it belongs to, with a call of its own that shows nothing. The page of the note is the page of
+    // that word, also where its line is the first of the page and begins a rounding error above it.
+    [Theory]
+    [InlineData(11, "")]
+    [InlineData(11, "p > span { display: block } p > span::footnote-call { content: counter(footnote); font-size: 0 }")]
+    [InlineData(12, "p > span { display: block } p > span::footnote-call { content: counter(footnote); font-size: 0 }")]
+    [InlineData(13, "p > span { display: block } p > span::footnote-call { content: counter(footnote); font-size: 0 }")]
+    [InlineData(14, "p > span { display: block } p > span::footnote-call { content: counter(footnote); font-size: 0 }")]
+    public async Task ANoteStandsOnThePageOfItsCall(uint seed, string styles)
     {
-        var (_, container) = await LayoutAsync(Book(11, "p { margin: 0 }", "", paragraphs: 60), pageWidth: 300, pageHeight: 400, margin: 30);
+        var (_, container) = await LayoutAsync(
+            Book(seed, "p { margin: 0 } " + styles, "", paragraphs: 60), pageWidth: 300, pageHeight: 400, margin: 30);
 
         var calls = container.FootnoteCalls.GroupBy(call => container.SlotStartingAt(LineOf(call).LineTop)).ToDictionary(page => page.Key, page => page.Count());
         var notes = container.FragmentTree!.Fragmentainers.Where(page => page.FootnoteAreas is { Count: > 0 })
@@ -53,6 +61,19 @@ public class FootnotePagesIntegrationTests
 
         Assert.True(calls.Count > 5);
         Assert.Equal(calls.OrderBy(page => page.Key), notes.OrderBy(page => page.Key));
+    }
+
+    // The text before and after a block that floats to the note area is one run again, and the call used to be put behind all of it: the note then stood on
+    // the page the paragraph ends on.
+    [Fact]
+    public async Task TheCallOfABlock_StandsWhereTheBlockStood()
+    {
+        var (_, container) = await LayoutAsync("<p>before <span style='display: block; float: footnote'>note</span> after the note</p>");
+
+        var call = Assert.Single(container.FootnoteCalls);
+        var line = LineOf(call).Words.Select(word => word.OwnerBox == call ? "[call]" : word.Text!.Trim()).Where(word => word.Length > 0);
+
+        Assert.Equal(["before", "[call]", "after", "the", "note"], line);
     }
 
     // The last row of the area used to be counted twice, which left the height of one note blank under the notes.
