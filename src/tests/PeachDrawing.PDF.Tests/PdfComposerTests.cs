@@ -87,6 +87,37 @@ namespace PeachDrawing.PDF.Tests
         }
 
         [Fact]
+        public async Task SetPrintBoxes_CanShowThePageOnly_AndTheBleedIsStillPaintedOnRequest()
+        {
+            var (context, _) = await NewContextAsync();
+            using var composer = new PdfComposer(context, Plain());
+            var page = composer.AddPage(40, 60);
+            page.SetPrintBoxes(10, 5, showPageOnly: true);
+            page.Canvas.DrawRectangle(page.Canvas.GetSolidBrush(PaintColor.FromArgb(255, 255, 0, 0)), -15, -15, 70, 90);
+            var bytes = Save(composer);
+
+            Assert.Contains("/CropBox [0 0 40 60]", Latin1(bytes));
+            var source = PdfPageSource.Open(bytes);
+            Assert.Equal((40, 60), source.GetPageSize(0));
+
+            // The page alone ends at its own box; with its bleed it reaches 10 points further, and never into the strip for the marks.
+            Assert.Equal((20, 60), Painted(canvas => source.Paint(0, canvas)));
+            Assert.Equal((10, 70), Painted(canvas => source.PaintWithBleed(0, canvas)));
+
+            static (int First, int Last) Painted(Action<Canvas> paint)
+            {
+                using var canvas = new RasterRenderContext().CreateCanvas(80, 100);
+                canvas.PushTransform(System.Numerics.Matrix3x2.CreateTranslation(20, 20));
+                paint(canvas);
+                canvas.PopTransform();
+                var pixels = canvas.ToPixelBuffer();
+                var row = pixels.PremultipliedRgba.Slice(50 * pixels.Width * 4, pixels.Width * 4).ToArray();
+                var painted = Enumerable.Range(0, pixels.Width).Where(x => row[(x * 4) + 3] > 128).ToList();
+                return (painted[0], painted[^1] + 1);
+            }
+        }
+
+        [Fact]
         public async Task SetPrintBoxes_RejectsANegativeDistance()
         {
             var (context, _) = await NewContextAsync();

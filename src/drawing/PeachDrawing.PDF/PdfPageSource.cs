@@ -139,6 +139,21 @@ public sealed class PdfPageSource
         lock (_sync) return PdfPagePainter.Paint(_document, Page(pageIndex), canvas);
     }
 
+    /// <summary>
+    /// Paints a page like <see cref="Paint(int, Canvas)"/>, with the bleed around it: the origin of <paramref name="canvas"/> is still the
+    /// top-left corner of the page a viewer shows, and what the page draws in the file's bleed area lands outside it, at negative
+    /// coordinates or past the page's size. This is what a sheet of several pages that are cut apart needs.
+    /// </summary>
+    /// <param name="pageIndex">the zero-based page number</param>
+    /// <param name="canvas">the canvas to draw on</param>
+    /// <returns>the features of the page that could not be drawn, each named once; empty when all of it was</returns>
+    /// <remarks>A page whose file states no bleed area, or one inside the page, is clipped to its own box as <see cref="Paint(int, Canvas)"/> does.</remarks>
+    public IReadOnlyCollection<string> PaintWithBleed(int pageIndex, Canvas canvas)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        lock (_sync) return PdfPagePainter.Paint(_document, Page(pageIndex), canvas, withBleed: true);
+    }
+
     /// <summary>The links of a page that open a web address or lead to another place in the file; other kinds of link are left out.</summary>
     /// <param name="pageIndex">the zero-based page number</param>
     /// <returns>the links, with their rectangles in the same terms <see cref="Paint(int, Canvas)"/> draws the page in</returns>

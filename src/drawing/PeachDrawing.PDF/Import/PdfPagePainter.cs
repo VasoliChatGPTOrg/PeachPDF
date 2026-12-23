@@ -19,14 +19,27 @@ internal static class PdfPagePainter
     static (double X0, double Y0, double W, double H, int Rotate) Geometry(PdfSourceDocument doc, PdfDictionary page)
     {
         var box = doc.InheritedAttribute(page, "CropBox") as PdfArray ?? doc.InheritedAttribute(page, "MediaBox") as PdfArray;
-        double x0 = 0, y0 = 0, x1 = 612, y1 = 792;
-        if (box is { Elements.Count: >= 4 })
-        {
-            double a = doc.NumberOf(box.Elements[0]), b = doc.NumberOf(box.Elements[1]), c = doc.NumberOf(box.Elements[2]), d = doc.NumberOf(box.Elements[3]);
-            x0 = Math.Min(a, c); x1 = Math.Max(a, c); y0 = Math.Min(b, d); y1 = Math.Max(b, d);
-        }
+        var (x0, y0, x1, y1) = Corners(doc, box) ?? (0, 0, 612, 792);
         int rot = ((doc.IntOf(doc.InheritedAttribute(page, "Rotate")) % 360) + 360) % 360;
         return (x0, y0, x1 - x0, y1 - y0, rot / 90 * 90);
+    }
+
+    /// <summary>The page's box grown to its <c>/BleedBox</c>, as far as the sheet (the media box) goes, in PDF user space.</summary>
+    static (double Left, double Bottom, double Right, double Top) DrawnWithBleed(PdfSourceDocument doc, PdfDictionary page)
+    {
+        var (x0, y0, w, h, _) = Geometry(doc, page);
+        var shown = (Left: x0, Bottom: y0, Right: x0 + w, Top: y0 + h);
+        if (Corners(doc, doc.InheritedAttribute(page, "BleedBox")) is not { } bleed || Corners(doc, doc.InheritedAttribute(page, "MediaBox")) is not { } sheet)
+            return shown;
+        return (Math.Min(shown.Left, Math.Max(bleed.Left, sheet.Left)), Math.Min(shown.Bottom, Math.Max(bleed.Bottom, sheet.Bottom)),
+            Math.Max(shown.Right, Math.Min(bleed.Right, sheet.Right)), Math.Max(shown.Top, Math.Min(bleed.Top, sheet.Top)));
+    }
+
+    static (double Left, double Bottom, double Right, double Top)? Corners(PdfSourceDocument doc, PdfItem? value)
+    {
+        if (value is not PdfArray { Elements.Count: >= 4 } box) return null;
+        double a = doc.NumberOf(box.Elements[0]), b = doc.NumberOf(box.Elements[1]), c = doc.NumberOf(box.Elements[2]), d = doc.NumberOf(box.Elements[3]);
+        return (Math.Min(a, c), Math.Min(b, d), Math.Max(a, c), Math.Max(b, d));
     }
 
     /// <summary>Maps PDF user space (origin bottom-left, y up) of <paramref name="page"/> to the canvas (origin top-left, y down), honouring <c>/Rotate</c> (clockwise).</summary>
@@ -47,9 +60,10 @@ internal static class PdfPagePainter
     /// occupies and whose y axis points down (the <see cref="Canvas"/> convention). Returns the features that could not
     /// be drawn yet.
     /// </summary>
-    public static IReadOnlyCollection<string> Paint(PdfSourceDocument doc, PdfDictionary page, Canvas canvas, PdfAnnotationPaint annotations = PdfAnnotationPaint.None, PdfTagBinding? tags = null)
+    public static IReadOnlyCollection<string> Paint(PdfSourceDocument doc, PdfDictionary page, Canvas canvas, PdfAnnotationPaint annotations = PdfAnnotationPaint.None, PdfTagBinding? tags = null, bool withBleed = false)
     {
         var (x0, y0, w, h, rot) = Geometry(doc, page);
+        var drawn = withBleed ? DrawnWithBleed(doc, page) : (Left: x0, Bottom: y0, Right: x0 + w, Top: y0 + h);
         var toCanvas = PageToCanvas(doc, page);
         // A soft-masked group is drawn into a tile covering the page, in the canvas' own units.
         var (pageWidth, pageHeight) = rot % 180 == 0 ? (w, h) : (h, w);
@@ -63,7 +77,7 @@ internal static class PdfPagePainter
         try
         {
             var clip = canvas.GetGraphicsPath();
-            clip.Start(x0, y0); clip.LineTo(x0 + w, y0); clip.LineTo(x0 + w, y0 + h); clip.LineTo(x0, y0 + h); clip.CloseFigure();
+            clip.Start(drawn.Left, drawn.Bottom); clip.LineTo(drawn.Right, drawn.Bottom); clip.LineTo(drawn.Right, drawn.Top); clip.LineTo(drawn.Left, drawn.Top); clip.CloseFigure();
             canvas.PushClip(clip);
             try { interpreter.Run(doc.GetPageContent(page), doc.InheritedAttribute(page, "Resources") as PdfDictionary); }
             finally { interpreter.Finish(); canvas.PopClip(); }

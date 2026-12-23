@@ -83,6 +83,7 @@ public sealed class PdfComposerPage
 
     private double? _bleedPoints;
     private double _outsidePoints;
+    private bool _showPageOnly;
     private bool _printBoxesApplied;
 
     /// <summary>
@@ -97,8 +98,12 @@ public sealed class PdfComposerPage
     /// </remarks>
     /// <param name="bleedPoints">how far the bleed area extends beyond the page box, in points; not negative</param>
     /// <param name="outsidePoints">how much further the sheet extends beyond the bleed area, in points; not negative</param>
+    /// <param name="showPageOnly">
+    /// writes the page box as the <c>/CropBox</c> too, so a viewer shows the page at its trimmed size and an ordinary printer prints it
+    /// that way, while the bleed stays in the file for the print shop; without it a viewer shows the whole sheet
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">a distance is negative or not a finite number</exception>
-    public void SetPrintBoxes(double bleedPoints, double outsidePoints)
+    public void SetPrintBoxes(double bleedPoints, double outsidePoints, bool showPageOnly = false)
     {
         if (!(bleedPoints >= 0) || double.IsInfinity(bleedPoints))
             throw new ArgumentOutOfRangeException(nameof(bleedPoints), bleedPoints, "A bleed needs a non-negative, finite length.");
@@ -107,6 +112,7 @@ public sealed class PdfComposerPage
 
         _bleedPoints = bleedPoints;
         _outsidePoints = outsidePoints;
+        _showPageOnly = showPageOnly;
         _printBoxesApplied = false;
     }
 
@@ -124,6 +130,8 @@ public sealed class PdfComposerPage
         _page.MediaBox = new PdfRectangle(-sheet, -sheet, width + sheet, height + sheet);
         _page.TrimBox = new PdfRectangle(0, 0, width, height);
         _page.BleedBox = new PdfRectangle(-bleed, -bleed, width + bleed, height + bleed);
+        if (_showPageOnly)
+            _page.CropBox = new PdfRectangle(0, 0, width, height);
     }
 
     /// <summary>The engine's page, for the rest of the package.</summary>

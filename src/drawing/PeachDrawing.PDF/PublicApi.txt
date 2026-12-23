@@ -230,7 +230,7 @@ PeachDrawing.PDF.PdfComposerPage : sealed class
   method Void Finish()
   method Void SetContentScale(Double scale)
   method Void SetCustomString(String dictionaryKey, String key, String value)
-  method Void SetPrintBoxes(Double bleedPoints, Double outsidePoints)
+  method Void SetPrintBoxes(Double bleedPoints, Double outsidePoints, Boolean showPageOnly = False)
   property Double HeightPoints { get; }
   property Double WidthPoints { get; }
   property Int32 Index { get; }
@@ -403,6 +403,7 @@ PeachDrawing.PDF.PdfPageSource : sealed class
   method Boolean TryGetCustomString(Int32 pageIndex, String dictionaryKey, String key, out String value)
   method IReadOnlyCollection<String> Paint(Int32 pageIndex, Canvas canvas)
   method IReadOnlyCollection<String> Paint(Int32 pageIndex, Canvas canvas, PdfAnnotationPaint annotations, PdfTagSession tags = null)
+  method IReadOnlyCollection<String> PaintWithBleed(Int32 pageIndex, Canvas canvas)
   method IReadOnlyDictionary<String, PdfSourceDestination> GetNamedDestinations()
   method IReadOnlyList<PdfAnnotationDefinition> GetAnnotations(Int32 pageIndex, Double pixelsPerPoint = 1)
   method IReadOnlyList<PdfBookmark> GetOutline()
