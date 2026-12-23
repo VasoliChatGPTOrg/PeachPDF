@@ -1494,6 +1494,7 @@ This is deliberately **not** blanket acceptance of anything unknown: a genuine t
 | Starts with | `[attr^=value]` | Attribute value starts with `value` |
 | Ends with | `[attr$=value]` | Attribute value ends with `value` |
 | Hyphen prefix | `[attr\|=value]` | Attribute value equals `value` or starts with `value-` |
+| Namespaced name | `[epub\|type~=value]` | The attribute the document writes as `epub:type`, with every operator above. The prefixes are compared, not the namespaces they are bound to: a stylesheet that binds another prefix than the document does not match, and an undeclared prefix is not an error. `[*\|attr]` is the attribute without a prefix |
 | Case-sensitivity modifier | `[attr=value i]`, `[attr=value s]` | An `i` after the value forces an ASCII case-insensitive comparison and an `s` a case-sensitive one, for any of the value operators above ([Selectors 4 §6.3](https://www.w3.org/TR/selectors-4/#attribute-case)). Without a modifier the comparison follows the document language: case-sensitive, except for the fixed HTML legacy-attribute list noted above |
 
 ### Combinators

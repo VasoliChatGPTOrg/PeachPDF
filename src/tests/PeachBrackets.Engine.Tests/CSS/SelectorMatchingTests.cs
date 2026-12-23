@@ -46,6 +46,27 @@ public class SelectorMatchingTests
         Assert.Equal("transparent", box.BackgroundColor);
     }
 
+    // ── Attribute: namespaced name [prefix|attr] ─────────────────────────────
+
+    [Theory]
+    [InlineData("[epub|type]", true)]
+    [InlineData("[epub|type='footnote']", false)]
+    [InlineData("span[epub|type~='footnote']", true)]
+    [InlineData("[epub|type^='note']", true)]
+    [InlineData("[epub|type*='foot']", true)]
+    [InlineData("[epub|type$='note']", true)]
+    [InlineData("[epub|type|='note']", false)]
+    [InlineData("[epub|role]", false)]
+    [InlineData("[type]", false)]
+    [InlineData("[*|lang]", true)]
+    public async Task AttrOfANamespace_MatchesTheNameTheDocumentHasItUnder(string selector, bool matches)
+    {
+        var html = Html("@namespace epub 'http://www.idpf.org/2007/ops'; " + selector + " { background-color: #ff0000; }",
+            "<span epub:type='note footnote' lang='sr'>text</span>");
+        var box = await FindBoxByTag(html, "span");
+        Assert.Equal(matches, box.BackgroundColor != "transparent");
+    }
+
     // ── Attribute: hyphen-prefix [attr|=value] ───────────────────────────────
 
     [Fact]
