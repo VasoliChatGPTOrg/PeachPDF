@@ -1,9 +1,11 @@
+using PeachPDF;
 using PeachPDF.Rendering;
 using PeachDrawing.Core;
 using PeachBrackets.Html;
 using PeachBrackets.Html.Dom;
 using PeachDrawing.PDF;
 using PeachDrawing.PDF.Engine.Drawing;
+using PeachBrackets.Engine.Tests.TestSupport;
 using System.Text;
 
 namespace PeachBrackets.Engine.Tests.Integration;
@@ -102,6 +104,32 @@ public class StaleSlotReopeningCostTests
         Assert.True(large.BuildDraftCalls < small.BuildDraftCalls * 12,
             $"150 paragraphs: {small.BuildDraftCalls} box visits, 600 paragraphs: {large.BuildDraftCalls}");
         Assert.True(large.BuildDraftCalls < 50_000, $"600 paragraphs took {large.BuildDraftCalls} box visits");
+    }
+
+    // Left and right pages with side margins of their own: the width of a page depends on its side, so the document is laid out again until every paragraph has
+    // the width of the page it is on. A repeated layout found every paragraph where the layout before had put it, emitted it from there, and opened that page and
+    // all after it again when it came to the paragraph: the three layouts of this document took 228,000 visits where one takes 31,000, and a book of 217 pages
+    // 3.8 million.
+    [Theory]
+    [InlineData("")]
+    [InlineData("<div style='position:absolute;top:0;right:0'>x</div>")]
+    [InlineData("<div style='position:fixed;top:0;right:0'>x</div>")]
+    public async Task ALayoutThatIsRepeated_VisitsNoMoreBoxesThanTheFirst(string positionedBox)
+    {
+        const string pages = "@page { size: 595pt 842pt; margin: 60pt }";
+        var once = await LayoutWithPageRules(pages);
+        var repeated = await LayoutWithPageRules($"{pages} @page :left {{ margin-right: 40pt }} @page :right {{ margin-left: 40pt; margin-right: 80pt }}");
+
+        Assert.Equal(1, once.LayoutGeneration);
+        Assert.True(repeated.LayoutGeneration > 1, "the document is laid out once only; the test measures nothing");
+        Assert.True(repeated.BuildDraftCalls < once.BuildDraftCalls * repeated.LayoutGeneration * 1.5,
+            $"one layout: {once.BuildDraftCalls} box visits, {repeated.LayoutGeneration} layouts: {repeated.BuildDraftCalls}");
+
+        async Task<HtmlContainerInt> LayoutWithPageRules(string rules)
+        {
+            var html = Document(600).Replace("<style>", $"<style>{rules} ").Replace("</body>", $"{positionedBox}</body>");
+            return (await PdfGeneratorLayoutHarness.LayoutAsync(html, new PdfGenerateConfig())).Container;
+        }
     }
 
     // A flat list of paragraphs, page height varied: only the break positions differ.

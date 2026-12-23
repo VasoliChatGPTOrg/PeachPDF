@@ -3509,6 +3509,21 @@ namespace PeachBrackets.Html.Fragmentation
             // so ordinary geometric membership alone would manufacture a decoration-only fragment.
             if (box.FragmentEmissionSuppressedForCurrentLayout) return null;
 
+            // A layout that is run again (per-page widths, footnotes, target counters) finds every block where the
+            // layout before it put the block, and until this layout comes to it, that place says nothing about this
+            // layout. Emitted from it, the block was frozen on a page it may not end up on, and placing it opened that
+            // page and every page after it again: a document of n pages was walked about n times over in each repeated
+            // layout, where a first layout, in which no block has a place yet, walks it once.
+            //
+            // Nothing is lost by it. A box that is placed on a page already emitted opens that page itself
+            // (HtmlContainerInt.InvalidateEmittedFragmentainersReceiving and InvalidateEmittedFragmentsForPlacement),
+            // because that is all a first layout has to go by.
+            //
+            // Not asked in the pass that ends the layout, which has come to every block it ever will, nor of a box read
+            // through a snapshot, whose geometry is a statement of this layout. The reference walk of the pruning check
+            // asks it too: this is a fact about the layout, not a conclusion drawn from an earlier walk.
+            if (snapshot is null && capture is null && !_currentPassIsFinal && box.IsBlock && box.AwaitsThisLayout) return null;
+
             // Fixed-position content ignores the page origin and repeats identically on every page, so
             // its fragments carry raw document coordinates (CSS Position 3: a fixed box's containing
             // block is the page box itself).
@@ -3552,14 +3567,6 @@ namespace PeachBrackets.Html.Fragmentation
             // be filling, so reading it is exactly as sound out of order as in it.
             if (ownPrunable && !_forcingUnprunedReferenceWalk)
             {
-                // A new footnote pass can still see paragraph coordinates from the previous
-                // pass. Freezing them as current would reopen those pages on first placement.
-                // A geometry write marks the block and its ancestors touched before emission.
-                if (snapshot is null && capture is null && !_currentPassIsFinal
-                    && container.HasFootnotes && !container.HasOutOfFlowBoxes
-                    && box.NeverTouchedThisLayout && box.IsBlock)
-                    return null;
-
                 var scopeOwner = ScopeOwnerOf(box);
 
                 if (box.EmittedNothingAtOrBefore(slot.Index, scopeOwner, HistoryFor(scopeOwner)))

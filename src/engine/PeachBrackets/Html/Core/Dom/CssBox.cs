@@ -4069,6 +4069,18 @@ namespace PeachBrackets.Html.Dom
         internal bool NeverTouchedThisLayout => _touchedGeneration != (HtmlContainer?.LayoutGeneration ?? 0);
 
         /// <summary>
+        /// Whether the layout in progress has yet to come to this box: no pass of it has begun the box, and nothing has
+        /// written to it. Whatever place and size the box holds then are those an earlier layout of the document gave it.
+        /// </summary>
+        /// <remarks>
+        /// Asked of a block, whose pass begins in <see cref="BeginLayoutPass"/>. <see cref="NeverTouchedThisLayout"/> alone
+        /// is not the answer: a layout run again over a document that has settled gives a box the place and the size it
+        /// already has, and a value that does not change is not a write.
+        /// </remarks>
+        internal bool AwaitsThisLayout =>
+            _layoutGeneration != (HtmlContainer?.LayoutGeneration ?? 0) && NeverTouchedThisLayout;
+
+        /// <summary>
         /// <see cref="DiscardEmittedNothing"/> for this box, every ancestor, and every descendant — for a
         /// change that moves where a whole subtree <i>draws</i> without writing to any box in it (a
         /// fragment displacement, or a captured-geometry translation).

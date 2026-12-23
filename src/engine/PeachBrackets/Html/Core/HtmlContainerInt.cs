@@ -4615,13 +4615,19 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>
-        /// A sibling following a fragmented float can first be placed beside its top on an
-        /// already-emitted page. It has no fragments to invalidate yet, but that page is stale.
+        /// Un-freezes the already-emitted fragmentainers from the one an in-flow or fixed <paramref name="box"/> has just
+        /// been placed in, when that one lies before the page being filled: a sibling following a fragmented float placed
+        /// beside its top, a box pulled up by a negative margin, a fixed box, which is on every page.
         /// </summary>
+        /// <remarks>
+        /// The box holds no fragment yet, so <see cref="InvalidateEmittedFragmentsFor"/> has nothing to go by, and the page
+        /// was emitted without it. A column names the page it sits on as its slot, so what it places is asked the same
+        /// question: a fixed box inside a multi-column container was drawn from the page of the container on only.
+        /// </remarks>
         internal void InvalidateEmittedFragmentsForPlacement(CssBox box)
         {
             if (_emitter is null || !HasRealPageGrid || box.IsInDetachedRepeatingGroup
-                || CurrentFragmentainer is not { HasOwnBand: false } context
+                || CurrentFragmentainer is not { } context
                 || box.Location.Y >= PageTopOf(context.SlotIndex)) return;
 
             _emitter.InvalidateFrom(PageIndexOf(box.Location.Y), box);
