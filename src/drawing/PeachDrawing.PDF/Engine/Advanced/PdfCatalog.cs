@@ -1,7 +1,6 @@
 // Derived from PDFsharp (MIT) - see LICENSE.md
 
 using System.Collections.Generic;
-using System.Linq;
 using PeachDrawing.PDF.Engine.AcroForms;
 using PeachDrawing.PDF.Engine.IO;
 using PeachDrawing.PDF.Engine.Structure;
@@ -89,7 +88,7 @@ internal sealed class PdfCatalog : PdfDictionary, IPdfDictionaryValue<PdfCatalog
             var label = new PdfDictionary(Owner);
             if (range.Style is { } style) label.Elements.SetName("/S", style);
             if (!string.IsNullOrEmpty(range.Prefix))
-                label.Elements.SetValue("/P", range.Prefix.All(c => c < 0x80) ? new PdfString(range.Prefix) : new PdfString(range.Prefix, PdfStringEncoding.Unicode));
+                label.Elements.SetText("/P", range.Prefix);
             if (range.Start != 1) label.Elements.SetInteger("/St", range.Start);
             nums.Elements.Add(new PdfInteger(range.PageIndex));
             nums.Elements.Add(label);
@@ -136,6 +135,12 @@ internal sealed class PdfCatalog : PdfDictionary, IPdfDictionaryValue<PdfCatalog
     PdfNameDictionary? _names;
 
     /// <summary>
+    /// The string that names a destination of the document where something leads to it. It is the key the destination has in the name tree, byte for
+    /// byte, so it is known only when the file is written: a later name can change the form of all of them (see <see cref="PdfNameTreeNode.KeyOf"/>).
+    /// </summary>
+    internal PdfString DestinationKey(string name) => _names?.NameTree?.KeyOf(name) ?? PdfString.FromText(name);
+
+    /// <summary>
     /// Gets or sets the language identifier specifying the natural language for all text in the document.
     /// Sample values are 'en-US' for 'English United States' or 'de-DE' for 'deutsch Deutschland' (i.e. 'German Germany').
     /// </summary>
@@ -147,7 +152,7 @@ internal sealed class PdfCatalog : PdfDictionary, IPdfDictionaryValue<PdfCatalog
             if (value is null)
                 Elements.Remove(Keys.Lang);
             else
-                Elements.SetString(Keys.Lang, value);
+                Elements.SetText(Keys.Lang, value);
         }
     }
 

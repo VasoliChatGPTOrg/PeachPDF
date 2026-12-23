@@ -1,3 +1,4 @@
+using PeachDrawing.PDF;
 using PeachPDF.Tests.TestSupport;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,6 +32,58 @@ namespace PeachPDF.Tests.Integration
             Assert.Equal("a@b.com", textField.Value);
             Assert.True(textField.Rectangle.Width > 0);
             Assert.True(textField.Rectangle.Height > 0);
+        }
+
+        // The name of a field, its value and its options are text; one letter outside Latin-1 in any of them stopped the whole document.
+        [Theory]
+        [InlineData("<input name='место' value='Београд'>", "Београд", "")]
+        [InlineData("<textarea name='место'>Београд</textarea>", "Београд", "")]
+        [InlineData("<select name='место'><option>Ниш</option><option selected>Београд</option></select>", "Београд", "Ниш=Ниш, Београд=Београд*")]
+        [InlineData("<select name='место'><option value='н'>Ниш</option><option value='б' selected>Београд</option></select>", "б", "н=Ниш, б=Београд*")]
+        [InlineData("<input type='checkbox' name='место' value='Београд' checked>", "Београд", "")]
+        [InlineData("<input type='radio' name='место' value='Београд' checked>", "Београд", "")]
+        [InlineData("<input type='radio' name='место' value='a[1] {b}/c' checked>", "a[1] {b}/c", "")]
+        public async Task FieldInAnyScript_KeepsItsNameValueAndOptions(string control, string value, string options)
+        {
+            using var stream = new MemoryStream();
+            (await new PdfGenerator().GeneratePdf($"<html><body>{control}</body></html>", new PdfGenerateConfig { PageSize = PageSize.A4, EnableInteractivePdfForms = true })).Save(stream);
+
+            byte[][] files =
+            [
+                stream.ToArray(),
+                PdfOperation.LoadBytes(stream.ToArray()).WithCopyMode(PdfCopyMode.ObjectCopy).TakePages("1").ToArray(),
+                PdfOperation.LoadBytes(stream.ToArray()).WithCopyMode(PdfCopyMode.Redraw).TakePages("1").ToArray(),
+            ];
+
+            Assert.All(files, file =>
+            {
+                var field = Assert.Single(PdfPageSource.Open(file).GetFormFields(0));
+                Assert.Equal(("место", value, options), (field.Name, field.Value, string.Join(", ", field.Options.Select(o => $"{o.Value}={o.Label}{(o.Selected ? "*" : "")}"))));
+                Assert.Equal(field.Kind is PdfFormFieldKind.Checkbox or PdfFormFieldKind.Radio, field.IsChecked);
+            });
+        }
+
+        // The name of a button's "on" state is limited to PDFDocEncoding. When one button of a group stands for other text, /Opt says what each of them stands
+        // for, and all are named by their positions (ISO 32000-1 12.7.4.2.3), so that the one with the value "1" is not taken for the second one.
+        [Fact]
+        public async Task RadioGroupInAnyScript_NamesItsStatesByPosition()
+        {
+            using var stream = new MemoryStream();
+            (await new PdfGenerator().GeneratePdf("<html><body><input type='radio' name='град' value='1'><p style='break-before: page'><input type='radio' name='град' value='Београд' checked>" +
+                                                  "<input type='radio' name='град' value='Ниш'></p></body></html>", new PdfGenerateConfig { PageSize = PageSize.A4, EnableInteractivePdfForms = true })).Save(stream);
+
+            var group = PdfFieldAssert.IsKind(PdfFieldKind.Radio, Assert.Single(Fields(PdfFile.Parse(stream.ToArray()))));
+            Assert.Equal("/1", group.Value);
+            Assert.Equal(["/Off", "/1", "/Off"], group.Kids.Select(kid => kid.AppearanceState));
+            var source = PdfPageSource.Open(stream.ToArray());
+            Assert.Equal(["1", "Београд", "Ниш"], source.GetFormFields(0).Concat(source.GetFormFields(1)).Select(button => button.Value));
+
+            // Without the first page the group has two buttons, and still says what each stands for.
+            Assert.All([PdfCopyMode.ObjectCopy, PdfCopyMode.Redraw], mode =>
+            {
+                var part = PdfPageSource.Open(PdfOperation.LoadBytes(stream.ToArray()).WithCopyMode(mode).TakePages("2").ToArray());
+                Assert.Equal([("Београд", true), ("Ниш", false)], part.GetFormFields(0).Select(button => (button.Value, button.IsChecked)));
+            });
         }
 
         [Fact]

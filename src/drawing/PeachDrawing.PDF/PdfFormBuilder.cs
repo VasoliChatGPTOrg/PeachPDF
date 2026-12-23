@@ -232,7 +232,7 @@ public sealed partial class PdfFormBuilder
         string.IsNullOrEmpty(declaredName) ? $"{_generatedNamePrefix}{++_generatedFieldNameCounter}" : declaredName;
 
     /// <summary>
-    /// The "on" appearance-state name for a checkbox/radio widget - the field's <see cref="PdfFormFieldDefinition.Value"/>
+    /// What a checkbox/radio widget stands for when it is on - the field's <see cref="PdfFormFieldDefinition.Value"/>
     /// verbatim, except "Off" itself (PDF's own reserved "unchecked" state name,
     /// case-sensitive per ISO 32000-1 §12.7.4.2.3): a literal <c>value="Off"</c> would otherwise
     /// make the checked and unchecked states indistinguishable, so it falls back to the same
@@ -396,14 +396,11 @@ public sealed partial class PdfFormBuilder
 
     void AddCheckboxField(PdfAcroForm acroForm, PdfPage page, PdfRectangle rect, Size content, Matrix3x2? matrix, IPdfFormAppearance look, PdfFormFieldDefinition c)
     {
-        var onValue = ResolveOnValue(c.Value);
-
         var field = new PdfCheckBoxField(Document)
         {
             Rectangle = rect,
             PartialFieldName = ResolveFieldName(c.Name),
-            Value = c.IsChecked ? "/" + onValue : "/Off",
-            AppearanceState = c.IsChecked ? "/" + onValue : "/Off",
+            Value = "/Off",
             FieldFlags = SharedFieldFlags(c),
         };
 
@@ -411,7 +408,9 @@ public sealed partial class PdfFormBuilder
 
         var onAppearance = CreateForm(look, content, g => look.PaintCheckbox(g, content, isChecked: true));
         var offAppearance = CreateForm(look, content, g => look.PaintCheckbox(g, content, isChecked: false));
-        SetTwoStateAppearance(field, onValue, onAppearance, offAppearance, matrix);
+        ApplyMatrix(onAppearance, matrix);
+        ApplyMatrix(offAppearance, matrix);
+        field.States.Add(field, onAppearance, offAppearance, ResolveOnValue(c.Value), c.IsChecked);
 
         page.Annotations.Add(field);
         acroForm.AddField(field);
@@ -420,7 +419,6 @@ public sealed partial class PdfFormBuilder
     void AddRadioButton(PdfAcroForm acroForm, PdfPage page, PdfRectangle rect, Size content, Matrix3x2? matrix, IPdfFormAppearance look, PdfFormFieldDefinition c)
     {
         var groupKey = string.IsNullOrEmpty(c.Name) ? $"__unnamed_radio_{++_unnamedRadioGroupCounter}__" : c.Name;
-        var onValue = ResolveOnValue(c.Value);
 
         if (!_radioGroupsByName.TryGetValue(groupKey, out var group))
         {
@@ -442,19 +440,14 @@ public sealed partial class PdfFormBuilder
         group.FieldFlags |= SharedFieldFlags(c);
         ApplyAlternateName(group, c);
 
-        var widget = new PdfWidgetAnnotation(Document)
-        {
-            Rectangle = rect,
-            AppearanceState = c.IsChecked ? "/" + onValue : "/Off",
-        };
+        var widget = new PdfWidgetAnnotation(Document) { Rectangle = rect };
 
         var onAppearance = CreateForm(look, content, g => look.PaintRadio(g, content, isSelected: true));
         var offAppearance = CreateForm(look, content, g => look.PaintRadio(g, content, isSelected: false));
-        SetTwoStateAppearance(widget, onValue, onAppearance, offAppearance, matrix);
-
+        ApplyMatrix(onAppearance, matrix);
+        ApplyMatrix(offAppearance, matrix);
         group.AddKid(widget);
-        if (c.IsChecked)
-            group.Value = "/" + onValue;
+        group.States.Add(widget, onAppearance, offAppearance, ResolveOnValue(c.Value), c.IsChecked);
 
         page.Annotations.Add(widget);
     }
@@ -615,22 +608,6 @@ public sealed partial class PdfFormBuilder
         ApplyMatrix(appearance, matrix);
         var ap = new PdfDictionary(annotation.Owner);
         ap.Elements.SetReference("/N", appearance);
-        annotation.Elements.SetObject(PdfAnnotation.Keys.AP, ap);
-    }
-
-    static void SetTwoStateAppearance(PdfAnnotation annotation, string onValue,
-        PeachDrawing.PDF.Engine.Advanced.PdfFormXObject onAppearance, PeachDrawing.PDF.Engine.Advanced.PdfFormXObject offAppearance,
-        Matrix3x2? matrix = null)
-    {
-        ApplyMatrix(onAppearance, matrix);
-        ApplyMatrix(offAppearance, matrix);
-
-        var states = new PdfDictionary(annotation.Owner);
-        states.Elements.SetReference("/" + onValue, onAppearance);
-        states.Elements.SetReference("/Off", offAppearance);
-
-        var ap = new PdfDictionary(annotation.Owner);
-        ap.Elements.SetObject("/N", states);
         annotation.Elements.SetObject(PdfAnnotation.Keys.AP, ap);
     }
 }

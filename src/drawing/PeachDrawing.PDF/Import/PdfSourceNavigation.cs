@@ -48,6 +48,19 @@ internal sealed class PdfSourceNavigation(PdfSourceDocument doc)
 
     string? TextValue(PdfItem? item) => doc.Resolve(item) is PdfString s ? TextOf(s.Value) : null;
 
+    /// <summary>
+    /// The address of a <c>/URI</c> action. The standard has it in ASCII (ISO 32000-1 12.6.4.7), but there are files that hold the UTF-8 bytes of an
+    /// address as they are, or a text string with a byte-order mark.
+    /// </summary>
+    static string AddressOf(string raw)
+    {
+        var text = TextOf(raw);
+        if (!ReferenceEquals(text, raw)) return text;
+
+        var bytes = Encoding.Latin1.GetBytes(raw);
+        return System.Text.Unicode.Utf8.IsValid(bytes) ? Encoding.UTF8.GetString(bytes) : raw;
+    }
+
     // ------------------------------------------------------------------ destinations
 
     /// <summary>Reads a destination (an explicit array, a name looked up in the document's destinations, or a dictionary holding <c>/D</c>).</summary>
@@ -275,7 +288,7 @@ internal sealed class PdfSourceNavigation(PdfSourceDocument doc)
                 switch (doc.NameOf(action.GetRaw("S")))
                 {
                     case "/URI":
-                        uri = doc.Resolve(action.GetRaw("URI")) is PdfString u ? u.Value : null;
+                        uri = doc.Resolve(action.GetRaw("URI")) is PdfString u ? AddressOf(u.Value) : null;
                         break;
                     case "/GoTo":
                         destination = Destination(action.GetRaw("D"));
@@ -315,7 +328,7 @@ internal sealed class PdfSourceNavigation(PdfSourceDocument doc)
                 switch (doc.NameOf(action.GetRaw("S")))
                 {
                     case "/URI" when doc.Resolve(action.GetRaw("URI")) is PdfString u:
-                        entry.Uri = u.Value;
+                        entry.Uri = AddressOf(u.Value);
                         break;
                     case "/GoTo" when Destination(action.GetRaw("D")) is { } target:
                         (entry.PageIndex, entry.TopPoints) = (target.PageIndex, target.TopPoints);

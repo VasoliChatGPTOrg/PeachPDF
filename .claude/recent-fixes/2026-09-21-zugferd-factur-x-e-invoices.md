@@ -77,8 +77,8 @@ both the XML and the layout. The docs-site link for these now reads "C# source" 
   (rejected); a plain attachment leaving the header at PDF 1.4 while using 1.7 features (now bumped to 1.7);
   `PdfDate` formatting with the current culture (a Buddhist/Hijri-calendar culture wrote a different year into every
   PDF date, `/ModDate` included - now invariant); the CLI's `--facturx-profile` rejecting the specification's own
-  spellings (`EN 16931`, `BASIC WL`). Recorded as an accepted gap instead: Latin-1-only attachment names
-  ([accepted-gaps/attachment-file-names-are-latin-1-only.md](../accepted-gaps/attachment-file-names-are-latin-1-only.md)).
+  spellings (`EN 16931`, `BASIC WL`). Attachment names were left limited to Latin-1, which
+  [2026-12-23-text-in-any-script-reaches-the-pdf.md](2026-12-23-text-in-any-script-reaches-the-pdf.md) lifted.
 
 ## Evidence
 

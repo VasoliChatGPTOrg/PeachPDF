@@ -312,7 +312,7 @@ internal sealed class PdfDocument : PdfObject, IDisposable
         string producer = info.Producer;
         if (producer.Length == 0)
             producer = defaultProducer;
-        info.Elements.SetString(PdfDocumentInformation.Keys.Producer, producer);
+        info.Elements.SetText(PdfDocumentInformation.Keys.Producer, producer);
 
         // Prepare used fonts.
         if (_fontTable is not null)

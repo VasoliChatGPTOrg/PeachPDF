@@ -12,7 +12,11 @@ internal sealed class PdfCheckBoxField : PdfAcroField
     {
         Elements.SetName(Keys.Subtype, "/Widget");
         FieldType = "/Btn";
+        States = new PdfButtonStates(this);
     }
+
+    /// <summary>The states of the one button this field is.</summary>
+    public PdfButtonStates States { get; }
 
     /// <summary>The checkbox's export value ("/V") when checked - "/Off" when unchecked.</summary>
     public string Value

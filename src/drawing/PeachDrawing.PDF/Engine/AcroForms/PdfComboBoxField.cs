@@ -21,7 +21,7 @@ internal sealed class PdfComboBoxField : PdfAcroField
     public string Value
     {
         get => Elements.GetString(Keys.V);
-        set { Elements.SetString(Keys.V, value ?? string.Empty, PdfStringEncoding.WinAnsiEncoding); }
+        set { Elements.SetText(Keys.V, value ?? string.Empty); }
     }
 
     /// <summary>
@@ -36,13 +36,13 @@ internal sealed class PdfComboBoxField : PdfAcroField
         {
             if (value == label)
             {
-                array.Elements.Add(new PdfString(label, PdfStringEncoding.WinAnsiEncoding));
+                array.Elements.Add(PdfString.FromText(label));
             }
             else
             {
                 var pair = new PdfArray(Owner);
-                pair.Elements.Add(new PdfString(value, PdfStringEncoding.WinAnsiEncoding));
-                pair.Elements.Add(new PdfString(label, PdfStringEncoding.WinAnsiEncoding));
+                pair.Elements.Add(PdfString.FromText(value));
+                pair.Elements.Add(PdfString.FromText(label));
                 array.Elements.Add(pair);
             }
         }

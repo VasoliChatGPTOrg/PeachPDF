@@ -203,7 +203,7 @@ public sealed partial class PdfFormBuilder
     {
         var targets = new PdfArray(Document);
         foreach (var name in fieldNames)
-            targets.Elements.Add(new PdfString(name, PdfStringEncoding.WinAnsiEncoding));
+            targets.Elements.Add(PdfString.FromText(name));
 
         var action = new PdfDictionary(Document);
         action.Elements.SetName("/S", "/Hide");

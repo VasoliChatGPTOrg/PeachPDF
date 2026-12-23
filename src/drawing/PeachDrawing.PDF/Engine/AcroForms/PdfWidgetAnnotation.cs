@@ -25,13 +25,6 @@ internal sealed class PdfWidgetAnnotation : PdfAnnotation
         set { Elements.SetReference(PdfAcroField.Keys.Parent, value); }
     }
 
-    /// <summary>This widget's own appearance state ("/AS") - "/Off" or its export value when this is the selected button in the group.</summary>
-    public string AppearanceState
-    {
-        get => Elements.GetName(PdfAnnotation.Keys.AS);
-        set { Elements.SetName(PdfAnnotation.Keys.AS, value); }
-    }
-
     // No Meta override, matching PdfAnnotation's own base class: it leaves Meta at PdfDictionary's
     // default (null) rather than declaring one, and this type adds no keys of its own beyond
     // PdfAnnotation's - see PdfAcroField's own override for the shape when one is warranted.

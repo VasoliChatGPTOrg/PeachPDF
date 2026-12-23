@@ -66,18 +66,19 @@ internal sealed class PdfLinkAnnotation : PdfAnnotation
         var action = new PdfDictionary();
         action.Elements.SetName("/Type", "/Action");
         action.Elements.SetName("/S", "/GoTo");
-        action.Elements.SetString("/D", destinationName);
 
         var link = new PdfLinkAnnotation
         {
             _linkType = LinkType.NamedDestination,
             Rectangle = rect,
-            _action = action
+            _action = action,
+            _destinationName = destinationName
         };
         return link;
     }
 
     PdfDictionary _action = default!;
+    string _destinationName = default!;
 
     /// <summary>
     /// Makes the link also lead to a structure element (the action's <c>/SD</c> entry, PDF 2.0), as PDF/UA-2 requires of a link within the
@@ -163,12 +164,12 @@ internal sealed class PdfLinkAnnotation : PdfAnnotation
                 break;
 
             case LinkType.NamedDestination:
+                _action.Elements.SetValue("/D", new PdfDestinationName(Owner, _destinationName));
                 Elements[PdfAnnotation.Keys.A] = _action;
                 break;
 
             case LinkType.Web:
-                Elements[PdfAnnotation.Keys.A] = new PdfLiteral("<</S/URI/URI{0}>>",
-                    PdfEncoders.ToStringLiteral(_url, PdfStringEncoding.WinAnsiEncoding));
+                Elements[PdfAnnotation.Keys.A] = new PdfUriAction(_url);
                 break;
 
             case LinkType.File:

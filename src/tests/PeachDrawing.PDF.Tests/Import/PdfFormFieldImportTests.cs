@@ -1,5 +1,6 @@
 using PeachDrawing.Core;
 using PeachDrawing.PDF.Import;
+using System.Text;
 
 namespace PeachDrawing.PDF.Tests.Import
 {
@@ -184,6 +185,31 @@ namespace PeachDrawing.PDF.Tests.Import
             Assert.Equal(["a", "b"], field.Options.Select(o => o.Value));
             Assert.Equal(["a", "Bee"], field.Options.Select(o => o.Label));
             Assert.Equal([false, true], field.Options.Select(o => o.Selected));
+        }
+
+        // Several choices are an array of text strings; what a button stands for is text in /Opt when the name of its state cannot hold it (ISO 32000-1 12.7.4.2.3).
+        [Fact]
+        public void ChoicesAndStatesInAnyScript_AreReadAndWrittenAgain()
+        {
+            static string Text(string text) => "<FEFF" + Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(text)) + ">";
+            var pdf = Form("5 0 R 6 0 R", objects:
+            [
+                $"<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 2097152 /T {Text("место")} /V [{Text("Ниш")} {Text("б")}] /Opt [{Text("Ниш")} (Bor) [{Text("б")} {Text("Београд")}]] /Rect [10 50 90 90] >>",
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /0 /AS /0 /Opt [<FEFF04340430>] /Rect [10 10 90 30] /AP << /N << /0 7 0 R /Off 8 0 R >> >> >>",
+                TestPdf.Stream(RedBox, Red),
+                TestPdf.Stream(RedBox, "0 0 1 rg 0 0 80 20 re f"),
+            ]);
+            var source = PdfPageSource.Open(pdf);
+            var saved = AddToNewDocument(source);
+
+            Assert.All([source, PdfPageSource.Open(saved)], file =>
+            {
+                var fields = file.GetFormFields(0);
+                Assert.Equal(["место", "agree"], fields.Select(f => f.Name));
+                Assert.Equal([("Ниш", "Ниш", true), ("Bor", "Bor", false), ("б", "Београд", true)], fields[0].Options.Select(o => (o.Value, o.Label, o.Selected)));
+                Assert.Equal(("да", true), (fields[1].Value, fields[1].IsChecked));
+            });
+            IsColour(At(saved, 50, 80, PdfAnnotationPaint.All, out _), 255, 0, 0);          // the appearance of the state "да"
         }
 
         [Fact]

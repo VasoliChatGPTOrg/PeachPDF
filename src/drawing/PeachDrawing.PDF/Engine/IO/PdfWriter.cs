@@ -118,19 +118,19 @@ internal sealed class PdfWriter
     public void Write(PdfString value)
     {
         WriteSeparator();
-        PdfStringEncoding encoding = (PdfStringEncoding)(value.Flags & PdfStringFlags.EncodingMask);
-        bool hex = (value.Flags & PdfStringFlags.HexLiteral) != 0;
-        if (StringsAreEncrypted)
-        {
-            // A Unicode string's byte-order mark is part of what the reader decrypts, so it goes in before encryption.
-            byte[] plain = value.EncryptionValue;
-            if (encoding == PdfStringEncoding.Unicode)
-                plain = [0xFE, 0xFF, .. plain];
-            WriteEncryptedString(plain);
-            return;
-        }
-        Write(PdfEncoders.FormatStringLiteral(value.EncryptionValue, encoding == PdfStringEncoding.Unicode, true, hex));
+        Write(LiteralOf(value));
         _lastCat = CharCat.Delimiter;
+    }
+
+    /// <summary>
+    /// Writes an action that opens <paramref name="uri"/>.
+    /// </summary>
+    public void WriteUriAction(PdfString uri)
+    {
+        WriteSeparator();
+        WriteRaw("<</S/URI/URI");
+        Write(LiteralOf(uri));
+        WriteRaw(">>");
     }
 
     /// <summary>
@@ -143,12 +143,20 @@ internal sealed class PdfWriter
 
     bool StringsAreEncrypted => Encryption is not null && _inIndirectObject;
 
-    // Ciphertext is binary, and hexadecimal is the one literal form that carries it without escaping rules.
-    void WriteEncryptedString(byte[] plain)
+    // The string as it stands in the file: its ciphertext, where strings are encrypted.
+    byte[] LiteralOf(PdfString value)
     {
-        Write(PdfEncoders.FormatStringLiteral(Encryption!.Encrypt(plain), false, false, true));
-        _lastCat = CharCat.Delimiter;
+        bool isUnicode = (PdfStringEncoding)(value.Flags & PdfStringFlags.EncodingMask) == PdfStringEncoding.Unicode;
+        byte[] plain = value.EncryptionValue;
+        if (!StringsAreEncrypted)
+            return PdfEncoders.FormatStringLiteral(plain, isUnicode, true, (value.Flags & PdfStringFlags.HexLiteral) != 0);
+
+        // A Unicode string's byte-order mark is part of what the reader decrypts, so it goes in before encryption.
+        return EncryptedLiteral(isUnicode ? [0xFE, 0xFF, .. plain] : plain);
     }
+
+    // Ciphertext is binary, and hexadecimal is the one literal form that carries it without escaping rules.
+    byte[] EncryptedLiteral(byte[] plain) => PdfEncoders.FormatStringLiteral(Encryption!.Encrypt(plain), false, false, true);
 
     /// <summary>
     /// Writes the specified value to the PDF stream.
@@ -170,7 +178,9 @@ internal sealed class PdfWriter
             {
                 char ch = name[idx];
                 Debug.Assert(ch < 256);
-                if (ch > ' ' && ch is not ('%' or '/' or '<' or '>' or '(' or ')' or '#'))
+
+                // ISO 32000-1 7.3.5: a delimiter ends a name, and a byte outside "!" to "~" should not stand in one as it is (a reader may take 0x80 for white space).
+                if (ch is > ' ' and <= '~' and not ('%' or '/' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}' or '#'))
                 {
                     buffer[length++] = (byte)ch;
                 }
@@ -216,13 +226,7 @@ internal sealed class PdfWriter
     {
         WriteSeparator();
         byte[] bytes = PdfEncoders.PdfDocumentEncoding.GetBytes(text);
-        if (StringsAreEncrypted)
-        {
-            WriteEncryptedString(bytes);
-            return;
-        }
-        bytes = PdfEncoders.FormatStringLiteral(bytes, false, false, false);
-        Write(bytes);
+        Write(StringsAreEncrypted ? EncryptedLiteral(bytes) : PdfEncoders.FormatStringLiteral(bytes, false, false, false));
         _lastCat = CharCat.Delimiter;
     }
 

@@ -89,6 +89,9 @@ internal override void WriteObject(PdfWriter writer)
         // encrypts the plaintext again rather than the ciphertext.
         PdfItem? plainLength = null;
         bool changedLength = false, addedCrypt = false;
+
+        // A dictionary written inside this one's entries (an image's /DecodeParms, a form's /Resources) comes through here before the stream does.
+        byte[]? enclosingStream = writer.EncryptedStreamBytes;
         if (writer.Encryption is { } encryption && _stream is not null && IsIndirect)
         {
             if (this is PdfMetadataStream && encryption.LeavesMetadataPlain)
@@ -130,7 +133,7 @@ internal override void WriteObject(PdfWriter writer)
         }
         finally
         {
-            writer.EncryptedStreamBytes = null;
+            writer.EncryptedStreamBytes = enclosingStream;
             if (changedLength && plainLength is not null)
                 Elements[PdfStream.Keys.Length] = plainLength;
             if (addedCrypt)

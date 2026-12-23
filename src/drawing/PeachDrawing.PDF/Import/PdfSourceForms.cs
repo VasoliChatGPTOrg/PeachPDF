@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using PeachDrawing.Core;
@@ -139,7 +140,7 @@ internal sealed class PdfSourceForms(PdfSourceDocument doc)
                 Name = FullName(widget) is { } fullName ? (rename is null ? fullName : rename(fullName)) : null,
                 Value = kind switch
                 {
-                    PdfFormFieldKind.Checkbox or PdfFormFieldKind.Radio => onState,
+                    PdfFormFieldKind.Checkbox or PdfFormFieldKind.Radio => ExportValue(widget) ?? onState,
                     PdfFormFieldKind.PushButton => doc.DictOf(widget, "MK") is { } mk ? Text(mk.GetRaw("CA")) : null,
                     PdfFormFieldKind.Signature => null,
                     _ => Text(value),
@@ -176,6 +177,16 @@ internal sealed class PdfSourceForms(PdfSourceDocument doc)
             if (name != "Off") return name;
         }
         return null;
+    }
+
+    /// <summary>What a button stands for when its field says it as text, in /Opt, in the order of the field's buttons (ISO 32000-1 12.7.4.2.3).</summary>
+    string? ExportValue(PdfDictionary widget)
+    {
+        if (doc.Resolve(Inherited(doc, widget, "Opt")) is not PdfArray values) return null;
+        int position = doc.Resolve(widget.GetRaw("Parent")) is PdfDictionary field && doc.ArrayOf(field, "Kids") is { } buttons
+            ? buttons.Elements.ToList().FindIndex(button => ReferenceEquals(doc.Resolve(button), widget))
+            : 0;
+        return position >= 0 && position < values.Elements.Count ? Text(values.Elements[position]) : null;
     }
 
     IReadOnlyList<PdfFormOption> Options(PdfDictionary widget, PdfItem? value)

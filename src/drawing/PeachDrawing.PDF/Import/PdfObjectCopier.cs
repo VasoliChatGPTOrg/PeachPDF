@@ -278,7 +278,7 @@ sealed class PdfObjectCopier
         if (Resolved(annotation.Elements["/Dest"]) is { } dest && NamedTarget(dest) is { } name)
         {
             if (_destinationName(name) is { } renamed)
-                annotation.Elements["/Dest"] = Named(dest, renamed);
+                annotation.Elements["/Dest"] = new PdfDestinationName(_destination, renamed);
             else
                 annotation.Elements.Remove("/Dest");
         }
@@ -286,7 +286,7 @@ sealed class PdfObjectCopier
         if (Resolved(annotation.Elements["/A"]) is PdfDictionary action && Resolved(action.Elements["/D"]) is { } to && NamedTarget(to) is { } actionName)
         {
             if (_destinationName(actionName) is { } renamed)
-                action.Elements["/D"] = Named(to, renamed);
+                action.Elements["/D"] = new PdfDestinationName(_destination, renamed);
             else
                 annotation.Elements.Remove("/A");
         }
@@ -294,13 +294,10 @@ sealed class PdfObjectCopier
 
     static string? NamedTarget(PdfItem item) => item switch
     {
-        PdfString s => s.Value,
+        PdfString s => PdfSourceNavigation.TextOf(s.Value),
         PdfName n => n.Value.TrimStart('/'),
         _ => null,
     };
-
-    static PdfItem Named(PdfItem original, string name) =>
-        original is PdfName ? new PdfName("/" + name) : new PdfString(name, PdfStringEncoding.WinAnsiEncoding);
 
     /// <summary>
     /// Takes the widgets that are not on a page of the output (their pages were not taken) out of a field's tree, and the fields that held only
@@ -312,11 +309,21 @@ sealed class PdfObjectCopier
         if (field.Elements["/Kids"] is not { } kidsItem || Resolved(kidsItem) is not PdfArray kids)
             return _placedWidgets.Contains(field);
 
+        // What the buttons of a field stand for is an array beside theirs (ISO 32000-1 Table 227). In a choice field the array of that name holds the choices.
+        var exportValues = ButtonField(field) && Resolved(field.Elements["/Opt"]) is PdfArray values && values.Elements.Count == kids.Elements.Count
+            ? values.Elements.ToList()
+            : null;
         for (var i = kids.Elements.Count - 1; i >= 0; i--)
         {
-            if (Resolved(kids.Elements[i]) is not PdfDictionary kid || !PruneToPlacedWidgets(kid))
-                kids.Elements.RemoveAt(i);
+            if (Resolved(kids.Elements[i]) is PdfDictionary kid && PruneToPlacedWidgets(kid))
+                continue;
+
+            kids.Elements.RemoveAt(i);
+            exportValues?.RemoveAt(i);
         }
+
+        if (exportValues is not null)
+            field.Elements["/Opt"] = new PdfArray(_destination, [.. exportValues]);
 
         if (kids.Elements.Count == 0)
             return false;
@@ -333,6 +340,18 @@ sealed class PdfObjectCopier
         }
 
         return true;
+    }
+
+    static bool ButtonField(PdfDictionary field)
+    {
+        PdfDictionary? holder = field;
+        for (var depth = 0; depth < 32 && holder is not null; depth++)
+        {
+            if (Resolved(holder.Elements["/FT"]) is PdfName type) return type.Value == "/Btn";
+            holder = Resolved(holder.Elements["/Parent"]) as PdfDictionary;
+        }
+
+        return false;
     }
 
     static PdfItem? Resolved(PdfItem? item) => item is PdfReference reference ? reference.Value : item;

@@ -350,8 +350,7 @@ internal sealed class PdfOutline : PdfDictionary, IPdfDictionaryValue<PdfOutline
                     //Elements[Keys.Dest] = new PdfArray(Owner, DestinationPage.Reference, new PdfLiteral("/XYZ null null 0"));
                     Elements[Keys.Dest] = CreateDestArray();
                 else if (!string.IsNullOrEmpty(Url))
-                    Elements[Keys.A] = new PdfLiteral("<</S/URI/URI{0}>>",
-                        PdfEncoders.ToStringLiteral(Url, PdfStringEncoding.WinAnsiEncoding));
+                    Elements[Keys.A] = new PdfUriAction(Url);
 
                 // Not the first element?
                 if (index > 0)

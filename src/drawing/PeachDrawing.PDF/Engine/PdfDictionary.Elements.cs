@@ -265,6 +265,14 @@ internal partial class PdfDictionary
         }
 
         /// <summary>
+        /// Sets the entry to a direct text string, which holds any character; see <see cref="PdfString.FromText"/>.
+        /// </summary>
+        public void SetText(string key, string text)
+        {
+            this[key] = PdfString.FromText(text);
+        }
+
+        /// <summary>
         /// Converts the specified value to a name.
         /// If the value does not exist, the function returns the empty string.
         /// If the value is not convertible, the function throws an InvalidCastException.

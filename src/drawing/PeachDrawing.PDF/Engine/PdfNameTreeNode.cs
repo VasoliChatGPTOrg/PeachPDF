@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Text;
 
 namespace PeachDrawing.PDF.Engine;
 
@@ -82,6 +83,16 @@ internal sealed class PdfNameTreeNode : PdfDictionary
     public IEnumerable<PdfNameTreeNode> Kids => _kids;
 
     private readonly List<PdfNameTreeNode> _kids = [];
+
+    // One form for every key: a reader finds a name by the order of the keys. By the standard that is the order of their bytes (ISO 32000-1 7.9.6),
+    // and some readers compare the text the keys stand for. The two orders agree while all keys are ASCII and while all are UTF-16, not when they are mixed.
+    private bool _keysAreUnicode;
+
+    /// <summary>
+    /// The key <paramref name="name"/> has in this tree, which an object that looks the name up has to state byte for byte. Keys are one byte a
+    /// character while every name of the tree is plain ASCII; with the first one that is not, all of them become UTF-16 text strings.
+    /// </summary>
+    public PdfString KeyOf(string name) => _keysAreUnicode ? new PdfString(name, PdfStringEncoding.Unicode) : PdfString.FromText(name);
 
     private void Initialize()
     {
@@ -215,13 +226,20 @@ internal sealed class PdfNameTreeNode : PdfDictionary
             Elements.SetObject(Keys.Names, names);
         }
 
+        if (!_keysAreUnicode && !Ascii.IsValid(key))
+        {
+            _keysAreUnicode = true;
+            for (int entry = 0; entry < names.Elements.Count; entry += 2)
+                names.Elements[entry] = KeyOf(names.Elements.GetString(entry));
+        }
+
         // Insert names sorted by key.
         int i = 0;
         while (i < names.Elements.Count && string.CompareOrdinal(names.Elements.GetString(i), key) < 0)
             // Entries are key / value pairs, so add 2.
             i += 2;
 
-        names.Elements.Insert(i, new PdfString(key));
+        names.Elements.Insert(i, KeyOf(key));
         names.Elements.Insert(i + 1, value);
         _updateRequired = true;
     }
@@ -266,7 +284,7 @@ internal sealed class PdfNameTreeNode : PdfDictionary
                 _leastKey = names[0];
                 _greatestKey = names[^1];
                 Elements[Keys.Limits] = new PdfArray(Owner,
-                    new PdfString(_leastKey), new PdfString(_greatestKey));
+                    KeyOf(_leastKey), KeyOf(_greatestKey));
             }
             _updateRequired = false;
         }

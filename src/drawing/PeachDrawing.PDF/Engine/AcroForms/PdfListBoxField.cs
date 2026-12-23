@@ -21,13 +21,13 @@ internal sealed class PdfListBoxField : PdfAcroField
     {
         if (exportValues.Count == 1)
         {
-            Elements.SetString(Keys.V, exportValues[0], PdfStringEncoding.WinAnsiEncoding);
+            Elements.SetText(Keys.V, exportValues[0]);
         }
         else if (exportValues.Count > 1)
         {
             var array = new PdfArray(Owner);
             foreach (var value in exportValues)
-                array.Elements.Add(new PdfString(value, PdfStringEncoding.WinAnsiEncoding));
+                array.Elements.Add(PdfString.FromText(value));
             Elements.SetObject(Keys.V, array);
         }
 
@@ -48,13 +48,13 @@ internal sealed class PdfListBoxField : PdfAcroField
         {
             if (value == label)
             {
-                array.Elements.Add(new PdfString(label, PdfStringEncoding.WinAnsiEncoding));
+                array.Elements.Add(PdfString.FromText(label));
             }
             else
             {
                 var pair = new PdfArray(Owner);
-                pair.Elements.Add(new PdfString(value, PdfStringEncoding.WinAnsiEncoding));
-                pair.Elements.Add(new PdfString(label, PdfStringEncoding.WinAnsiEncoding));
+                pair.Elements.Add(PdfString.FromText(value));
+                pair.Elements.Add(PdfString.FromText(label));
                 array.Elements.Add(pair);
             }
         }

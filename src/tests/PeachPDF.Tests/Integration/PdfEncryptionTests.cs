@@ -84,9 +84,9 @@ namespace PeachPDF.Tests.Integration
             return [.. PdfFile.Parse(file).Objects.Select(o => o.Value).OfType<PdfStreamObject>().Select(stream => stream.StoredBytes)];
         }
 
-        static async Task<byte[]> Render(PdfGenerateConfig config)
+        static async Task<byte[]> Render(PdfGenerateConfig config, string html = SimpleHtml)
         {
-            var document = await new PdfGenerator().GeneratePdf(SimpleHtml, config);
+            var document = await new PdfGenerator().GeneratePdf(html, config);
             using var stream = new MemoryStream();
             document.Save(stream);
             return stream.ToArray();
@@ -130,6 +130,26 @@ namespace PeachPDF.Tests.Integration
                 decryptedAny |= plain.Length > 0;
             }
             Assert.True(decryptedAny);
+        }
+
+        // A stream whose dictionary holds another one (the /Params of an attached file, the /Resources and /Group of translucent content) used to be written as it
+        // is under the length of its ciphertext: anyone could read it, and a reader with the password got nothing.
+        [Fact]
+        public async Task Generated_StreamsWithADictionaryInTheirOwn_AreEncryptedToo()
+        {
+            var config = Config(new PdfEncryptionOptions { UserPassword = "open" });
+            config.CompressContentStreams = false;
+            config.Attachments.Add(new PdfAttachment { FileName = "table.csv", Data = "attached,secret"u8.ToArray(), MimeType = "text/csv" });
+
+            var file = await Render(config, "<html><body><div style='opacity: 0.5; background: linear-gradient(red, rgba(0, 0, 255, 0.2))'><p>Hello</p></div></body></html>");
+
+            Assert.DoesNotContain("attached,secret", Encoding.Latin1.GetString(file));
+            var key = RecoverFileKey(Encoding.Latin1.GetString(file), "open", owner: false)!;
+            var nested = PdfFile.Parse(file).Objects.Select(o => o.Value).OfType<PdfStreamObject>().Where(stream => stream.Entries.Values.OfType<PdfDict>().Any()).ToList();
+            Assert.True(nested.Count >= 3, $"only {nested.Count} streams of this document hold a dictionary in their own");
+            var texts = nested.Select(stream => Encoding.Latin1.GetString(DecryptCbc(key, stream.StoredBytes))).ToList();
+            Assert.Contains("attached,secret", texts);
+            Assert.Contains(texts, text => text.Contains(" Tj") || text.Contains("TJ"));
         }
 
         [Fact]

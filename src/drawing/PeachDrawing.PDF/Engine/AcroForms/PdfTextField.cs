@@ -31,7 +31,7 @@ internal sealed class PdfTextField : PdfAcroField
     public string Value
     {
         get => Elements.GetString(Keys.V);
-        set { Elements.SetString(Keys.V, value ?? string.Empty, PdfStringEncoding.WinAnsiEncoding); }
+        set { Elements.SetText(Keys.V, value ?? string.Empty); }
     }
 
     /// <summary>

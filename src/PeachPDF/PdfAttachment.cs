@@ -18,8 +18,8 @@ namespace PeachPDF
     {
         /// <summary>
         /// The file name shown to the reader (and used as the attachment's key). Required, unique among the
-        /// document's attachments, and limited to characters a PDF name-tree key can carry (Latin-1); a
-        /// non-ASCII name is additionally written as a Unicode string.
+        /// document's attachments, and a plain name in any script, without a directory part. For a reader older than
+        /// PDF 1.7 a name that is not plain ASCII is also written with <c>_</c> for each other character.
         /// </summary>
         public string FileName { get; set; } = "";
 

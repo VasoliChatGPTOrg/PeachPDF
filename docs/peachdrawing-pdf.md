@@ -300,6 +300,10 @@ composer.AddBookmarks(
 `bounds`. A bookmark nests under the nearest preceding bookmark of a shallower level, and its destination is a page index (and a position)
 or a URI.
 
+The name of a destination is any text. An address may hold letters of any script, too: a PDF keeps it in ASCII, so what a URI has no room for is written
+percent-encoded in UTF-8 and the host of a web address in its ASCII form, as a browser requests it (`https://пример.срб/ум` becomes
+`https://xn--e1afmkfd.xn--90a3ac/%D1%83%D0%BC`). An address that is a URI already is written as it is.
+
 ### Page labels
 
 A viewer shows a page's label in its page box and thumbnails ("iv", "A-3") instead of its position. `AddPageLabels` adds ranges: each starts at a page,

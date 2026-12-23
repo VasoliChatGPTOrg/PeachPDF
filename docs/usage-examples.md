@@ -868,7 +868,7 @@ Each file shows up in a viewer's attachments panel and is indexed twice: in the 
 
 | `PdfAttachment` property | Meaning |
 |---|---|
-| `FileName` | Required and unique within the document. Limited to Latin-1 characters; a non-ASCII name is also written as a Unicode string. |
+| `FileName` | Required and unique within the document. A plain file name in any script, without a directory part. |
 | `Data` | The file's content. |
 | `MimeType` | For example `text/xml`. Defaults to `application/octet-stream`. |
 | `Relationship` | How the file relates to the document — `Source`, `Data`, `Alternative`, `Supplement` or `Unspecified` (the default). It informs a reader; it has no technical effect on the PDF. |

@@ -146,6 +146,13 @@ internal sealed class PdfString : PdfItem
     }
 
     /// <summary>
+    /// The text string (ISO 32000-1 7.9.2.2) of a text that may hold any character: one byte a character while it is plain ASCII, UTF-16 with a
+    /// byte-order mark otherwise. A string made without an encoding holds nothing above U+00FF and refuses the rest, so it is only for text this
+    /// library writes itself.
+    /// </summary>
+    public static PdfString FromText(string text) => System.Text.Ascii.IsValid(text) ? new PdfString(text) : new PdfString(text, PdfStringEncoding.Unicode);
+
+    /// <summary>
     /// Gets the number of characters in this string.
     /// </summary>
     public int Length => _value is null ? 0 : _value.Length;

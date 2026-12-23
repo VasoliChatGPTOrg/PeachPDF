@@ -10,8 +10,8 @@ namespace PeachDrawing.PDF.Engine.AcroForms;
 /// so this class does not merge field and widget the way <see cref="PdfAcroField"/>'s other
 /// subclasses do (it declares no "/Subtype"/"/Rect"/"/AP" of its own; those live on each
 /// <see cref="PdfWidgetAnnotation"/> kid instead). It still derives from <see cref="PdfAcroField"/>
-/// for the shared /FT, /T, /Ff, /V storage - the inherited annotation-only members (Rectangle,
-/// AppearanceState, etc.) are simply never set on this object.
+/// for the shared /FT, /T, /Ff, /V storage - the inherited annotation-only members (Rectangle
+/// etc.) are simply never set on this object.
 /// </summary>
 internal sealed class PdfRadioButtonField : PdfAcroField
 {
@@ -25,7 +25,11 @@ internal sealed class PdfRadioButtonField : PdfAcroField
     {
         FieldType = "/Btn";
         FieldFlags = RadioFlag;
+        States = new PdfButtonStates(this);
     }
+
+    /// <summary>The states of the group's buttons, each added after its widget (<see cref="AddKid"/>).</summary>
+    public PdfButtonStates States { get; }
 
     /// <summary>The export value ("/V") of the currently-selected button in the group, or "/Off" when none is checked.</summary>
     public string Value

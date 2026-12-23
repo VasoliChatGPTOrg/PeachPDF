@@ -58,8 +58,8 @@ internal sealed class PdfOutputIntent : PdfDictionary
     {
         Elements.SetName(Keys.Type, "/OutputIntent");
         Elements.SetName(Keys.S, gtsIdentifier);
-        Elements.SetString(Keys.OutputConditionIdentifier, outputConditionIdentifier);
-        Elements.SetString(Keys.Info, info);
+        Elements.SetText(Keys.OutputConditionIdentifier, outputConditionIdentifier);
+        Elements.SetText(Keys.Info, info);
 
         var profileStream = new PdfDictionary(document);
         document.Internals.AddObject(profileStream);

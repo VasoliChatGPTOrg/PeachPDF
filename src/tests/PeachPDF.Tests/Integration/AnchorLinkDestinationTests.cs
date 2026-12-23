@@ -61,6 +61,23 @@ namespace PeachPDF.Tests.Integration
                 $"Target starts its own fresh page (break-before:page), so its bottom-up Top ({top}) should be near the full page height ({pageHeight}), not near 0.");
         }
 
+        // An id outside Latin-1 stopped the whole document: the name of the destination and the link to it were one-byte strings.
+        [Theory]
+        [InlineData("глава")]
+        [InlineData("第1章")]
+        public async Task AnchorLink_ToAnIdInAnyScript_LeadsToItsElement(string id)
+        {
+            var html = $"<html><body><a href='#{id}'>go</a> <a href='#uvod'>go</a>" +
+                       $"<h1 id='uvod' style='break-before:page'>Uvod</h1><h1 id='{id}' style='break-before:page'>Target</h1></body></html>";
+            using var stream = new MemoryStream();
+            (await new PdfGenerator().GeneratePdf(html, PageSize.A4)).Save(stream);
+
+            var source = PdfPageSource.Open(stream.ToArray());
+
+            Assert.Equal([2, 1], source.GetLinks(0).Select(link => link.Destination!.PageIndex));
+            Assert.Equal(new[] { id, "uvod" }.Order(StringComparer.Ordinal), source.GetNamedDestinations().Keys);
+        }
+
         // Regression test for issue #801: an `<a href="#">` (an empty fragment, a common JS-driven
         // no-op link pattern in real-world HTML) has Href.Length == 1, so LinkElementData.AnchorId
         // evaluates to string.Empty rather than a real id. HandleLinks's ResolveAnchorTarget local

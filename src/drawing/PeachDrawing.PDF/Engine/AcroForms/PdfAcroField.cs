@@ -40,7 +40,7 @@ internal abstract class PdfAcroField : PdfAnnotation
     public string PartialFieldName
     {
         get => Elements.GetString(PdfAnnotation.Keys.T);
-        set { Elements.SetString(PdfAnnotation.Keys.T, value, PdfStringEncoding.WinAnsiEncoding); }
+        set { Elements.SetText(PdfAnnotation.Keys.T, value); }
     }
 
     /// <summary>The field flags ("/Ff") - see the FieldFlags constants on each concrete subclass. Distinct from the inherited annotation-level <see cref="PdfAnnotation.Flags"/> ("/F"), a different key entirely.</summary>
@@ -66,13 +66,6 @@ internal abstract class PdfAcroField : PdfAnnotation
     {
         get => Elements.GetString(Keys.DA);
         set { Elements.SetString(Keys.DA, value, PdfStringEncoding.WinAnsiEncoding); }
-    }
-
-    /// <summary>The appearance state ("/AS") selecting which subdictionary of "/AP" applies - e.g. "/Yes" or "/Off".</summary>
-    public string AppearanceState
-    {
-        get => Elements.GetName(PdfAnnotation.Keys.AS);
-        set { Elements.SetName(PdfAnnotation.Keys.AS, value); }
     }
 
     /// <summary>

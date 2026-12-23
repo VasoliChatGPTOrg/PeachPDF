@@ -124,14 +124,6 @@ internal sealed class EmbeddedFilePlan
 
         foreach (var c in file.FileName)
         {
-            // The name is also the key of the /EmbeddedFiles name tree, whose keys are 8-bit strings.
-            if (c > 0xFF)
-            {
-                throw new InvalidOperationException(
-                    $"PdfEmbeddedFile.FileName '{file.FileName}' contains a character outside Latin-1, " +
-                    "which the PDF name tree that indexes embedded files cannot carry. Use a Latin-1 file name.");
-            }
-
             // A name is a leaf name, not a path: in a file specification '/' separates path components (ISO 32000-1 §7.11.2), and
             // a viewer that saves the file may treat either separator, or a control character, as part of where it writes.
             if (c is '/' or '\\' || char.IsControl(c))

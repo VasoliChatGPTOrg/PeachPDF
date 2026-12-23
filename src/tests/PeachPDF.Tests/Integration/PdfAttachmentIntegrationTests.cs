@@ -229,10 +229,14 @@ namespace PeachPDF.Tests.Integration
         }
 
         [Fact]
-        public async Task FileNameOutsideLatin1_IsRejected()
+        public async Task FileNameOutsideLatin1_IsTheKeyAndTheNameOfTheFile()
         {
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => GeneratePdf(A3Config(Csv("文件.csv"))));
-            Assert.Contains("Latin-1", ex.Message);
+            var pdf = await GeneratePdf(A3Config(Csv("文件.csv")));
+
+            Assert.Matches(@"/Names\s*\[\s*<FEFF65874EF6002E006300730076>", pdf);
+            var fileSpec = Body(pdf, FileSpecObject(pdf));
+            Assert.Matches(@"/F\s*\(__\.csv\)", fileSpec);
+            Assert.Matches(@"/UF\s*<FEFF65874EF6002E006300730076>", fileSpec);
         }
 
         [Fact]

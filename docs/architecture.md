@@ -1327,7 +1327,7 @@ PeachPDF adapts the engine's neutral seams to the PDF writer in `PdfFeatures/`. 
 ### Embedded files (attachments)
 
 `PdfGenerateConfig.Attachments` embeds arbitrary files document-wide. `PdfEmbeddingPlan` validates the request
-(PDF/A-3 or no PDF/A level, unique Latin-1 names, a MIME type per file) and freezes a copy of it;
+(PDF/A-3 or no PDF/A level, unique names, a MIME type per file) and freezes a copy of it;
 `PdfEmbeddingPlan.Apply` builds a `PdfEmbeddedFile` (the stream, with `/Params /Size` and `/ModDate`, optionally
 Flate-compressed as it is written) and a `PdfFileSpecification` (`/F`, `/UF`, `/Desc`, `/AFRelationship`, and an
 `/EF` dictionary naming the stream under both `/F` and `/UF`) per file, then `PdfCatalog.AddAttachment` indexes the

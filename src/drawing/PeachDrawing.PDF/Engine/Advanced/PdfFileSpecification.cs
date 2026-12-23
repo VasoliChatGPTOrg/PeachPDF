@@ -1,4 +1,3 @@
-using System.Text;
 
 namespace PeachDrawing.PDF.Engine.Advanced;
 
@@ -48,13 +47,7 @@ internal class PdfFileSpecification : PdfDictionary
     public string Description
     {
         get => Elements.GetString(Keys.Desc);
-        set
-        {
-            if (Ascii.IsValid(value))
-                Elements.SetString(Keys.Desc, value);
-            else
-                Elements.SetString(Keys.Desc, value, PdfStringEncoding.Unicode);
-        }
+        set => Elements.SetText(Keys.Desc, value);
     }
 
     public PdfEmbeddedFile? EmbeddedFile

@@ -108,14 +108,20 @@ namespace PeachPDF.Tests.PdfEngineTests.IO
             Assert.Equal("(hi)", ReadAll(stream));
         }
 
-        [Fact]
-        public void Write_PdfName_EscapesSpecialCharacters()
+        // ISO 32000-1 7.3.5: "#", white space and the delimiters have to be written as "#" and two digits, bytes outside "!" to "~" should be.
+        [Theory]
+        [InlineData("/a#b", "/a#23b")]
+        [InlineData("/a b%c", "/a#20b#25c")]
+        [InlineData("/<a>(b)[c]{d}/e", "/#3Ca#3E#28b#29#5Bc#5D#7Bd#7D#2Fe")]
+        [InlineData("/\u00E9\u0080\u00FF", "/#E9#80#FF")]
+        [InlineData("/!a~", "/!a~")]
+        public void Write_PdfName_EscapesSpecialCharacters(string name, string written)
         {
             var (writer, stream) = CreateWriter();
 
-            writer.Write(new PdfName("/a#b"));
+            writer.Write(new PdfName(name));
 
-            Assert.Equal("/a#23b", ReadAll(stream));
+            Assert.Equal(written, ReadAll(stream));
         }
 
         [Fact]
