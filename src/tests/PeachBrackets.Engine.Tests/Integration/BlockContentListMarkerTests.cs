@@ -21,6 +21,42 @@ namespace PeachBrackets.Engine.Tests.Integration
     /// </summary>
     public class BlockContentListMarkerTests
     {
+        /// <summary>
+        /// An item keeps the place it was given at the foot of a page when its first paragraph has no room there and goes to the next one. The marker
+        /// belongs beside that paragraph; it was left at the foot of the page before, or above the text of the next one.
+        /// </summary>
+        [Fact]
+        public async Task AnItemWhoseParagraphGoesToTheNextPage_HasItsMarkerBesideTheParagraph()
+        {
+            var onLaterPages = 0;
+
+            for (var above = 300; above < 360; above += 2)
+            {
+                var (_, container) = await LayoutHarness.LayoutAsync(
+                    "<!DOCTYPE html><style>body, p, ol { margin: 0 } body { font: 10pt/16pt sans-serif }</style>"
+                    + $"<div style='height: {above}pt'></div><ol><li><p>first</p></li><li><p>second</p></li></ol>",
+                    pageWidth: 260, pageHeight: 400, margin: 30);
+
+                foreach (var (marker, text) in new[] { ("1.", "first"), ("2.", "second") })
+                {
+                    var (markerPage, markerTop) = Assert.Single(Placed(container, marker));
+                    var (textPage, textTop) = Assert.Single(Placed(container, text));
+                    if (textPage > 0) onLaterPages++;
+
+                    Assert.Equal(textPage, markerPage);
+                    Assert.InRange(markerTop, textTop - 3, textTop + 3);
+                }
+            }
+
+            Assert.InRange(onLaterPages, 10, 59);
+        }
+
+        private static List<(int Page, double Top)> Placed(HtmlContainerInt container, string text) =>
+            [.. container.FragmentTree!.Fragmentainers.SelectMany(page => Under(page.Root).SelectMany(part => part.Words)
+                .Where(word => word.Word.Text == text).Select(word => (page.SlotIndex, word.Rect.Top)))];
+
+        private static IEnumerable<BoxFragment> Under(BoxFragment fragment) => fragment.Children.SelectMany(Under).Prepend(fragment);
+
         private const string BlockItemList =
             "<ol style='margin:0;padding-left:40pt'>"
             + "<li id='block'><p style='margin:0'>block content here</p></li>"

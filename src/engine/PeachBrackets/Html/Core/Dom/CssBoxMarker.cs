@@ -220,7 +220,7 @@ namespace PeachBrackets.Html.Dom
             // has already been through CssLayoutEngine.ApplyVerticalAlignment by the time this runs (see
             // this method's own remarks on why the marker is positioned after LayoutContents), so its
             // BaselineY is final.
-            var contentTop = owner.Location.Y + owner.ActualBorderTopWidth + owner.ActualPaddingTop;
+            var contentTop = TopOfFirstLineOnThePageBeingFilled(owner) ?? owner.Location.Y + owner.ActualBorderTopWidth + owner.ActualPaddingTop;
             var baselineY = OwnFirstLineBaselineOf(owner);
 
             double top;
@@ -250,6 +250,32 @@ namespace PeachBrackets.Html.Dom
                 word.Left = left;
                 word.Top = top;
             }
+        }
+
+        /// <summary>
+        /// Where the text of an item begins whose own top is on an earlier page: its first paragraph had no room there and went to the page being filled,
+        /// while the item keeps the place it was given. Null for an item that begins on the page its text begins on.
+        /// </summary>
+        /// <remarks>
+        /// Not in a column: a fill that was abandoned leaves lines behind that are on no page (see <see cref="OwnFirstLineBaselineOf"/>).
+        /// </remarks>
+        private static double? TopOfFirstLineOnThePageBeingFilled(CssBox owner)
+        {
+            if (owner.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } page } container
+                || container.SlotStartingAt(owner.Location.Y) >= page.SlotIndex)
+            {
+                return null;
+            }
+
+            for (var box = Fragmentation.BreakPropagation.FirstInFlowChild(owner); box is not null; box = Fragmentation.BreakPropagation.FirstInFlowChild(box))
+            {
+                if (box.LineBoxes.Count == 0) continue;
+
+                var top = box.LineBoxes[0].LineTop;
+                return container.SlotStartingAt(top) == page.SlotIndex ? top : null;
+            }
+
+            return null;
         }
 
         /// <summary>

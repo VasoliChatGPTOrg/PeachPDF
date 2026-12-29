@@ -18,3 +18,16 @@ What may be surprising:
   notes it no longer has, and is settled again (`PagesBeforeLostCalls`).
 - `::footnote-marker` was an inline sibling of the paragraphs of a note. It has an anonymous block now, like other inline content beside blocks;
   without it the paragraphs were placed from the top of the note area whatever note they belonged to.
+
+Books made at random, of paragraphs, lists, tables and boxes in one piece with notes of every length between them, showed what the first tests did not:
+
+- A break decision about a box that fits "on the next page" has to ask with the room the notes leave there, and a box that begins its page and is too
+  tall because of its own notes gains nothing by moving on: they go with it. It was moved once more for each pass, and a page number was skipped.
+- A box is not moved to a page behind the one being filled when notes go on there. It was laid out again on that page with no pass left to break it,
+  and the rest of the document followed without page breaks.
+- When a pass is run again, what it has not reached yet still has its height from the run before. The marker of a list item asked that height
+  whether the item had begun on this page (`HoldsAWaitingWord`).
+- The marker of an item whose first paragraph went to the next page stood at the foot of the page before, also in documents without notes.
+- A request for fewer lines above a break (`widows`) is void once a box around the paragraph has moved to the next page in the same pass.
+
+Each of the corrections was switched off by itself against `EveryLineOfAMixedBookIsPrintedOnce`, which fails without any one of them.

@@ -2136,7 +2136,6 @@ A box inside a running element that declares `overflow: hidden` (or `clip`) clip
   note is attached to.
 - `float: footnote` inside a repeated table `<thead>`/`<tfoot>` is left as ordinary content: those groups are laid out once and translated onto every page, so a call inside one has no single page of its own. A footnote inside a table cell, or inside a flex or grid item, works like one anywhere else. A footnote that is itself a direct child of a flex or grid container is replaced by its call, which is then the item.
 - A footnote authored inside another footnote's body is inert — it renders as ordinary text rather than becoming a second footnote.
-- A footnote body taller than a whole page's content band overflows the note area rather than splitting across pages.
 - Links and bookmark-candidate headings inside a footnote body are not collected into the PDF's outline or link annotations.
 
 ### Page floats (`float: top`/`bottom`/`top-bottom`/`snap`/`inside`/`outside`)

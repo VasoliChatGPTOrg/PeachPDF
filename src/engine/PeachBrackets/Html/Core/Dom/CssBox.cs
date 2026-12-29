@@ -3463,6 +3463,12 @@ namespace PeachBrackets.Html.Dom
                 foreach (var hosted in line.Rectangles.Keys)
                 {
                     hosted.RemoveRectangle(line);
+
+                    // A footnote call that was numbered again since has a new word, which is not among those of the line.
+                    foreach (var word in hosted.Words)
+                    {
+                        if (word.Line is null) word.AwaitsTheNextFragmentainer = true;
+                    }
                 }
 
                 foreach (var word in line.Words)
@@ -4622,9 +4628,25 @@ namespace PeachBrackets.Html.Dom
                 if (ReferenceEquals(childBox, excluded)) continue;
                 if (childBox.DerivedStyle.ActualDisplay == Keywords.None || childBox.IsOutOfFlow) continue;
 
-                if (childBox.PlacesItselfAsBlockBox && childBox.ActualBottom > childBox.Location.Y) return true;
+                // Its height alone can be that of a pass which was run again and has not come this far since.
+                if (childBox.PlacesItselfAsBlockBox && childBox.ActualBottom > childBox.Location.Y && !HoldsAWaitingWord(childBox)) return true;
 
                 if (HasPlacedContent(childBox, excluded)) return true;
+            }
+
+            return false;
+        }
+
+        private static bool HoldsAWaitingWord(CssBox box)
+        {
+            foreach (var word in box.Words)
+            {
+                if (word.AwaitsTheNextFragmentainer) return true;
+            }
+
+            foreach (var childBox in box.Boxes)
+            {
+                if (HoldsAWaitingWord(childBox)) return true;
             }
 
             return false;
@@ -5379,7 +5401,24 @@ namespace PeachBrackets.Html.Dom
             // whatever destination's own BandEndInset reserves (a repeating table <tfoot>, a page's
             // footnote area) - the room actually available there, not the band's nominal height.
             return MonolithicContent.FitsInBand(
-                ActualBottom - EffectiveContentTop, clonedStart, clonedEnd, destination.RemainingBlockSize);
+                ActualBottom - EffectiveContentTop - BlankBetweenLines(), clonedStart, clonedEnd, destination.RemainingBlockSize);
+        }
+
+        /// <summary>
+        /// What is blank between the lines of this box because they are on different pages: the foot of a page that a footnote area takes. It is not part
+        /// of what the box needs where its lines are together.
+        /// </summary>
+        private double BlankBetweenLines()
+        {
+            var blank = 0.0;
+
+            for (var i = 1; i < LineBoxes.Count; i++)
+            {
+                var (above, below) = (LineBoxes[i - 1], LineBoxes[i]);
+                if (HtmlContainer!.SlotStartingAt(below.LineTop) > HtmlContainer.SlotStartingAt(above.LineTop)) blank += Math.Max(0, below.LineTop - above.LineBottom);
+            }
+
+            return blank;
         }
 
         /// <summary>
@@ -8735,7 +8774,9 @@ namespace PeachBrackets.Html.Dom
                 // box itself. The question is asked of the *destination* band, which per-page @page
                 // margins can size differently from the current one and from PageSize.Height.
                 if (constraint.Straddles(ActualBottom - Location.Y)
-                    && (avoidsBreak || FitsInFragmentainer(constraint.AtNextSlot()))
+                    && !HtmlContainer!.KeepsThePageSmallItself(Location.Y)
+                    && (FitsInFragmentainer(constraint.AtNextSlot())
+                        || avoidsBreak && !HtmlContainer.FootnotesTakeRoomBeforeThePassFrom(constraint.Fragmentainer!.SlotIndex + 1))
                     && TakeEarlyBreak(EarlyBreak.Discover(
                         this,
                         constraint.AbsoluteBandBottom,
@@ -8799,7 +8840,8 @@ namespace PeachBrackets.Html.Dom
                         // lands the box fresh at that band's own content top.
                         var ownPageIndex = constraint.Fragmentainer!.SlotIndex;
                         if (linesBefore > 0 && linesAfter > 0 && (linesBefore < orphans || linesAfter < widows)
-                            && ActualBottom - Location.Y <= constraint.NextBandHeight
+                            && !HtmlContainer.KeepsThePageSmallItself(Location.Y)
+                            && FitsInFragmentainer(constraint.AtNextSlot())
                             && HtmlContainer.MeasureIsSharedBetween(ownPageIndex, ownPageIndex + 1)
                             && TakeEarlyBreak(EarlyBreak.Discover(this, boundaryY, EarlyBreakReason.OrphansWidows)))
                         {

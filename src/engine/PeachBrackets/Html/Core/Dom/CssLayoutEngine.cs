@@ -6169,7 +6169,7 @@ namespace PeachBrackets.Html.Dom
             var slot = container.SlotStartingAt(lineTop);
             var reservedEnd = clonedBottom + (container.CurrentFragmentainer?.BandEndInsetOf(slot) ?? 0);
 
-            if (MonolithicContent.FitsNoFragmentainer(bottom - lineTop, clonedTop, reservedEnd, container)) return false;
+            if (MonolithicContent.FitsNoFragmentainer(bottom - lineTop, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container)) return false;
 
             if (!HtmlContainerInt.FallsPast(bottom + reservedEnd, container.BandBeingFilled(lineTop, container.BandStartingAt(lineTop)))) return false;
 

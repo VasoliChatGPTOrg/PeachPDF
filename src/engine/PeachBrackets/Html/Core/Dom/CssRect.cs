@@ -497,7 +497,7 @@ namespace PeachBrackets.Html.Dom
             // The reserved insets count towards "too tall to fit anywhere": a resumed pass re-opens with the top
             // set and still has to clear the bottom one, so if the word cannot fit between them it never will,
             // and calling it a straddle would break to a fresh fragmentainer for every fragmentainer there is.
-            if (MonolithicContent.FitsNoFragmentainer(Height, clonedTop, reservedEnd, container))
+            if (MonolithicContent.FitsNoFragmentainer(Height, clonedTop, container.ReservedOnEveryPage(TopWithinLine, reservedEnd), container))
                 return false;
 
             // Inside a multi-column column the question is about that column's own band, not the page grid's:
@@ -551,7 +551,7 @@ namespace PeachBrackets.Html.Dom
                 ? !CrossesThePageFootButFitsAFreshPage(container, columnBand, depth, clonedTop, reservedEnd)
                   && !MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd,
                       columnBand.FreshPageBandHeight ?? columnBand.BandHeight)
-                : MonolithicContent.FitsNoFragmentainer(depth, clonedTop, reservedEnd, container);
+                : MonolithicContent.FitsNoFragmentainer(depth, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container);
         }
 
         /// <summary>
@@ -649,7 +649,7 @@ namespace PeachBrackets.Html.Dom
             var container = OwnerBox.HtmlContainer!;
             var (clonedTop, reservedEnd) = ClonedInsets(container);
 
-            return MonolithicContent.FitsNoFragmentainer(Height, clonedTop, reservedEnd, container);
+            return MonolithicContent.FitsNoFragmentainer(Height, clonedTop, container.ReservedOnEveryPage(TopWithinLine, reservedEnd), container);
         }
     }
 }

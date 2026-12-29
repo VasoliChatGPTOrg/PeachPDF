@@ -4055,7 +4055,7 @@ namespace PeachBrackets.Html
         /// A box's request to re-run the pass that produced its previous fragment, keeping at most
         /// <c>Budget</c> line boxes there so its last fragment reaches its <c>widows</c> minimum.
         /// </summary>
-        private (CssBox Box, int Budget)? _widowsRewind;
+        private (CssBox Box, int Budget, double FirstLineTop)? _widowsRewind;
 
         /// <summary>
         /// What each fragmentainer pass was entered with, indexed by pass. The one thing re-entering an
@@ -4387,7 +4387,7 @@ namespace PeachBrackets.Html
         {
             if (_widowsRewind is not null) return false;
 
-            _widowsRewind = (box, budget);
+            _widowsRewind = (box, budget, box.LineBoxes[0].LineTop);
             return true;
         }
 
@@ -4427,8 +4427,11 @@ namespace PeachBrackets.Html
         /// </para>
         /// </remarks>
         private bool TryRewindForWidows(
-            (CssBox Box, int Budget) rewind, ref BreakToken? token)
+            (CssBox Box, int Budget, double FirstLineTop) rewind, ref BreakToken? token)
         {
+            // A box around the paragraph has moved to this page since, in one piece, and the paragraph with it: it left no lines behind to give up.
+            if (rewind.Box.LineBoxes.Count == 0 || Math.Abs(rewind.Box.LineBoxes[0].LineTop - rewind.FirstLineTop) > 0.01) return false;
+
             if (token is null || !TryRebuildForBudget(token, rewind.Box, rewind.Budget, out var rebuilt))
                 return false;
 

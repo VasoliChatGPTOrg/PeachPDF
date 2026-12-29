@@ -35,6 +35,47 @@ namespace PeachBrackets.Html
         internal bool FootnotesGoOnAt(int slot) => _continuedFootnotes.ContainsKey(slot);
 
         /// <summary>
+        /// What of <paramref name="reservedEnd"/>, the room kept at the foot of the page of <paramref name="top"/>, content that starts there would miss on
+        /// every page: not the room for the notes of this one, unless the content begins the page and keeps it that small itself.
+        /// </summary>
+        internal double ReservedOnEveryPage(double top, double reservedEnd)
+        {
+            if (CurrentFragmentainer is not { HasOwnBand: false }) return reservedEnd;
+
+            var slot = SlotStartingAt(top);
+
+            if (!FootnoteAreaHeightsBySlot.TryGetValue(slot, out var notes)) return reservedEnd;
+
+            return KeepsThePageSmallItself(top) ? reservedEnd : Math.Max(0, reservedEnd - notes);
+        }
+
+        /// <summary>
+        /// Whether what starts at <paramref name="top"/> begins a page whose notes are all called in it or behind it. The next page has no more room for it:
+        /// its notes go there with it.
+        /// </summary>
+        internal bool KeepsThePageSmallItself(double top)
+        {
+            var slot = SlotStartingAt(top);
+
+            return FootnoteAreaHeightsBySlot.ContainsKey(slot) && !FootnotesGoOnAt(slot)
+                && top <= PageTopOf(slot) + TopFloatAreaHeightsBySlot.GetValueOrDefault(slot) + 2 * PageBoundaryEpsilon;
+        }
+
+        /// <summary>
+        /// Whether a page from <paramref name="slot"/> to the one before the page being filled keeps room for notes. A box that fits on no page beside them
+        /// stays where it was broken: laid out again on such a page, it would have to end the page there, and that page is already behind the pass.
+        /// </summary>
+        internal bool FootnotesTakeRoomBeforeThePassFrom(int slot)
+        {
+            for (; slot < CurrentFragmentainer?.SlotIndex; slot++)
+            {
+                if (FootnoteAreaHeightsBySlot.ContainsKey(slot)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Leaves <paramref name="slot"/> to the notes that go on there, because a chapter does not begin above those of the one before it, and finds
         /// what goes on behind it.
         /// </summary>

@@ -157,6 +157,31 @@ public class FootnoteContinuationIntegrationTests
             Assert.InRange(container.FragmentTree.Fragmentainers.SkipLast(1).Count(page => UsedHeight(page) < 0.7 * page.Rect.Height), 0, 1);
     }
 
+    // Boxes in one piece, lists, tables and numbered calls between the paragraphs. Each of these once ended the breaking of the book into pages, lost the
+    // room of a page's notes, or left something above that room when its line went to the next page.
+    [Theory]
+    [InlineData(1, 25, "h2 { break-after: avoid }")]
+    [InlineData(1055, 1, "h2 { break-after: avoid }")]
+    [InlineData(1072, 1, "h2 { break-after: avoid }")]
+    [InlineData(101, 25, "p { orphans: 2; widows: 2 } h2 { break-after: avoid; font-size: 16pt; margin: 12pt 0 6pt }")]
+    [InlineData(2070, 1, "p { orphans: 2; widows: 2 } h2 { break-after: avoid; font-size: 16pt; margin: 12pt 0 6pt }")]
+    [InlineData(201, 25, "p { orphans: 3; widows: 3; margin: 0 0 6pt } h2 { break-before: page }")]
+    [InlineData(3006, 1, "p { orphans: 3; widows: 3; margin: 0 0 6pt } h2 { break-before: page }")]
+    public async Task EveryLineOfAMixedBookIsPrintedOnce(uint firstSeed, uint books, string styles)
+    {
+        for (var seed = firstSeed; seed < firstSeed + books; seed++)
+        {
+            var (html, text, notes) = Book(seed, 60, mixed: true);
+            var container = await Layout($"<style>@page {{ counter-reset: footnote }} .one {{ break-inside: avoid; border: 1pt solid }} {styles}</style>{html}");
+
+            Assert.True(text.SequenceEqual(TextWords(container)), $"seed {seed}: the text is not in order");
+            Assert.True(notes.SequenceEqual(NoteWords(container)), $"seed {seed}: the notes are not in order");
+            AssertPagesFollowOneAnother(container);
+            AssertNothingOverlaps(container);
+            Assert.True(container.FootnoteLoopSettled || notes.Count == 0, $"seed {seed}: the notes did not settle");
+        }
+    }
+
     private static async Task<HtmlContainerInt> Layout(string html) =>
         (await LayoutAsync("<!DOCTYPE html>" + Style + html, pageWidth: 260, pageHeight: 400, margin: 30)).Container;
 
@@ -166,7 +191,7 @@ public class FootnoteContinuationIntegrationTests
 
     private static string Paragraphs(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"<p>t{i}</p>"));
 
-    private static (string Html, List<string> Text, List<string> Notes) Book(uint seed, int paragraphs)
+    private static (string Html, List<string> Text, List<string> Notes) Book(uint seed, int paragraphs, bool mixed = false)
     {
         var (html, text, notes) = (new StringBuilder(), new List<string>(), new List<string>());
 
@@ -174,22 +199,58 @@ public class FootnoteContinuationIntegrationTests
         {
             if (Next(9) == 0)
             {
-                text.Add("h" + i);
-                html.Append($"<h2>h{i}</h2>");
+                text.Add(mixed ? NextWord() : "h" + i);
+                html.Append($"<h2>{text[^1]}</h2>");
             }
 
+            var kind = mixed ? Next(8) : 0;
+
+            if (kind == 1)
+            {
+                html.Append("<div class=one>");
+                Paragraph(i, 3 + Next(16));
+                Paragraph(i, 3 + Next(16));
+                html.Append("</div>");
+            }
+            else if (kind == 2)
+            {
+                html.Append("<ul>");
+
+                for (var item = 0; item < 5; item++)
+                {
+                    html.Append("<li>");
+                    Paragraph(i, 2 + Next(9));
+                    html.Append("</li>");
+                }
+
+                html.Append("</ul>");
+            }
+            else if (kind == 3)
+            {
+                text.Add(NextWord());
+                text.Add(NextWord());
+                html.Append($"<table><tr><td>{text[^2]}</td></tr><tr><td>{text[^1]}</td></tr></table>");
+            }
+            else Paragraph(i, 3 + Next(50));
+        }
+
+        return (html.ToString(), text, notes);
+
+        string NextWord() => $"w{text.Count:00000}";
+
+        void Paragraph(int i, int count)
+        {
             html.Append("<p>");
-            var count = 3 + Next(50);
 
             for (var w = 0; w < count; w++)
             {
-                text.Add($"w{i}-{w}");
+                text.Add(mixed ? NextWord() : $"w{i}-{w}");
                 html.Append(text[^1]);
 
                 if (Next(60) == 0)
                 {
                     var length = Next(4) switch { 0 => 100 + Next(300), 1 => 30 + Next(80), _ => 2 + Next(15) };
-                    var words = Enumerable.Range(0, length).Select(n => $"n{i}-{w}-{n}").ToList();
+                    var words = Enumerable.Range(0, length).Select(n => mixed ? $"n{notes.Count + n:00000}" : $"n{i}-{w}-{n}").ToList();
                     notes.AddRange(words);
                     html.Append("<aside><p>").Append(string.Join(' ', words)).Append("</p></aside>");
                 }
@@ -199,8 +260,6 @@ public class FootnoteContinuationIntegrationTests
 
             html.Append("</p>");
         }
-
-        return (html.ToString(), text, notes);
 
         int Next(int below)
         {

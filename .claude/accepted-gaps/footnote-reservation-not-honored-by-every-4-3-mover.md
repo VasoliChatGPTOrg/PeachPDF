@@ -18,7 +18,7 @@ are, and the live context's own reservation state doesn't record which kind is a
 improvement over reading zero unconditionally for every non-live slot regardless of kind, and never a
 wrong answer - see `BlockConstraintTests.cs`'s `BandEndInset_ForADifferentSlot*` facts.
 
-Four related gaps remain, none closed by either change:
+Two related gaps remain:
 
 - **CSS Fragmentation §5.2's margin-truncation mover** (`BlockConstraint.EndingAt`/`FallsPast`, driven from
   `CssBox.ResolveBlockChildOffset`) asks a different question - a bottom-edge/tolerance check against the
@@ -28,9 +28,6 @@ Four related gaps remain, none closed by either change:
   comparison guarding whether a preceding `break-after`/`break-before: avoid` run can be pulled onto the
   next page alongside a relocated child) still reads `NextBandHeight` directly, and even if it read
   `RemainingBlockSize` would fall under the same-slot restriction above (it asks about the *next* slot).
-- **The orphans/widows whole-box push** (`CssBox.cs`, `ActualBottom - Location.Y <= constraint.NextBandHeight`)
-  also still reads `NextBandHeight` directly, and (unlike the two calls above) is not obviously asking about
-  the *destination* page's own band via a fresh `AtNextSlot()`-style constraint in the first place.
 
 In practice this only matters for the narrow case of an unforced margin collapse or a keep-with-next/
 widows-orphans relocation landing exactly inside a footnote-reserved strip at a page's very bottom - rare, and the ordinary per-word `CssRect.WouldStraddleFragmentainer` check (already
