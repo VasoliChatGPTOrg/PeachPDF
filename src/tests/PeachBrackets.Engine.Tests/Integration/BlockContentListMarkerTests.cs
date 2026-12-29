@@ -336,7 +336,57 @@ namespace PeachBrackets.Engine.Tests.Integration
             var textDraw = g.DrawStringCalls.Single(c => c.Text == "paragraph");
 
             Assert.InRange(markerDraw.PaintPoint.Y, textDraw.PaintPoint.Y - 0.5, textDraw.PaintPoint.Y + 0.5);
-            Assert.True(markerWord.Top >= item.Location.Y - 0.001);
+            // On the baseline of that line (css-lists-3 §3.5), so half a leading from the item's top, which is negative for some fonts (issue #1054).
+            var halfLeading = (item.ActualLineHeight - item.ActualFont.Height) / 2;
+            Assert.True(markerWord.Top >= item.Location.Y + Math.Min(0, halfLeading) - 0.001);
+        }
+
+        /// <summary>
+        /// css-lists-3 §3.5: a marker is on the baseline of the item's first line, also where a block of the item holds that line. With the line higher
+        /// than the font, the number stood above the text of every item that held a paragraph or a nested list.
+        /// </summary>
+        [Theory]
+        [InlineData("text<ul><li>nested</li></ul>")]
+        [InlineData("<p>text</p><p>more</p>")]
+        [InlineData("<div style='padding-top: 9pt'><p>text</p></div>")]
+        [InlineData("<h2 style='font-size: 22pt'>text</h2>")]
+        public async Task AMarker_IsOnTheBaselineOfTheFirstLineOfABlock(string content)
+        {
+            var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>* { margin: 0 } body { font: 10pt/19pt sans-serif }</style>" + $"<ol><li id='item'>{content}</li></ol>"));
+
+            var item = LayoutHarness.FindById(root, "item")!;
+            var marker = MarkerOf(item);
+            var line = LayoutHarness.Descendants(item).First(b => b.LineBoxes.Count > 0).LineBoxes[0];
+
+            Assert.Equal(line.BaselineY!.Value, Assert.Single(marker.Words).Top + marker.ActualFont.Ascent, 2);
+        }
+
+        /// <summary>
+        /// The same for an item whose text goes to the next page and that holds a nested list: layout had not come to that list when it left the page, and
+        /// its words, which did not say they were waiting, kept the number at the foot of the page before, alone or cut.
+        /// </summary>
+        [Fact]
+        public async Task AnItemWithANestedListThatGoesToTheNextPage_TakesItsMarkerAlong()
+        {
+            var onLaterPages = 0;
+
+            for (var above = 300; above < 350; above += 2)
+            {
+                var (_, container) = await LayoutHarness.LayoutAsync(
+                    "<!DOCTYPE html><style>body, ol, ul { margin: 0 } body { font: 10pt/16pt sans-serif }</style>"
+                    + $"<div style='height: {above}pt'></div><ol><li>first<ul><li>nested</li></ul></li><li>second</li></ol>",
+                    pageWidth: 260, pageHeight: 400, margin: 30);
+
+                var (markerPage, markerTop) = Assert.Single(Placed(container, "1."));
+                var (textPage, textTop) = Assert.Single(Placed(container, "first"));
+                if (textPage > 0) onLaterPages++;
+
+                Assert.Equal(textPage, markerPage);
+                Assert.InRange(markerTop, textTop - 0.1, textTop + 0.1);
+            }
+
+            Assert.InRange(onLaterPages, 5, 24);
         }
 
         /// <summary>

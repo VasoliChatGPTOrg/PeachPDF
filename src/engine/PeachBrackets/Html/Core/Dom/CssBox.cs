@@ -4607,7 +4607,7 @@ namespace PeachBrackets.Html.Dom
 
             if (OutsideMarkerChild is not { } marker) return;
 
-            if (!HasPlacedContent(this, marker)) marker.AwaitPlacement();
+            if (PendingBreakToken is { } pending && BreaksBeforeAnyContent(pending) || !HasPlacedContent(this, marker)) marker.AwaitPlacement();
         }
 
         /// <summary>

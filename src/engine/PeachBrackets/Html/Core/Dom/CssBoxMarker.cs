@@ -221,7 +221,7 @@ namespace PeachBrackets.Html.Dom
             // this method's own remarks on why the marker is positioned after LayoutContents), so its
             // BaselineY is final.
             var contentTop = TopOfFirstLineOnThePageBeingFilled(owner) ?? owner.Location.Y + owner.ActualBorderTopWidth + owner.ActualPaddingTop;
-            var baselineY = OwnFirstLineBaselineOf(owner);
+            var baselineY = FirstLineBaselineOf(owner);
 
             double top;
 
@@ -257,7 +257,7 @@ namespace PeachBrackets.Html.Dom
         /// while the item keeps the place it was given. Null for an item that begins on the page its text begins on.
         /// </summary>
         /// <remarks>
-        /// Not in a column: a fill that was abandoned leaves lines behind that are on no page (see <see cref="OwnFirstLineBaselineOf"/>).
+        /// Not in a column: a fill that was abandoned leaves lines behind that are on no page (see <see cref="FirstLineBaselineOf"/>).
         /// </remarks>
         private static double? TopOfFirstLineOnThePageBeingFilled(CssBox owner)
         {
@@ -279,27 +279,26 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// The baseline of the first line box the owning list item laid out <i>itself</i>, or null when it
-        /// laid out none — an item whose content is block-level, or one holding nothing but replaced
-        /// content.
+        /// The baseline of the first line of the owning list item, or null where the item begins with something that has no line of its own to share: a table,
+        /// a flex or grid container, a block picture.
         /// </summary>
         /// <remarks>
-        /// Deliberately its own lines only, not the first baseline anywhere in its subtree (which is what
-        /// <see cref="BaselineAlignment.GetItemBaselineOffset"/> gives the flex and grid engines). A
-        /// descendant block's line boxes are not reliable evidence here: a column-fill attempt
-        /// this item is later abandoned by still leaves lines behind in it, and a marker positioned
-        /// against one of those lands in a fragmentainer that no longer holds its item, so nothing claims
-        /// it and it paints on no page at all
-        /// (<c>StraddlingListMarkerTests.ABlockContentItemAColumnFillAttemptAbandons_ClaimsItsMarkerExactlyOnce</c>
-        /// states this directly, and fails on the wider walk). An item whose content is block-level
-        /// therefore keeps the content-box top it has always used — the two coincide whenever the marker's
-        /// font matches the item's, which is every case but an explicit <c>::marker</c> font override.
+        /// The line can be in a block the item begins with. A column fill that is abandoned leaves lines behind in such a block, and a marker placed by one
+        /// is on no page (<c>StraddlingListMarkerTests.ABlockContentItemAColumnFillAttemptAbandons_ClaimsItsMarkerExactlyOnce</c>): it is the pass that
+        /// kept nothing of the item that takes the marker back, <c>CssBox.TakeBackTheMarkerOfAnItemThisPassKeptNothingOf</c>.
         /// </remarks>
-        private static double? OwnFirstLineBaselineOf(CssBox owner)
+        private static double? FirstLineBaselineOf(CssBox owner)
         {
-            foreach (var lineBox in owner.LineBoxes)
+            for (var box = owner; box is not null; box = Fragmentation.BreakPropagation.FirstInFlowChild(box))
             {
-                if (lineBox.BaselineY is { } baselineY) return baselineY;
+                // A block the item holds first shares its first line with the item. A table, a flex or grid container and a block picture have none to share.
+                if (box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot) && !ReferenceEquals(box, owner)) return null;
+                if (box.IsReplacedBlockWrapper) return null;
+
+                foreach (var lineBox in box.LineBoxes)
+                {
+                    if (lineBox.BaselineY is { } baselineY) return baselineY;
+                }
             }
 
             return null;
