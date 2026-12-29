@@ -41,6 +41,7 @@ namespace PeachBrackets.Html
             section, search,
             ol, p, ul, center,
             dir, menu, pre,
+            listing, xmp,
             details, summary, legend,
             hr               { display: block }
             /* HTML Standard 15.5.4: the first summary child of a details is a list item with a disclosure marker. */
@@ -49,6 +50,7 @@ namespace PeachBrackets.Html
             details[open] > summary:first-of-type
                             { list-style-type: disclosure-open }
             legend           { padding-inline: 2px }
+            fieldset         { margin: 0 2px; border: 2px groove silver; padding: .35em .75em .625em }
             foreignObject    { display: block }
             li              { display: list-item }
             /* HTML Standard 15.3.1 "Hidden elements", verbatim except where noted. */
@@ -100,10 +102,11 @@ namespace PeachBrackets.Html
             h5, h6, b,
             strong          { font-weight: bolder; }
             blockquote      { margin-left: 40px; margin-right: 40px }
-            i, cite, em,
+            i, cite, em, dfn,
             var, address    { font-style: italic }
             pre, tt, code,
-            kbd, samp       { font-family: monospace }
+            kbd, samp,
+            listing, xmp    { font-family: monospace }
             math            { font-family: math; math-style: compact; direction: ltr; text-indent: 0; letter-spacing: normal; line-height: normal; word-spacing: normal; font-style: normal; font-weight: normal }
             math[display="block" i] { math-style: normal; display: block; text-align: center }
             math[display="inline" i] { math-style: compact }
@@ -120,10 +123,11 @@ namespace PeachBrackets.Html
             /* MathML Core 3.1.3: a formula is laid out in the horizontal-tb writing mode whatever its elements ask for, and its elements do not float. */
             math, math *    { writing-mode: horizontal-tb !important }
             math *          { float: none }
-            pre             { white-space: pre }
+            pre, listing,
+            xmp             { white-space: pre }
             button, textarea,
             input, select   { display: inline-block; line-height: normal }
-            big             { font-size: 1.17em }
+            big             { font-size: 1.2em }
             small, sub, sup { font-size: .83em }
             sub             { vertical-align: sub }
             sup             { vertical-align: super }
@@ -222,6 +226,9 @@ namespace PeachBrackets.Html
             ol ul ul, 
             ul ol ul        { list-style-type: square }
             u, ins          { text-decoration: underline }
+            abbr[title],
+            acronym[title]  { text-decoration: dotted underline }
+            mark            { background-color: yellow; color: black }
             
             br:before       { content: "\A" }
             q:before        { content: open-quote }
@@ -269,7 +276,8 @@ namespace PeachBrackets.Html
             a:any-link      { color: #0055BB; text-decoration:underline }
             table           { border-color:#dfdfdf; }
             td, th          { border-color:#dfdfdf; }
-            pre             { font-size: 10pt; margin: 1em 0 }
+            pre, listing,
+            xmp             { font-size: 10pt; margin: 1em 0 }
 
             /* Default -peachpdf-pdf-tag-type mapping (used only when tagged PDF output is
                enabled; harmless no-op otherwise). Author stylesheets may override any of

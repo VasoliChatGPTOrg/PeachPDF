@@ -138,9 +138,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             // the refresh back after the reparent leaves it green.
             var perPage = await FooterTextPerPageAsync("open-quote counter(page) close-quote");
 
-            // The engine's default `quotes` is guillemets. Each page opens and closes at depth 0.
+            // The marks of a document without a language are “ ”. Each page opens and closes at depth 0.
             Assert.Equal(
-                Enumerable.Range(1, perPage.Length).Select(n => $"«{n}»").ToArray(),
+                Enumerable.Range(1, perPage.Length).Select(n => $"“{n}”").ToArray(),
                 perPage);
         }
     }

@@ -39,6 +39,9 @@ namespace PeachBrackets.Html.Pages
     /// </summary>
     internal sealed class PagePainter : IDisposable
     {
+        /// <summary>How far around a region to paint what overhangs it is drawn too, in layout units.</summary>
+        private const double RegionBleed = 48;
+
         private readonly HtmlContainerInt _container;
         private readonly RenderContext _renderContext;
         private readonly CssBox? _canvasBackgroundBox;
@@ -268,16 +271,19 @@ namespace PeachBrackets.Html.Pages
             // over for what overhangs it. Skipped when this page's content is shifted, since the region is in the sheet's own coordinates.
             if (_container.PaintRegion is { } region && contentShift is null)
             {
-                const double bleed = 48;
-                var left = Math.Max(contentClip.Left, region.Left - bleed);
-                var top = Math.Max(contentClip.Top, region.Top - bleed);
-                var right = Math.Min(contentClip.Right, region.Right + bleed);
-                var bottom = Math.Min(contentClip.Bottom, region.Bottom + bleed);
+                var left = Math.Max(contentClip.Left, region.Left - RegionBleed);
+                var top = Math.Max(contentClip.Top, region.Top - RegionBleed);
+                var right = Math.Min(contentClip.Right, region.Right + RegionBleed);
+                var bottom = Math.Min(contentClip.Bottom, region.Bottom + RegionBleed);
                 if (right > left && bottom > top)
                     contentClip = new Rect(left, top, right - left, bottom - top);
             }
 
             _container.PageClipOverride = contentClip;
+
+            // The sheet's own left edge, in the same units: content that reaches out of the page area is drawn up to it, as it is up to the right edge.
+            var sheetLeft = _container.MarginLeft - (mL + bL + pL) * _renderContext.LayoutUnitsPerPoint;
+            _container.PageSheetLeft = Math.Min(contentClip.Left, _container.PaintRegion is { } part && contentShift is null ? Math.Max(sheetLeft, part.Left - RegionBleed) : sheetLeft);
 
             using (var contentCanvas = Lease())
             {

@@ -6281,6 +6281,12 @@ namespace PeachBrackets.Html
         internal Rect? PageClipOverride { get; set; }
 
         /// <summary>
+        /// The left edge of the sheet the page being painted is on, in the coordinates of <see cref="PageClipOverride"/>, which begins at the page area: a word
+        /// with <c>hanging-punctuation</c>, a negative indent or a negative margin is drawn in the page's margin, up to here. Null when no page is painted.
+        /// </summary>
+        internal double? PageSheetLeft { get; set; }
+
+        /// <summary>
         /// While <c>HtmlDocument.PaintPageRegionAsync</c> paints a part of a page, that part in layout units, in the same sheet coordinates as
         /// <see cref="PageClipOverride"/>. The painter narrows its page clip to it (a little over, for what overhangs: shadows, outlines), because a
         /// canvas's tracked clip bound is the last rectangle pushed, not the intersection of those pushed: the region the caller pushed first would

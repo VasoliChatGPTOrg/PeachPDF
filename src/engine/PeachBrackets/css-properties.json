@@ -1606,8 +1606,8 @@
       "name": "quotes",
       "comment": "cssDataType 'cssom-grammar' calls QuotesProperty.ValueGrammar.Convert directly (the real grammar, exposed alongside the property's own .OrDefault()-wrapped Converter) instead of the full cssom round trip.",
       "inherited": true,
-      "cssom": {"converter": "Converters.EvenStringsConverter.OrNone()"},
-      "initialValue": "\"«\" \"»\"",
+      "cssom": {"converter": "Converters.EvenStringsConverter.OrNone().OrAuto()"},
+      "initialValue": "auto",
       "cssDataType": { "type": "cssom-grammar", "member": "PeachBrackets.Css.QuotesProperty.ValueGrammar.Convert" },
       "html": {
         "propertyPath": "Quotes",

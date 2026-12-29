@@ -188,6 +188,9 @@ namespace PeachBrackets.Html.Paint
                     pageClip.Bottom + reach.Outline);
             }
 
+            if (container.PageSheetLeft is { } sheetLeft && sheetLeft < pageClip.Left)
+                pageClip = Rect.FromLTRB(sheetLeft, pageClip.Top, pageClip.Right, pageClip.Bottom);
+
             g.PushClip(pageClip);
             _pageClip = (g, g.CurrentTransform, pageClip);
 

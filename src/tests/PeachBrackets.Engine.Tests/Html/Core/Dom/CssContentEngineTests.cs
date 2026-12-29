@@ -568,14 +568,14 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
         }
 
         [Fact]
-        public void ApplyContent_OpenQuoteCloseQuote_UsesDefaultGuillemets()
+        public void ApplyContent_OpenQuoteCloseQuote_UsesTheMarksOfNoLanguage()
         {
             var box = CreateBox();
             box.Content = "open-quote \"text\" close-quote";
 
             CssContentEngine.ApplyContent(box);
 
-            Assert.Equal("«text»", box.Text);
+            Assert.Equal("“text”", box.Text);
         }
 
         [Fact]
@@ -611,7 +611,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             CssContentEngine.ApplyContent(box);
 
-            Assert.Equal("«text»", box.Text);
+            Assert.Equal("‘text’", box.Text);
         }
 
         [Fact]
@@ -624,7 +624,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             CssContentEngine.ApplyContent(box);
 
-            Assert.Equal("text«", box.Text);
+            Assert.Equal("text“", box.Text);
         }
 
         [Fact]
@@ -655,14 +655,14 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             CssContentEngine.ApplyContent(closerChild);
             CssContentEngine.ApplyContent(afterCloser);
 
-            Assert.Equal("«", opener.Text);
-            Assert.Equal("»", closer.Text);
-            Assert.Equal("»«»", closerChild.Text);
-            Assert.Equal("«", afterCloser.Text);
+            Assert.Equal("“", opener.Text);
+            Assert.Equal("”", closer.Text);
+            Assert.Equal("”“”", closerChild.Text);
+            Assert.Equal("“", afterCloser.Text);
         }
 
         [Fact]
-        public void ApplyContent_MalformedQuotesValue_FallsBackToDefaultGuillemets()
+        public void ApplyContent_MalformedQuotesValue_FallsBackToTheDefaultMarks()
         {
             // GetQuotePairs matches StringsValueConverter's all-or-nothing validation: a single
             // non-string/odd-count value invalidates the whole thing, falling back to the UA default,
@@ -673,7 +673,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             CssContentEngine.ApplyContent(box);
 
-            Assert.Equal("«text»", box.Text);
+            Assert.Equal("“text”", box.Text);
         }
 
         [Fact]
@@ -699,15 +699,17 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
         [Fact]
         public async Task ApplyContent_DepthExceedsPairCount_RepeatsLastPair()
         {
-            // Only the UA default single pair is configured - a second nesting level must reuse it
+            // The UA default has two pairs - a third nesting level must reuse the last
             // rather than throw or emit nothing.
-            var container = await BuildContainer("<q id=\"outer\">outer <q id=\"inner\">inner</q></q>");
+            var container = await BuildContainer("<q id=\"outer\">outer <q id=\"inner\">inner <q id=\"innermost\">innermost</q></q></q>");
 
             var outer = DomUtils.GetBoxById(container.Root, "outer")!;
             var inner = DomUtils.GetBoxById(container.Root, "inner")!;
+            var innermost = DomUtils.GetBoxById(container.Root, "innermost")!;
 
-            Assert.Equal("«", outer.Boxes.First(b => b.IsBeforePseudoElement).Text);
-            Assert.Equal("«", inner.Boxes.First(b => b.IsBeforePseudoElement).Text);
+            Assert.Equal("“", outer.Boxes.First(b => b.IsBeforePseudoElement).Text);
+            Assert.Equal("‘", inner.Boxes.First(b => b.IsBeforePseudoElement).Text);
+            Assert.Equal("‘", innermost.Boxes.First(b => b.IsBeforePseudoElement).Text);
         }
 
         [Fact]
@@ -723,11 +725,11 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             CssContentEngine.ApplyContent(tocBox);
 
-            Assert.Equal("«", tocBox.Text);
+            Assert.Equal("“", tocBox.Text);
         }
 
         [Fact]
-        public async Task QDefaultUaStyle_RendersGuillemetsWithNoAuthorCss()
+        public async Task QDefaultUaStyle_RendersQuotationMarksWithNoAuthorCss()
         {
             var container = await BuildContainer("<q id=\"q1\">text</q>");
             var qBox = DomUtils.GetBoxById(container.Root, "q1")!;
@@ -735,8 +737,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             var before = qBox.Boxes.First(b => b.IsBeforePseudoElement);
             var after = qBox.Boxes.First(b => b.IsAfterPseudoElement);
 
-            Assert.Equal("«", before.Text);
-            Assert.Equal("»", after.Text);
+            Assert.Equal("“", before.Text);
+            Assert.Equal("”", after.Text);
         }
 
         private static async Task<HtmlContainerInt> BuildContainer(string bodyHtml)

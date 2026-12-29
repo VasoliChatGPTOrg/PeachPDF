@@ -621,9 +621,6 @@ namespace PeachBrackets.Html.Dom
                 : CssCounterEngine.FormatCounterValue(0, style, counterBox);
         }
 
-        /// <summary>UA default quote pair (guillemets), matching <c>QuotesProperty</c>'s own fallback.</summary>
-        private static readonly (string Open, string Close)[] DefaultQuotePairs = [("«", "»")];
-
         /// <summary>
         /// CSS 2.1 §12.2/§12.3.1 quote nesting depth just before <paramref name="box"/>'s own content
         /// list starts resolving - the net count of open-quote/no-open-quote minus close-quote/
@@ -892,8 +889,8 @@ namespace PeachBrackets.Html.Dom
         /// re-tokenized independently of <c>QuotesProperty</c>'s own CSS-OM converter the same way every
         /// other <c>GeneratedContentArea</c> property already is (e.g. <see cref="ResolveContentTokens"/>
         /// re-tokenizes <c>Content</c> rather than consuming <c>ContentProperty</c>'s parsed form) - into
-        /// ordered open/close pairs. Falls back to <see cref="DefaultQuotePairs"/> (matching
-        /// <c>QuotesProperty</c>'s own UA-default guillemet pair) for <c>none</c>, or anything that isn't
+        /// ordered open/close pairs: none for <c>none</c>, and those of the language (<see cref="LanguageQuotes"/>)
+        /// for <c>auto</c> and for anything that isn't
         /// entirely made up of an even, non-zero number of strings - matching
         /// <c>StringsValueConverter</c>'s own all-or-nothing validation (a single non-string token
         /// invalidates the whole value there too), rather than silently discarding just the offending
@@ -902,7 +899,7 @@ namespace PeachBrackets.Html.Dom
         private static IReadOnlyList<(string Open, string Close)> GetQuotePairs(CssBox cssBox)
         {
             var raw = cssBox.Quotes;
-            if (string.IsNullOrWhiteSpace(raw)) return DefaultQuotePairs;
+            if (string.IsNullOrWhiteSpace(raw) || raw == Keywords.Auto) return LanguageQuotes.Of(cssBox.Language);
 
             using var pooledTokens = CssValueParser.GetCssTokensPooled(raw);
             List<Token> tokens = pooledTokens;
@@ -914,7 +911,7 @@ namespace PeachBrackets.Html.Dom
 
             if (tokens.Count == 0 || tokens.Count % 2 != 0 || tokens.Any(t => t.Type != TokenType.String))
             {
-                return DefaultQuotePairs;
+                return LanguageQuotes.Of(cssBox.Language);
             }
 
             var pairs = new (string, string)[tokens.Count / 2];
