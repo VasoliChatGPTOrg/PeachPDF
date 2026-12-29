@@ -773,7 +773,7 @@ namespace PeachBrackets.Html.Dom
             // let back in - the shared rollback the driver's own pass re-entry uses (#355, #371). On a
             // resumed run this is a no-op past what Layout's own top-level call already did (there was no
             // measurement pass to undo), but on a fresh run this is the call that undoes it.
-            PassRewind.RollBackTo(resume, reached);
+            PassRewind.RollBackTo(resume, reached, rearm: true);
 
             BreakToken? carry;
             double contentBottom;
@@ -796,16 +796,13 @@ namespace PeachBrackets.Html.Dom
 
             for (var attempt = 0; ; attempt++)
             {
-                (carry, contentBottom, filledColumns, var heightForFirstLines) =
+                (carry, contentBottom, filledColumns, var heightForLines) =
                     await FillColumns(g, columnsBox, children, startAt, boxTop, target, columnLeft, pitch,
                         columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
 
-                if (carry is null && target >= pageBudget) finishedAtTheFullBudget = true;
-
-                // The run ended because the next child spans, not because it ran out of room - there is
-                // nothing to balance a target against that was never trying to include the span anyway,
-                // so there is nothing to retry either.
-                if (IsColumnSpanBoundary(carry)) break;
+                // The run ended because the next child spans, not because it ran out of room: all of it is here, as where the flow ends.
+                var finished = carry is null || IsColumnSpanBoundary(carry);
+                if (finished && target >= pageBudget) finishedAtTheFullBudget = true;
 
                 if (attempt >= MaxFillAttempts) break;
 
@@ -815,11 +812,11 @@ namespace PeachBrackets.Html.Dom
                 // The two steps are a continuation's own: fill the budget to learn the real height of what
                 // precedes the break, then take an even share of it. Growing the target is never an answer
                 // here; nothing about a column height can avoid a page break.
-                if (heightForFirstLines > target && target < pageBudget)
+                if (heightForLines > target && target < pageBudget)
                 {
-                    // An even share lower than the lines a paragraph keeps together: the column held its padding, or too few of its lines, and the
-                    // rest went to the column beside it.
-                    target = Math.Min(pageBudget, heightForFirstLines);
+                    // An even share lower than the lines a paragraph keeps together: a column held its padding, or too few of its first or last lines,
+                    // and the rest was in the column beside it.
+                    target = Math.Min(pageBudget, heightForLines);
                 }
                 else if (carry is BlockBreakToken { EscapesNestedFragmentainer: true })
                 {
@@ -839,7 +836,7 @@ namespace PeachBrackets.Html.Dom
                         break;
                     }
                 }
-                else if (carry is not null)
+                else if (!finished)
                 {
                     if (target >= pageBudget) break;
 
@@ -858,16 +855,16 @@ namespace PeachBrackets.Html.Dom
                 {
                     // The remainder ended here, so this is the fragment that balances - but it was filled
                     // at the full budget and poured everything into the first column. Now that its real
-                    // height is known, an even share of it is the target.
+                    // height is known, an even share of it is the target. All columns but the last it took are full.
                     rebalanced = true;
-                    target = Math.Max(1, (contentBottom - boxTop) / columnCount);
+                    target = Math.Max(1, (contentBottom - boxTop) * Math.Max(1, filledColumns - 1) / columnCount);
                 }
                 else
                 {
                     break;
                 }
 
-                PassRewind.RollBackTo(resume, reached);
+                PassRewind.RollBackTo(resume, reached, rearm: true);
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ActualSize = actualSizeBeforeTheFill;
 
@@ -883,7 +880,7 @@ namespace PeachBrackets.Html.Dom
             // repeated for ever. A fill that finished is the better answer, so it is made again.
             if (carry is not null && !IsColumnSpanBoundary(carry) && finishedAtTheFullBudget && target < pageBudget)
             {
-                PassRewind.RollBackTo(resume, reached);
+                PassRewind.RollBackTo(resume, reached, rearm: true);
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
@@ -899,7 +896,7 @@ namespace PeachBrackets.Html.Dom
             {
                 for (var extra = 0; extra < MaxOverflowColumns && carry is not null && !IsColumnSpanBoundary(carry); extra++)
                 {
-                    PassRewind.RollBackTo(resume, reached);
+                    PassRewind.RollBackTo(resume, reached, rearm: true);
                     columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
@@ -946,10 +943,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool EndsAtAForcedColumnBreak(BreakToken? carry)
         {
-            var innermost = carry;
-            while (innermost is BlockBreakToken { ChildToken: { } child }) innermost = child;
-
-            return innermost is BlockBreakToken { IsBreakBefore: true } token
+            return InnermostOf(carry) is BlockBreakToken { IsBreakBefore: true } token
                 && token.ResumeChildIndex < token.Box.Boxes.Count
                 && CssBox.ForcedColumnBreakFallsBefore(token.Box.Boxes[token.ResumeChildIndex]);
         }
@@ -1147,9 +1141,9 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Fills this container's columns once at <paramref name="target"/>, returning what would not fit,
         /// how far down the content reached, how many columns it took, and the height a column would have to have
-        /// for the paragraph it starts with (<see cref="FragmentainerContext.HeightForItsFirstLines"/>).
+        /// for a paragraph to keep its lines together (<see cref="FragmentainerContext.HeightForItsFirstLines"/>, <see cref="HeightOfItsLastLines"/>).
         /// </summary>
-        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForFirstLines)> FillColumns(
+        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines)> FillColumns(
             Canvas g, CssBox columnsBox, List<CssBox> children, BreakToken? resume,
             double boxTop, double target, double columnLeft, double pitch, double columnWidth,
             double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer)
@@ -1158,7 +1152,7 @@ namespace PeachBrackets.Html.Dom
             var carry = resume;
             var contentBottom = boxTop;
             var filledColumns = 0;
-            var heightForFirstLines = 0.0;
+            var heightForLines = 0.0;
 
             for (var col = 0; col < columnCount; col++)
             {
@@ -1310,7 +1304,11 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 filledColumns = col + 1;
-                heightForFirstLines = Math.Max(heightForFirstLines, column.HeightForItsFirstLines);
+                heightForLines = Math.Max(heightForLines, column.HeightForItsFirstLines);
+
+                if (HeightOfItsLastLines(carry, stopped ? columnsBox.PendingBreakToken : null) is > 0 and var lastLines)
+                    heightForLines = Math.Max(heightForLines, target + lastLines);
+
                 contentBottom = Math.Max(contentBottom, columnBottom);
 
                 if (!stopped)
@@ -1341,7 +1339,29 @@ namespace PeachBrackets.Html.Dom
                 carry = ResumeInTheNextColumn(columnsBox, boxTop, startSlot);
             }
 
-            return (carry, contentBottom, filledColumns, heightForFirstLines);
+            return (carry, contentBottom, filledColumns, heightForLines);
+        }
+
+        /// <summary>
+        /// The height of the lines a column holds of the paragraph it went on with, when the paragraph ended in it with fewer of them than its <c>widows</c> asks for,
+        /// and zero otherwise. Columns higher by that much hold the whole paragraph before the break.
+        /// </summary>
+        private static double HeightOfItsLastLines(BreakToken? wentOnFrom, BreakToken? stoppedAt)
+        {
+            if (InnermostOf(wentOnFrom) is not InlineBreakToken { Box: var paragraph } resumed
+                || InnermostOf(stoppedAt) is InlineBreakToken next && ReferenceEquals(next.Box, paragraph))
+                return 0;
+
+            var lines = paragraph.LineBoxes.Count - resumed.CompletedLineCount;
+            return lines > 0 && int.TryParse(paragraph.Widows, out var widows) && lines < widows ? lines * paragraph.ActualLineHeight : 0;
+        }
+
+        /// <summary>The last link of the chain a break is recorded in: the box that holds the break itself.</summary>
+        private static BreakToken? InnermostOf(BreakToken? token)
+        {
+            while (token is BlockBreakToken { ChildToken: { } child }) token = child;
+
+            return token;
         }
 
         /// <summary>

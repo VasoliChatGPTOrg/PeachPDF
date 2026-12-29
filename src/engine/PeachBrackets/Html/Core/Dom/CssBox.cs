@@ -6191,7 +6191,8 @@ namespace PeachBrackets.Html.Dom
                         && childBox.DerivedStyle.ActualDisplay != Keywords.None
                         && HtmlContainer is { IsFragmenting: true }
                         && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } columnBand
-                        && childBox.ActualBottom > columnBand.BandBottom)
+                        && childBox.ActualBottom > columnBand.BandBottom
+                        && BottomOfItsText(childBox) > columnBand.BandBottom)
                     {
                         PendingBreakToken = new BlockBreakToken(
                             this, columnBand.SlotIndex, ColumnBreakFallsBefore(i, start, childBox, columnBand),
@@ -7697,6 +7698,17 @@ namespace PeachBrackets.Html.Dom
                 ? Math.Max(container.SlotEndingAt(Math.Min(bottom, textBottom)), last.RelativeOffsetY == 0 ? 0 : container.SlotEndingAt(drawnBottom))
                 : slot;
         }
+
+        /// <summary>
+        /// The bottom of <paramref name="box"/> without the space below the text of its last line, which may reach over the foot of the column the line fits in. The
+        /// bottom itself where something of the box is below that text, or where a height is set: that is the box's own.
+        /// </summary>
+        private static double BottomOfItsText(CssBox box) =>
+            box.LineBoxes is [.., var last] && !CssLayoutEngine.HasDefiniteHeight(box) && !CssValueParser.IsValidLength(box.MinHeight)
+            && box.ActualPaddingBottom + box.ActualBorderBottomWidth == 0 && box.RelativeOffsetY == 0
+            && box.ActualBottom - last.LineBottom < box.ActualLineHeight
+                ? Math.Min(box.ActualBottom, last.LineBottom)
+                : box.ActualBottom;
 
         /// <summary>
         /// Whether nothing of <paramref name="box"/> is in <paramref name="slot"/> but the space below the text of its last line, which is on the page
