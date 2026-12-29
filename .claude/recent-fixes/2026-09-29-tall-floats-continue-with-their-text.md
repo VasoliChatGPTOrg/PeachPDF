@@ -51,6 +51,6 @@ to the fragmentation core, not to float placement.
 
 **Not done, and why.** Measuring lines against the float's margin box, dropping a float below an earlier float's
 margin box, and the negative-margin hang change placement for documents with no tall float, and the version that
-fixed them dropped words the current line policy keeps. See
-[the accepted gap](../accepted-gaps/text-beside-a-float-is-measured-against-its-border-box-and-a-negative-margin-float-can-hang.md)
-and [the residual losses](../accepted-gaps/some-documents-with-floats-still-lose-words-after-tall-floats-continue.md).
+fixed them dropped words the current line policy keeps. Done since: see
+[the margin box note](2026-12-29-lines-beside-the-margin-box-of-a-float.md). See also
+[the residual losses](../accepted-gaps/some-documents-with-floats-still-lose-words-after-tall-floats-continue.md).

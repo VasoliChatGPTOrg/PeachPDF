@@ -6076,20 +6076,10 @@ namespace PeachBrackets.Html.Dom
                 var ownFloatsOnly = (leftFloat is null || ColumnsContainerOf(leftFloat) == ColumnsContainerOf(blockBox))
                     && (rightFloat is null || ColumnsContainerOf(rightFloat) == ColumnsContainerOf(blockBox));
 
-                // Never above a float's border-box bottom: the lookup that found the float reads that edge, so a negative
-                // margin-bottom would leave the line below the margin edge and still beside the float.
+                // The margin edge, which is where the lookup that found the float ends it.
                 var nextY = double.PositiveInfinity;
-                if (leftFloat is not null)
-                {
-                    var leftBottom = leftFloat.FlowBottomEdgeIn(box);
-                    nextY = Math.Min(nextY, Math.Max(leftBottom, leftBottom + leftFloat.ActualMarginBottom));
-                }
-
-                if (rightFloat is not null)
-                {
-                    var rightBottom = rightFloat.FlowBottomEdgeIn(box);
-                    nextY = Math.Min(nextY, Math.Max(rightBottom, rightBottom + rightFloat.ActualMarginBottom));
-                }
+                if (leftFloat is not null) nextY = Math.Min(nextY, leftFloat.FlowOuterBottomEdgeIn(box));
+                if (rightFloat is not null) nextY = Math.Min(nextY, rightFloat.FlowOuterBottomEdgeIn(box));
 
                 // The cursor stays where the first lookup left it unless the line really moves down.
                 if (fits || double.IsPositiveInfinity(nextY) || nextY <= coordinates.CurrentY)
@@ -6115,7 +6105,7 @@ namespace PeachBrackets.Html.Dom
                     && (rightFloat is null || ColumnsContainerOf(rightFloat) == (inColumn ? ColumnsContainerOf(blockBox) : null))
                     && !(coordinates.FloatsPlacedOnThisLine?.Contains(leftFloat!) == true || coordinates.FloatsPlacedOnThisLine?.Contains(rightFloat!) == true);
 
-                if (!floatsEndInALaterFragmentainer
+                if (!floatsEndInALaterFragmentainer && !GoesOnWithItsFloats(blockBox, coordinates, originalY, nextY + itemHeight)
                     && (nextY >= (ownFloatsOnly || startX >= limitRight - LineFitTolerance ? pageFoot : bandBottom) || shifts >= 1000
                         || CannotFitBelowTheFloatsEvenOnAFreshPage(blockBox, originalY, nextY, itemHeight)))
                 {                    coordinates.CurrentY = originalY;
@@ -6135,6 +6125,24 @@ namespace PeachBrackets.Html.Dom
                 coordinates.Line.FloatLimitRight = null;
                 growLineToItsExtent();
             }
+        }
+
+        /// <summary>
+        /// Whether a line that ends at <paramref name="bottom"/>, past the foot of its column, when it is moved below the floats placed on it has room below them at
+        /// the top of the next column, or of the next page where the columns begin lower on this one. Then it is moved, which breaks the column before it, and its
+        /// floats go with it. Left beside them, where there is no room, its words were drawn over the text of the next column.
+        /// </summary>
+        private static bool GoesOnWithItsFloats(CssBox blockBox, CssLineBoxCoordinates coordinates, double lineTop, double bottom)
+        {
+            if (coordinates.FloatsPlacedOnThisLine is not { Count: > 0 }
+                || blockBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: true, NestedInAColumn: false } column } container) return false;
+
+            var foot = container.PageBottomOf(column.SlotIndex) - container.TotalBandEndReservationFor(column.SlotIndex);
+            var pageTop = container.PageTopOf(column.SlotIndex);
+            var depth = bottom - lineTop;
+
+            return (lineTop - column.BandTop > LineFitTolerance && depth <= foot - column.BandTop)
+                || (column.BandTop - pageTop > LineFitTolerance && depth <= foot - pageTop);
         }
 
         /// <summary>
@@ -6682,8 +6690,8 @@ namespace PeachBrackets.Html.Dom
                 // placed among inline content is a left or a right one depending on its page.
                 if (floatBox.EffectiveFloatSide != side) continue;
 
-                var top = floatBox.FlowTopEdge;
-                var bottom = floatBox.FlowBottomEdge + floatBox.ActualMarginBottom;
+                var top = floatBox.FlowOuterTopEdge;
+                var bottom = floatBox.FlowOuterBottomEdge;
 
                 if (coordinates.CurrentY < top || coordinates.CurrentY >= bottom) continue;
 
@@ -6729,7 +6737,7 @@ namespace PeachBrackets.Html.Dom
             {
                 if (ReferenceEquals(sibling, box)) break;
                 if (!sibling.IsFloated || sibling.DerivedStyle.ActualDisplay == Keywords.None) continue;
-                if (sibling.FlowBottomEdgeIn(block) + sibling.ActualMarginBottom <= top || sibling.Location.Y - sibling.ActualMarginTop > top) continue;
+                if (sibling.FlowOuterBottomEdgeIn(block) <= top || sibling.Location.Y - sibling.ActualMarginTop > top) continue;
 
                 if (sibling.EffectiveFloatSide == Floating.Right) right = Math.Min(right, sibling.FlowLeftEdgeIn(block) - sibling.ActualMarginLeft);
                 else left = Math.Max(left, sibling.FlowRightEdgeIn(block) + sibling.ActualMarginRight);
@@ -6798,8 +6806,8 @@ namespace PeachBrackets.Html.Dom
                 var rightFloat = RightFloatAt(coordinates, block);
 
                 double? bottom = null;
-                if (leftFloat is not null) bottom = leftFloat.FlowBottomEdgeIn(block) + leftFloat.ActualMarginBottom;
-                if (rightFloat is not null) bottom = Math.Max(bottom ?? double.NegativeInfinity, rightFloat.FlowBottomEdgeIn(block) + rightFloat.ActualMarginBottom);
+                if (leftFloat is not null) bottom = leftFloat.FlowOuterBottomEdgeIn(block);
+                if (rightFloat is not null) bottom = Math.Max(bottom ?? double.NegativeInfinity, rightFloat.FlowOuterBottomEdgeIn(block));
 
                 return (leftFloat is null ? left : Math.Max(left, leftFloat.FlowRightEdgeIn(block) + leftFloat.ActualMarginRight),
                     rightFloat is null ? right : Math.Min(right, rightFloat.FlowLeftEdgeIn(block) - rightFloat.ActualMarginLeft), bottom);
@@ -6916,8 +6924,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static CssBox? RightFloatAt(CssLineBoxCoordinates coordinates, CssBox reference)
         {
-            var ancestorFloat = DomUtils.GetLastRightIntersectingFloatBox(reference, coordinates);
-            var inlineFloat = GetIntersectingInlineFloat(coordinates, Floating.Right);
+            var ancestorFloat = NotPastTheLine(DomUtils.GetLastRightIntersectingFloatBox(reference, coordinates));
+            var inlineFloat = NotPastTheLine(GetIntersectingInlineFloat(coordinates, Floating.Right));
 
             if (ancestorFloat is null) return inlineFloat;
             if (inlineFloat is null) return ancestorFloat;
@@ -6926,6 +6934,11 @@ namespace PeachBrackets.Html.Dom
                    < ancestorFloat.FlowLeftEdgeIn(reference) - ancestorFloat.ActualMarginLeft
                 ? inlineFloat
                 : ancestorFloat;
+
+            // A float that begins where the line ends or later does not shorten it: one in the second column that goes on to the next page is beside the lines of
+            // the first column there by its Y alone, and gave them its own edge to end at, over the text of the second column.
+            CssBox? NotPastTheLine(CssBox? floated) =>
+                floated is not null && floated.FlowLeftEdgeIn(reference) - floated.ActualMarginLeft >= coordinates.Line.ContentRight ? null : floated;
         }
 
         /// <summary>

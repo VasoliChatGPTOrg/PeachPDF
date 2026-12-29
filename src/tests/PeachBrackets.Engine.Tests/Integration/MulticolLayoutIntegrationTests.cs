@@ -2304,12 +2304,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             }
         }
 
-        // A line moved below the floats that crowd it clears the float's border box, not the margin edge a negative
-        // margin-bottom pulls up inside it: the words would otherwise be drawn over the float.
+        // A line moved below the floats that crowd it begins at the float's margin edge, which a negative margin-bottom pulls up inside its border box
+        // (CSS 2.1 section 9.5: a line is shortened by the margin box of a float). This asked for the border box before, because the float was painted over
+        // the words there; the words are painted over the float now, as Chromium does with this document (StackingOrder.OrdersItsOwnFloats).
         [Theory]
         [InlineData("left")]
         [InlineData("right")]
-        public async Task LineBelowACrowdingFloat_WithNegativeMarginBottom_ClearsItsBorderBox(string side)
+        public async Task LineBelowACrowdingFloat_WithNegativeMarginBottom_BeginsAtItsMarginEdge(string side)
         {
             var html = Wrap("<div id='mc' style='width:400px;columns:2'>w00001 w00002 " +
                             $"<div id='f' style='float:{side};width:190px;height:60px;margin-bottom:-40px'>FL</div>" +
@@ -2323,8 +2324,10 @@ namespace PeachBrackets.Engine.Tests.Integration
                 .Where(w => w.Text is { } t && t.StartsWith('w')).ToList();
 
             Assert.Equal(12, words.Count);
-            Assert.DoesNotContain(words, w => w.Left < floated.ActualRight - 0.5 && w.Right > floated.Location.X + 0.5
-                                              && w.Top < floated.ActualBottom - 0.5 && w.Bottom > floated.Location.Y + 0.5);
+            var over = words.Where(w => w.Left < floated.ActualRight - 0.5 && w.Right > floated.Location.X + 0.5
+                                        && w.Top < floated.ActualBottom - 0.5 && w.Bottom > floated.Location.Y + 0.5).ToList();
+            Assert.NotEmpty(over);
+            Assert.All(over, w => Assert.InRange(w.Top, floated.ActualBottom - 30.5, floated.ActualBottom));
         }
 
         // The height only bounds a container that clips: a visible-overflow container with one still divides its text into

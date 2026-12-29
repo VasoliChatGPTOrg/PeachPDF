@@ -1678,8 +1678,8 @@ namespace PeachBrackets.Html.Utils
             {
                 var delta = box.IsFloated ? box.FrameDeltaFor(reader) : default;
                 var flowX = box.FlowLeftEdge + delta.X;
-                var flowTop = box.FlowTopEdge + delta.Y;
-                var flowBottom = box.FlowBottomEdge + delta.Y;
+                var flowTop = box.FlowOuterTopEdge + delta.Y;
+                var flowBottom = box.FlowOuterBottomEdge + delta.Y;
 
                 if (flowTop <= top && top < flowBottom
                     && flowX + (box.ActualRight - box.Location.X) + box.ActualMarginRight > lineLeft)
@@ -2325,16 +2325,10 @@ namespace PeachBrackets.Html.Utils
             if (!targetBox.IsFloated) return false;
 
             // vertical conflict. Placing a float compares margin boxes (CSS 2.1 §9.5.1 rules 1-3): a blocker's margin-top starts it above its
-            // border box, and a negative margin-bottom ends it above its border box, where the next float may start. The line flow's lookup
-            // keeps the border box, which is what the lines beside a float have always been measured against.
-            var targetTop = targetBox.Location.Y - offsetY;
-            var targetBottom = targetBox.ActualBottom - offsetY;
-
-            if (!coordinates.LeftFloatsOnly)
-            {
-                targetTop -= targetBox.ActualMarginTop;
-                targetBottom += targetBox.ActualMarginBottom;
-            }
+            // border box, and a negative margin-bottom ends it above its border box, where the next float may start. A line is beside the margin
+            // box as well (section 9.5).
+            var targetTop = targetBox.FlowOuterTopEdge + targetBox.RelativeOffsetY - offsetY;
+            var targetBottom = targetBox.FlowOuterBottomEdge + targetBox.RelativeOffsetY - offsetY;
 
             if (!(coordinates.OuterTop < targetBottom) || !(targetTop <= coordinates.OuterTop)) return false;
 

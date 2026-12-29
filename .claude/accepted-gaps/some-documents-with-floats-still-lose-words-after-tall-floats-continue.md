@@ -5,8 +5,7 @@ kinds of residual are known and deliberately left:
 
 - **Documents that were already losing words** still lose some, mostly floats that overlapped each other (a
   second right float used to be placed over the first, since closed by #1522) and
-  layouts the line-placement policy drops a first word from (see
-  [the border box gap](text-beside-a-float-is-measured-against-its-border-box-and-a-negative-margin-float-can-hang.md)).
+  layouts the line-placement policy drops a first word from.
 - **A small share of documents that rendered completely before lose a few words.** They are layouts that combine a
   multi-page float with several other features at once (tables, columns, absolutely positioned boxes, several
   floats). Delta-debugging three of them gave reductions that were still dozens of elements, and every reduction

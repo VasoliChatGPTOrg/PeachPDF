@@ -89,11 +89,12 @@ namespace PeachBrackets.Html.Paint
             // being ordered locally against their true DOM siblings - see IsLocalOrderingScope.
             // A detached root (a footnote body, a margin box's content) is painted on its own, outside any page tree, so
             // nothing above it can claim its descendants: it is an ordering scope itself (css-page-3 3.1 for a margin box).
-            if (!isDetachedRoot && !IsLocalOrderingScope(box)) yield break;
+            var floatsOnly = !isDetachedRoot && !IsLocalOrderingScope(box);
+            if (floatsOnly && !OrdersItsOwnFloats(fragment)) yield break;
             // The flag is read off the document's own tree. A detached tree is not in it (a footnote body is added to it by hand, the content a formula's token holds is not), so it has no say.
             if (!isDetachedRoot && !(box.HtmlContainer?.HasStackingHoistCandidates ?? true)) yield break;
 
-            foreach (var participant in SearchForHoistableDescendants(fragment, []))
+            foreach (var participant in SearchForHoistableDescendants(fragment, [], floatsOnly: floatsOnly))
             {
                 yield return participant;
             }
@@ -146,6 +147,36 @@ namespace PeachBrackets.Html.Paint
             box.IsRoot || DomUtils.IsStackingContextBox(box) ||
             box.Position.Value is PositionMode.Absolute or PositionMode.Relative or PositionMode.Fixed or PositionMode.Sticky;
 
+        /// <summary>
+        /// Whether a plain block paints the floats among its lines itself, between its own background and its text (CSS 2.1 Appendix E steps 4, 5 and 7). Painted
+        /// by the stacking context instead, a float comes after the whole block, its text included, which shows only where the two meet: a negative margin lets
+        /// the lines run over the float, and they disappeared under its picture or background. Only a float that ends inside the block is ordered here, as one
+        /// that hangs out of it also belongs over the backgrounds of the blocks after it.
+        /// </summary>
+        private static bool OrdersItsOwnFloats(BoxFragment fragment)
+        {
+            if (fragment.Box.HtmlContainer is not { HasFloatedBoxes: true } || fragment.Box.IsInline || fragment.Box.IsFloated) return false;
+
+            var linesMayMeetAFloat = false;
+
+            foreach (var child in fragment.Children)
+            {
+                var box = child.Box;
+
+                if (!box.IsFloated)
+                {
+                    if (!box.IsInline && !box.IsMarkerPseudoElement) return false;
+                    continue;
+                }
+
+                if (child.WholeBoxRect.Bottom > fragment.WholeBoxRect.Bottom + 0.01) return false;
+
+                linesMayMeetAFloat |= box.ActualMarginTop < 0 || box.ActualMarginBottom < 0 || box.ActualMarginLeft < 0 || box.ActualMarginRight < 0;
+            }
+
+            return linesMayMeetAFloat;
+        }
+
         // Tunnels through plain wrapper boxes looking for content that needs to compete at `box`'s own
         // local ordering scope. Two categories of content are hoisted here, with different stopping
         // rules:
@@ -172,7 +203,7 @@ namespace PeachBrackets.Html.Paint
         // one shared list via add-before-recurse/remove-after is safe here: the whole sequence is
         // drained eagerly and synchronously by Flatten's caller before anything else touches it.
         private static IEnumerable<StackingParticipant> SearchForHoistableDescendants(
-            BoxFragment fragment, List<BoxFragment> ancestorPath, bool claimFloatsHere = true)
+            BoxFragment fragment, List<BoxFragment> ancestorPath, bool claimFloatsHere = true, bool floatsOnly = false)
         {
             foreach (var childFragment in fragment.Children)
             {
@@ -185,6 +216,9 @@ namespace PeachBrackets.Html.Paint
                 var isLocalOrderingScope = !isStackingContext && IsLocalOrderingScope(childBox);
                 var isPlainFloatToClaim = claimFloatsHere && !isStackingContext && !isLocalOrderingScope && childBox.IsOutOfFlow;
 
+                // What a block that orders only its own floats leaves to the stacking context around it.
+                if (floatsOnly && !isPlainFloatToClaim && (isStackingContext || isLocalOrderingScope)) continue;
+
                 if (isStackingContext || isLocalOrderingScope || isPlainFloatToClaim)
                 {
                     yield return new StackingParticipant(childFragment, [.. ancestorPath]);
@@ -194,10 +228,11 @@ namespace PeachBrackets.Html.Paint
                 // Once the walk passes through a merely-positioned (non-stacking-context) box, any
                 // further floats beneath it belong to THAT box's own local claim, not this search's -
                 // only genuine stacking contexts still need to keep escaping past it.
-                var claimBeyond = !isLocalOrderingScope && claimFloatsHere;
+                var claimBeyond = !isLocalOrderingScope && claimFloatsHere && !OrdersItsOwnFloats(childFragment);
+                if (floatsOnly && !claimBeyond) continue;
 
                 ancestorPath.Add(childFragment);
-                foreach (var descendant in SearchForHoistableDescendants(childFragment, ancestorPath, claimBeyond))
+                foreach (var descendant in SearchForHoistableDescendants(childFragment, ancestorPath, claimBeyond, floatsOnly))
                 {
                     yield return descendant;
                 }

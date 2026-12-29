@@ -8260,6 +8260,40 @@ namespace PeachBrackets.Html.Dom
         internal double FlowRightEdge => ActualRight - RelativeOffsetX;
         internal double FlowBottomEdge => ActualBottom - RelativeOffsetY;
 
+        /// <summary>
+        /// The top of the margin box of a float in flow, which is where the lines beside it begin to be shorter (CSS 2.1 section 9.5). A margin does not reach over
+        /// the page boundary above the float: what is left of it there is cut off (css-break-3 section 5.2), and the lines of the page before are not beside it.
+        /// </summary>
+        internal double FlowOuterTopEdge
+        {
+            get
+            {
+                var top = FlowTopEdge;
+                var outer = top - ActualMarginTop;
+
+                return ActualMarginTop > 0 && HtmlContainer is { HasRealPageGrid: true } container && container.SlotStartingAt(outer) != container.SlotStartingAt(top)
+                    ? container.PageTopOf(container.SlotStartingAt(top))
+                    : outer;
+            }
+        }
+
+        /// <summary>
+        /// The bottom of the margin box of a float in flow, where the lines beside it are as long as the others again. A margin that runs over the foot of the page
+        /// is cut off there, so the first lines of the next page have their whole length.
+        /// </summary>
+        internal double FlowOuterBottomEdge
+        {
+            get
+            {
+                var bottom = FlowBottomEdge;
+                var outer = bottom + ActualMarginBottom;
+                if (!(ActualMarginBottom > 0) || HtmlContainer is not { HasRealPageGrid: true } container) return outer;
+
+                var foot = container.PageTopOf(container.SlotEndingAt(bottom) + 1);
+                return Math.Min(outer, Math.Max(foot, bottom));
+            }
+        }
+
         private void NoteRelativeOffset()
         {
             if (HtmlContainer is { } container) container.HasRelativeOffsets = true;
@@ -8299,7 +8333,7 @@ namespace PeachBrackets.Html.Dom
         internal double FlowLeftEdgeIn(CssBox reader) => FlowLeftEdge + FrameDeltaFor(reader).X;
         internal double FlowRightEdgeIn(CssBox reader) => FlowRightEdge + FrameDeltaFor(reader).X;
         internal double FlowTopEdgeIn(CssBox reader) => FlowTopEdge + FrameDeltaFor(reader).Y;
-        internal double FlowBottomEdgeIn(CssBox reader) => FlowBottomEdge + FrameDeltaFor(reader).Y;
+        internal double FlowOuterBottomEdgeIn(CssBox reader) => FlowOuterBottomEdge + FrameDeltaFor(reader).Y;
 
 
         /// <summary>
