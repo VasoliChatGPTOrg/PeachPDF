@@ -6333,6 +6333,7 @@ namespace PeachBrackets.Html.Dom
             // A line that cannot wrap (white-space: nowrap or pre) stays one line: when the float fits beside the words so far the line moves right, as in a
             // browser, and when it does not the line is left alone and no new one is opened (that drew its words twice or on top of each other).
             var lineCanWrap = coordinates.Line.Words.All(w => w.OwnerBox.WhiteSpacePermitsWrapping);
+            var shiftedLine = 0.0;
 
             if (!IsAtLineStart(coordinates)
                 && ((floatIsBesideTheLine && (FloatOverlapsLineWords(b, coordinates.Line) || FloatOverlapsMovableAtomics(b, coordinates.Line)))
@@ -6347,20 +6348,8 @@ namespace PeachBrackets.Html.Dom
                 }
                 else if (ShiftLineBesideFloat(blockBox, b, coordinates) is { } shift)
                 {
-                    foreach (var word in coordinates.Line.Words)
-                    {
-                        word.Left += shift;
-                    }
-
-                    // An inline-block with no content of a box's own moves with the words (its text is among them), or by itself when it has none.
-                    foreach (var atomic in MovableAtomics(coordinates.Line))
-                    {
-                        atomic.Location = atomic.Location with { X = atomic.Location.X + shift };
-                        var rectangle = coordinates.Line.Rectangles[atomic];
-                        coordinates.Line.Rectangles[atomic] = new Rect(rectangle.X + shift, rectangle.Y, rectangle.Width, rectangle.Height);
-                    }
-
-                    coordinates.CurrentX += shift;
+                    ShiftLine(coordinates, shift);
+                    shiftedLine = shift;
                 }
                 else if (blockBox.HtmlContainer is { CurrentFragmentainer: { HasOwnBand: true } })
                 {
@@ -6385,6 +6374,56 @@ namespace PeachBrackets.Html.Dom
             }
 
             await LayoutContentUnbroken(g, b, pushLinesPastThePageFoot: true);
+
+            if (PageThatHoldsAllOf(b) is not { } pageTop) return;
+
+            // Nothing of the float is on this page: it begins on the next one, and the text goes on here as if it were not there. Left where it was placed,
+            // it kept its room beside the text of this page, and on the next one the text ran under a picture whose foot was taken to be further up.
+            ShiftLine(coordinates, -shiftedLine);
+            coordinates.InlineFloats?.Remove(b);
+            coordinates.FloatsDeferredBelowTheLine?.Remove(b);
+            await PlaceFloatAtLineTop(g, blockBox, b, coordinates, pageTop);
+            await LayoutContentUnbroken(g, b, pushLinesPastThePageFoot: true);
+        }
+
+        /// <summary>Moves what is on the line being flowed by <paramref name="shift"/>.</summary>
+        private static void ShiftLine(CssLineBoxCoordinates coordinates, double shift)
+        {
+            if (shift == 0) return;
+
+            foreach (var word in coordinates.Line.Words)
+            {
+                word.Left += shift;
+            }
+
+            // An inline-block with no content of a box's own moves with the words (its text is among them), or by itself when it has none.
+            foreach (var atomic in MovableAtomics(coordinates.Line))
+            {
+                atomic.Location = atomic.Location with { X = atomic.Location.X + shift };
+                var rectangle = coordinates.Line.Rectangles[atomic];
+                coordinates.Line.Rectangles[atomic] = new Rect(rectangle.X + shift, rectangle.Y, rectangle.Width, rectangle.Height);
+            }
+
+            coordinates.CurrentX += shift;
+        }
+
+        /// <summary>
+        /// The top of the page <paramref name="floated"/> belongs on, where its first line had no room on the page it was placed on
+        /// (<see cref="PushLineBelowThePageFoot"/>), or null where it begins on that page.
+        /// </summary>
+        private static double? PageThatHoldsAllOf(CssBox floated)
+        {
+            if (floated.HtmlContainer is not { HasRealPageGrid: true } container) return null;
+
+            for (var box = floated; box is not null; box = Fragmentation.BreakPropagation.FirstInFlowChild(box))
+            {
+                if (box.LineBoxes.Count == 0 && box.Words.Count == 0) continue;
+
+                var first = container.SlotStartingAt(box.LineBoxes.Count > 0 ? box.LineBoxes[0].LineTop : box.Words[0].Top);
+                return first > container.SlotStartingAt(floated.Location.Y) ? container.PageTopOf(first) : null;
+            }
+
+            return null;
         }
 
         /// <param name="g">The canvas the box's width is resolved against.</param>

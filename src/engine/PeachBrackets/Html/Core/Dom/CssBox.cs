@@ -4226,6 +4226,18 @@ namespace PeachBrackets.Html.Dom
                             floatContainer.EnterNestedFragmentainer(floatContainer.CreateIndependentPageFragmentainer(child, slot, previous));
                             await child.PerformLayoutImp(g, this, framePlacesChild);
                             if (child.PendingBreakToken is not { } next) break;
+
+                            // A float that kept nothing on the page it was placed on begins on the next one. Resumed there, it would keep the place it was
+                            // given here, and the text of this page would go round a float that is not on it.
+                            if (child.IsFloated && lastToken is null && framePlacesChild && next.ResumeSlotIndex > slot && BreaksBeforeAnyContent(next))
+                            {
+                                slot = next.ResumeSlotIndex;
+                                lastToken = next;
+                                PassRewind.RollBackTo(null, child.Boxes);
+                                child.ResumeAt(null, floatContainer.PageTopOf(slot));
+                                continue;
+                            }
+
                             child.ResumeAt(next, null);
                             child.FragmentedAcrossFloatPasses = child.IsFloated;
                             // Passes that resume at the same point in a different fragmentainer make no progress (the
@@ -4275,6 +4287,25 @@ namespace PeachBrackets.Html.Dom
                 if (child.HtmlContainer is { } container)
                     throw container.RenderError(HtmlRenderErrorType.Layout, "Exception in box layout", ex);
             }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="token"/> stopped its box before the first of its content, so that nothing of the box is on the page it was placed on.
+        /// Asked of the record and not of the boxes: one that was never reached holds words that do not say they are waiting.
+        /// </summary>
+        private static bool BreaksBeforeAnyContent(BreakToken token)
+        {
+            if (token is InlineBreakToken lines) return lines.CompletedLineCount == 0;
+            if (token is not BlockBreakToken { OwesOnlyDeferredFloats: false } block) return false;
+
+            for (var i = 0; i < block.ResumeChildIndex; i++)
+            {
+                var earlier = block.Box.Boxes[i];
+                if (earlier.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(earlier)
+                    && (earlier.IsFloated || earlier.ActualBottom > earlier.Location.Y)) return false;
+            }
+
+            return block.IsBreakBefore || block.ChildToken is { } inner && BreaksBeforeAnyContent(inner);
         }
 
         /// <summary>
