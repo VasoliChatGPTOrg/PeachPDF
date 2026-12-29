@@ -5589,6 +5589,32 @@ namespace PeachBrackets.Html.Dom
             && box.Location.Y > context.BandTop + HtmlContainerInt.PageBoundaryEpsilon;
 
         /// <summary>
+        /// Whether a break before <paramref name="box"/>, the first child of its container, is one before a container that has content above it on the page
+        /// being filled (css-break-3 section 3.1). A container that began on an earlier page does not go with the break, nor does one that would not fit the next
+        /// page with the first lines of the box. For a box that avoids breaks inside, that is not known here: the epilogue moves it, with what goes along.
+        /// </summary>
+        private bool BreakGoesWithAContainer(CssBox box)
+        {
+            if (HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: false } context
+                || BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page)) return false;
+
+            var container = box;
+
+            while (BreakPropagation.PropagatesBreakBeforeOutward(container))
+            {
+                container = container.ParentBox!;
+                if (container.Location.Y < context.BandTop - HtmlContainerInt.PageBoundaryEpsilon || !container.PlacesItselfAsBlockBox) return false;
+            }
+
+            var firstLines = OrphansOf(box) * box.ActualLineHeight;
+            var nextPage = HtmlContainer.PageBottomOf(context.SlotIndex + 1) - HtmlContainer.PageTopOf(context.SlotIndex + 1);
+
+            return !ReferenceEquals(container, box) && box.Location.Y - container.Location.Y + firstLines <= nextPage
+                && container.ParentBox is { } parent
+                && !ReferenceEquals(BreakPropagation.FirstInFlowChild(parent), container);
+        }
+
+        /// <summary>
         /// Whether a break may be moved for <c>orphans</c> or <c>widows</c> yet — false while per-page
         /// horizontal reflow is still settling which page each box is on.
         /// </summary>
@@ -5993,6 +6019,14 @@ namespace PeachBrackets.Html.Dom
                             return true;
                         }
 
+                        // The container begins the one around it too, so the break is that one's in turn.
+                        if (i == start && BreakGoesWithAContainer(childBox) && EarlyBreak.NamesAPropagatingBreakBefore(childToken, childBox))
+                        {
+                            PendingBreakToken = new BlockBreakToken(
+                                this, childToken.ResumeSlotIndex, i, null, IsBreakBefore: true, ((BlockBreakToken)childToken).ResumeTopOverride);
+                            return true;
+                        }
+
                         // A child that kept too few lines here to satisfy its own orphans minimum - none
                         // at all being the degenerate case - has the break fall *before* it rather than
                         // inside it (§5.4, §4.4), so those lines travel with the rest of its content
@@ -6002,7 +6036,9 @@ namespace PeachBrackets.Html.Dom
                         // ladder's fourth tier (see BreakRelaxation) - the constraint is given up rather than
                         // acted on pointlessly - and it is what keeps a band too small for `orphans` lines
                         // from walking the box down the document.
-                        if (KeepsFewerLinesThanOrphans(childToken, childBox) && i > start
+                        //
+                        // The first child of a container has nothing above it in there; it moves when a container it begins has.
+                        if (KeepsFewerLinesThanOrphans(childToken, childBox) && (i > start || BreakGoesWithAContainer(childBox))
                             && OrphansAndWidowsMayMoveABreak
                             && HtmlContainer!.MeasureIsSharedBetween(
                                 HtmlContainer.SlotStartingAt(childBox.Location.Y),
