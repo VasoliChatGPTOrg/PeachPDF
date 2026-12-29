@@ -758,6 +758,9 @@ namespace PeachBrackets.Html.Dom
         internal bool IsDetailsContent { get => _rare is null ? default(bool) : _rare.IsDetailsContent; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsDetailsContent = value; } }
         /// <summary>The anonymous box of a base of a <c>ruby</c> element, its first child, and the annotation over it, its second (<c>DomParser.WrapRubyColumns</c>).</summary>
         internal bool IsRubyColumn { get => _rare is null ? default(bool) : _rare.IsRubyColumn; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsRubyColumn = value; } }
+
+        /// <summary>Whether this is the box that holds the <c>legend</c> of a <c>fieldset</c>, over the fieldset's top border (<c>DomParser.SetLegendsIntoBorders</c>).</summary>
+        internal bool IsLegendInBorder { get => _rare is null ? default(bool) : _rare.IsLegendInBorder; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsLegendInBorder = value; } }
         internal bool IsInlineRunWrapper { get => _rare is null ? default(bool) : _rare.IsInlineRunWrapper; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsInlineRunWrapper = value; } }
         /// <summary>A table cell that a <see cref="CssSpacingBox"/> stands in for in each later row it spans, so the fragment walk reaches it more than once.</summary>
         internal bool IsRowSpanningCell { get => _rare is null ? default(bool) : _rare.IsRowSpanningCell; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsRowSpanningCell = value; } }
@@ -8301,7 +8304,7 @@ namespace PeachBrackets.Html.Dom
         /// content), so it is otherwise indistinguishable from the float it holds.
         /// </summary>
         private static CssBox UnwrapSoleFloatChild(CssBox box) =>
-            box.HtmlTag is null && box.Boxes.Count == 1 && box.Boxes[0].IsFloated ? box.Boxes[0] : box;
+            box.HtmlTag is null && !box.DerivedStyle.IsFlowRoot && box.Boxes.Count == 1 && box.Boxes[0].IsFloated ? box.Boxes[0] : box;
 
         // Where the box is in flow, before its own relative offset: what the content that goes around a float lays out against (CSS 2.1 section 9.4.3, relative
         // positioning is visual only), where Location/ActualRight/ActualBottom are where it is drawn. Equal to them for a box that is not relatively positioned.
@@ -12057,7 +12060,7 @@ namespace PeachBrackets.Html.Dom
             // real - a 40pt margin on a `display: none` last child grew a bordered parent from 23pt to
             // 51pt. If no rendered in-flow child exists, there is no child margin or bottom to include.
             var lastNonFloatingBox = Boxes.LastOrDefault(b => IsBlockEndMarginChainMember(b)
-                && !(b.HtmlTag is null && b.Boxes.Count == 1 && b.Boxes[0].IsExcludedFromFlow))
+                && !(b.HtmlTag is null && !b.DerivedStyle.IsFlowRoot && b.Boxes.Count == 1 && b.Boxes[0].IsExcludedFromFlow))
                 ?? Boxes.LastOrDefault(IsBlockEndMarginChainMember);
 
             if (lastNonFloatingBox is null)

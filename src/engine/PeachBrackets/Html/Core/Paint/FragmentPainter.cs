@@ -1101,6 +1101,8 @@ namespace PeachBrackets.Html.Paint
                 // unbroken box, which is far wider than what is visible here.
                 var geometry = BoxDecorationGeometry.For(box, lines[i]);
                 var unsnappedBottom = geometry.DecorationRect.Bottom;
+                var legend = i == 0 ? LegendInBorder(fragment) : null;
+                if (legend is { } inBorder) geometry = BelowMiddleOf(inBorder, box, geometry);
 
                 // Opt-in (PdfGenerateConfig.SnapBoxDecorationsToCssPixels): snapped once here so the
                 // background, border, outline and shadows below all share the same edges, rather than
@@ -1201,6 +1203,7 @@ namespace PeachBrackets.Html.Paint
                 }
 
                 if (geometry.NeedsClip) g.PushClip(geometry.ClipRect);
+                if (legend is { } gap) PushClipAround(g, new Rect(gap.X, Math.Min(gap.Y, rectForBorders.Y), gap.Width, Math.Max(gap.Height, box.ActualBorderTopWidth)));
 
                 // A captioned table's own border is suppressed - its grid decoration box paints the
                 // border instead, at the grid's own rect (CssBox.SuppressOwnBorderPaint, issue #721).
@@ -1218,6 +1221,7 @@ namespace PeachBrackets.Html.Paint
                     }
                 }
 
+                if (legend is not null) g.PopClip();
                 if (geometry.NeedsClip) g.PopClip();
 
                 // Unlike backgrounds and borders, an outline spills outside the rectangle it is

@@ -66,6 +66,7 @@ namespace PeachBrackets.Html.Dom
         internal bool IsInlineRunWrapper;
         internal bool IsDetailsContent;
         internal bool IsRubyColumn;
+        internal bool IsLegendInBorder;
         internal bool IsRowSpanningCell;
         internal bool IsReplacedBlockWrapper;
         internal bool IsInlineBoxSplitByBlock;

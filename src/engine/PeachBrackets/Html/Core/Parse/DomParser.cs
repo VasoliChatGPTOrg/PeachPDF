@@ -333,6 +333,8 @@ namespace PeachBrackets.Html.Parse
 
             CorrectTextBoxes(root);
 
+            SetLegendsIntoBorders(root);
+
             WrapDetailsContents(root);
 
             CorrectReplacedElementBoxes(root);
@@ -2227,6 +2229,7 @@ namespace PeachBrackets.Html.Parse
             SkipHiddenContents(owner);
             WrapRubyColumns(owner);
             CorrectTextBoxes(owner);
+            SetLegendsIntoBorders(owner);
             WrapDetailsContents(owner);
             CorrectReplacedElementBoxes(owner);
             CorrectLineBreaksBlocks(owner);
