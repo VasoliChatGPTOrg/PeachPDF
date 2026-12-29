@@ -240,7 +240,10 @@ namespace PeachBrackets.Html.Dom
                 top = baselineY is { } textBaseline ? textBaseline - ActualFont.Ascent : contentTop;
             }
 
-            var left = owner.ClientLeft - width - ActualMarginRight;
+            // Outside the edge the item's text begins at: the left one, or the right one in an item that runs right to left.
+            var left = owner.Direction.Value == DirectionMode.Rtl
+                ? owner.ClientRight + ActualMarginLeft
+                : owner.ClientLeft - width - ActualMarginRight;
 
             Location = new PaintPoint(left, top);
             Size = new Size(width, height);

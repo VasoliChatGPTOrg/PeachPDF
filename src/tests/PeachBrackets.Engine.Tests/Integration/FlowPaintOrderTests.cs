@@ -36,7 +36,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("<p>one</p><blockquote style='background:#eee;border:1pt solid;margin:0'><p>two</p></blockquote><p>three</p>")]
         [InlineData("<style>p{margin:0;line-height:16pt}</style><p>one</p><div style='background:#eee'><p>two</p></div><p>three</p>")]
         [InlineData("<style>p{margin:0;line-height:8pt}</style><p>one</p><div><p>two</p></div><p>three</p>")]
-        [InlineData("<style>p,ul,li{margin:0;line-height:8pt}</style><p>one</p><ul><li><p>two</p></li></ul><p>three</p>")]
+        [InlineData("<style>p,ul,li{margin:0;padding:0;line-height:8pt}</style><p>one</p><ul><li><p>two</p></li></ul><p>three</p>")]
         [InlineData("<div><p>one</p><div><p>two</p><div><p>three</p></div></div></div><p>four</p>")]
         [InlineData("one<div><p>two</p></div>three")]
         public async Task ContentThatDoesNotOverlap_IsPaintedInDocumentOrder(string body)

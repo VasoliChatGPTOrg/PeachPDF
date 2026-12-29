@@ -183,11 +183,12 @@ namespace PeachBrackets.Html
             hr[color],
             hr[noshade]     { border-style: solid; background-color: currentcolor; }
             ol, ul, dir,
-            menu, dd        { margin-left: 40px }
+            menu            { padding-inline-start: 40px }
+            dd              { margin-inline-start: 40px }
             ol              { list-style-type: decimal }
             ol, ul, dir,
             menu            { counter-reset: list-item }
-            li::marker      { margin-right: 5px }
+            li::marker      { margin-inline-end: 5px }
             /* css-gcpm-3 Appendix B's own default footnote stylesheet. The @page block is what makes
                the footnote counter an ordinary cascaded counter: an author counter-reset on an
                applicable @page replaces this declaration wholesale, which is how counter-reset: none

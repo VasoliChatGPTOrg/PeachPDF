@@ -8643,6 +8643,15 @@ namespace PeachBrackets.Html.Dom
                             }
                         }
 
+                        // A box that holds its words itself (generated content, a list marker) is never entered by a FlowBox call of its own, which is
+                        // what records the lines a box opens and closes on. Without them its horizontal border and padding were left out of the box
+                        // that is painted, and its margins of a line put in display order.
+                        if (!ReferenceEquals(b, box))
+                        {
+                            if (wordIndex == 0) b.FirstHostingLineBox = coordinates.Line;
+                            if (wordIndex == b.Words.Count - 1) b.LastHostingLineBox = coordinates.Line;
+                        }
+
                         coordinates.CurrentX = word.Left + word.FullWidth;
 
                         coordinates.MaxRight = Math.Max(coordinates.MaxRight, word.Right);

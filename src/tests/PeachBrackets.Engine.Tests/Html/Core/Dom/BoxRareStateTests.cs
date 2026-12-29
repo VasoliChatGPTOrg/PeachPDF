@@ -22,7 +22,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             Collect(root);
 
             // The root and the html/body shells carry IsRoot and similar; everything below holds nothing unusual.
-            Assert.All(all.Where(b => b.HtmlTag?.Name is "div" or "p" or "b" or "i" or "ul" or "li"), box => Assert.False(box.HasRareState, box.HtmlTag?.Name));
+            // A list does too: the default sheet indents it at its inline start, a logical property (HTML Standard 15.3.8), and a document has few of them.
+            Assert.All(all.Where(b => b.HtmlTag?.Name is "div" or "p" or "b" or "i" or "li"), box => Assert.False(box.HasRareState, box.HtmlTag?.Name));
         }
 
         [Fact]

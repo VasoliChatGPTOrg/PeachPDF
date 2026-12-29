@@ -159,7 +159,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal void MarkDisplayOrderReversed() => DisplayOrderReversed = true;
 
-        private static bool HasRightToLeftLetter(string text)
+        internal static bool HasRightToLeftLetter(string text)
         {
             foreach (var rune in text.EnumerateRunes())
             {

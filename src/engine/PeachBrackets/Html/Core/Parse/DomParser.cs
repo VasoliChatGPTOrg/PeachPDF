@@ -2493,6 +2493,11 @@ namespace PeachBrackets.Html.Parse
                 // a pre-emptive inherit here would just be immediately discarded and redone.
                 CascadeApplyStyles(valueParser, markerBox, cssData, media, containerSizes);
             }
+            else if (box.DerivedStyle.ActualDisplay != Keywords.ListItem)
+            {
+                // A ::marker selector that matched made one before the display of the box was known (`li { display: inline }`, `.note::marker`): only a list item has a marker.
+                box.Boxes.RemoveAll(static b => b.IsMarkerPseudoElement);
+            }
 
             foreach (var childBox in box.Boxes.ToArray())
             {
