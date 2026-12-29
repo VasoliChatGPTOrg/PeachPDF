@@ -65,9 +65,13 @@ namespace PeachBrackets.Html
         /// <summary>How often a pass was run again to make room for footnotes, over the last layout. Diagnostic; asserted on by tests.</summary>
         internal int FootnotePassReruns { get; private set; }
 
-        /// <summary>Forgets what the layout before decided. The room it kept stays as the first guess of this one.</summary>
+        /// <summary>
+        /// Forgets what the layout before decided, the room it kept included. What a page is filled with depends on the room it is filled with first, so a
+        /// layout that began with the room of another ended elsewhere, and page numbers in the text never settled: each layout moved the pages again.
+        /// </summary>
         private void BeginFootnotePages()
         {
+            FootnoteAreaHeightsBySlot.Clear();
             _footnoteSlotsDecided.Clear();
             _footnoteCallMoves.Clear();
             _footnoteReruns.Clear();
@@ -88,7 +92,7 @@ namespace PeachBrackets.Html
             _footnoteNumbers.Clear();
         }
 
-        /// <summary>Gives the notes that are left pages behind the text, and drops the room an earlier layout kept on pages this one has not decided about.</summary>
+        /// <summary>Gives the notes that are left pages behind the text, and drops the room of pages that a pass was filled again before.</summary>
         private void EndFootnotePages()
         {
             PlaceFootnotesBehindTheText();
