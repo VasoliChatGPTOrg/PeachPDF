@@ -289,6 +289,7 @@
         public const string Large = "large";
         public const string XLarge = "x-large";
         public const string XxLarge = "xx-large";
+        public const string XxxLarge = "xxx-large";
         public const string Larger = "larger";
         public const string Smaller = "smaller";
         public const string And = "and";

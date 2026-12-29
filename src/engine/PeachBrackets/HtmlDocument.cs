@@ -174,6 +174,7 @@ public sealed partial class HtmlDocument : IDisposable
             // Read while the DOM tree is generated, when every text box is cut into words: hyphens: auto and the language-dependent
             // line-break tailorings need the language then, not after loading returns.
             container.DefaultLanguage = string.IsNullOrEmpty(options.DefaultLanguage) ? null : options.DefaultLanguage;
+            container.PaperMedium = options.MediumFontSizePoints is { } medium && medium > 0 && double.IsFinite(medium) ? medium : null;
 
             // Parse-time @page relative units resolve against the page size as it stands during parsing, so the physical sheet goes in first.
             var sheet = SheetOf(options);

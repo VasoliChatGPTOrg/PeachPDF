@@ -49,11 +49,11 @@ namespace PeachBrackets.Engine.Tests.Svg
         }
 
         [Fact]
-        public void Xxx_Large_InAnAttributeOrStyle_Is48()
+        public void Xxx_Large_Is48()
         {
-            // The stylesheet form is not offered: the CSS-OM font-size grammar does not carry xxx-large (as for HTML).
             Assert.Equal(48, FontSizeOf("font-size=\"xxx-large\""), 3);
             Assert.Equal(48, FontSizeOf("style=\"font-size: xxx-large\""), 3);
+            Assert.Equal(48, FontSizeOf("", ".t { font-size: xxx-large }"), 3);
         }
 
         [Fact]

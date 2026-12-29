@@ -1767,13 +1767,13 @@ namespace PeachBrackets.Html.Dom
                 if (Style.Font.FontSize.Value is { IsKeyword: false, IsValue: false })
                 {
                     Owner.FontSize = CssKeywordOrValueParser.FromCssText<FontSizeKeyword, LengthOrCalc>(
-                        DefaultFontResolver.Medium(Owner.IsScreenMedia).ToString(CultureInfo.InvariantCulture) + "pt",
+                        DefaultFontResolver.Medium(Owner.IsScreenMedia, Owner.PaperMedium).ToString(CultureInfo.InvariantCulture) + "pt",
                         Map.FontSizeKeywords, CssValueParser.TryParseLengthOrCalc, FontSizeKeyword.Medium);
                 }
 
                 var st = GetActualFontStyleFlags();
 
-                double parentSize = DefaultFontResolver.Medium(Owner.IsScreenMedia);
+                double parentSize = DefaultFontResolver.Medium(Owner.IsScreenMedia, Owner.PaperMedium);
                 double remSize;
 
                 var parentBox = Owner.ParentCarrier;
@@ -1807,7 +1807,7 @@ namespace PeachBrackets.Html.Dom
                     : null;
                 var fsize = FontSizeResolver.Resolve(Style.Font.FontSize.Value, parentSize, remSize,
                     containerInlinePt, containerBlockPt, viewportWidthPt, viewportHeightPt,
-                    containerWidthPt, containerHeightPt, viewportInlinePt, viewportBlockPt, sizeFonts, Owner.IsScreenMedia);
+                    containerWidthPt, containerHeightPt, viewportInlinePt, viewportBlockPt, sizeFonts, Owner.IsScreenMedia, Owner.PaperMedium);
 
                 _actualFont = Owner.GetCachedFont(Style.Font.FontFamily!, fsize, st, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, ActualFontVariationSettings)
                               ?? Owner.GetCachedFont(DefaultFontResolver.DefaultFont, fsize, st, ActualNumericWeight, ActualStretch, ActualObliqueSkewSinus, ActualFontVariationSettings);

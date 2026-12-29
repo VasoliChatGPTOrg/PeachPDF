@@ -93,6 +93,14 @@ public sealed class HtmlDocumentOptions
     public double FontScale { get; set; } = 1;
 
     /// <summary>
+    /// The size of <c>font-size: medium</c> on paper, in points: what text has when nothing sets it, what <c>rem</c> refers to until the root element says otherwise, and
+    /// the middle of the sizes a browser gives the keywords (<c>x-large</c> is 1.5 and <c>xx-large</c> 2 times as large, and <c>larger</c> is 1.2 times the text around it).
+    /// Null (the default) keeps the paper scale: 11 points, with keywords one to four points larger or smaller. The text of page margin boxes keeps that scale. Ignored
+    /// for a <see cref="MediaType.Screen"/> document, whose medium is 12 points, and when it is not a positive finite number.
+    /// </summary>
+    public double? MediumFontSizePoints { get; set; }
+
+    /// <summary>
     /// How much larger than the sheet the document lays itself out, for a host that then draws every page at <c>1 / PageScale</c> of its size:
     /// 1 (the default) lays out on the sheet as it is, 2 lays out on a sheet twice as wide and as tall (with margins twice as wide) so twice as much fits
     /// across and down, which is how a web browser's print "scale" shrinks content that is too wide. The page size, margins and an <c>@page</c> rule's

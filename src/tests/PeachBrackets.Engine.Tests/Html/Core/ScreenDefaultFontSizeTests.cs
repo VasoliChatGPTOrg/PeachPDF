@@ -15,11 +15,11 @@ namespace PeachBrackets.Engine.Tests.Html.Core
     /// </summary>
     public class ScreenDefaultFontSizeTests
     {
-        private static async Task<double> FontSizePtAsync(string css, MediaType media)
+        private static async Task<double> FontSizePtAsync(string css, MediaType media, double? paperMedium = null)
         {
             var html = $"<!DOCTYPE html><html><head><style>{css}</style></head><body><p id='p'>Hello</p></body></html>";
             var renderContext = new HtmlRenderContext();
-            var container = new HtmlContainerInt(renderContext) { MediaType = media };
+            var container = new HtmlContainerInt(renderContext) { MediaType = media, PaperMedium = paperMedium };
             await container.SetHtml(html, null);
 
             var size = new Size(595, 842);
@@ -61,6 +61,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         [InlineData("large", 18)]
         [InlineData("x-large", 24)]
         [InlineData("xx-large", 32)]
+        [InlineData("xxx-large", 48)]
         public async Task OnScreen_AbsoluteSizeKeywords_FollowTheBrowserScale(string keyword, double px) =>
             Assert.Equal(px * 0.75, await FontSizePtAsync($"p {{ font-size: {keyword} }}", MediaType.Screen), 0.01);
 
@@ -69,6 +70,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core
         [InlineData("small", 9)]
         [InlineData("large", 13)]
         [InlineData("xx-large", 15)]
+        [InlineData("xxx-large", 16)]
         public async Task OnPaper_AbsoluteSizeKeywords_KeepTheirSteps(string keyword, double pt) =>
             Assert.Equal(pt, await FontSizePtAsync($"p {{ font-size: {keyword} }}", MediaType.Print), 0.01);
 
@@ -85,6 +87,23 @@ namespace PeachBrackets.Engine.Tests.Html.Core
             Assert.Equal(13, await FontSizePtAsync("p { font-size: larger }", MediaType.Print), 0.01);
             Assert.Equal(9, await FontSizePtAsync("p { font-size: smaller }", MediaType.Print), 0.01);
         }
+
+        // A host that prints what is read in a browser says how large its medium is on paper; the keywords then have the browsers' proportions to it.
+        [Theory]
+        [InlineData("", 10)]
+        [InlineData("p { font-size: xx-small }", 5.625)]
+        [InlineData("p { font-size: small }", 8.125)]
+        [InlineData("p { font-size: xx-large }", 20)]
+        [InlineData("p { font-size: xxx-large }", 30)]
+        [InlineData("p { font: large serif }", 11.25)]
+        [InlineData("p { font-size: 1.5rem }", 15)]
+        [InlineData("body { font-size: 20pt } p { font-size: larger }", 24)]
+        [InlineData("body { font-size: 24pt } p { font-size: smaller }", 20)]
+        [InlineData("body { font-size: 20pt } p { font-size: medium }", 10)]
+        public async Task OnPaperWithAMedium_TheSizesFollowIt(string css, double pt) => Assert.Equal(pt, await FontSizePtAsync(css, MediaType.Print, 10), 0.01);
+
+        [Fact]
+        public async Task OnScreen_ThePaperMediumDoesNothing() => Assert.Equal(12, await FontSizePtAsync("", MediaType.Screen, 10), 0.01);
 
         [Theory]
         [InlineData("Larger", true, 14.4)]

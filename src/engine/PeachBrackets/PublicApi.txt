@@ -2032,6 +2032,7 @@ PeachBrackets.HtmlDocumentOptions : sealed class
   property Double PageScale { get; set; }
   property Double PageWidthPoints { get; set; }
   property Double? AnimationProgress { get; set; }
+  property Double? MediumFontSizePoints { get; set; }
   property Double? ViewportHeightPoints { get; set; }
   property Func<Canvas> MeasuringCanvasFactory { get; set; }
   property IList<ScriptApi> ScriptApis { get; }

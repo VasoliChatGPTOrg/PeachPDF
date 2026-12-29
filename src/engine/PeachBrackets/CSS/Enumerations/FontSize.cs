@@ -11,6 +11,7 @@ namespace PeachBrackets.Css
         Large,
         Larger,
         Big,
-        Huge
+        Huge,
+        Largest
     }
 }

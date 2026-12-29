@@ -20,29 +20,31 @@ namespace PeachBrackets.Html.Utils
 
         /// <summary>
         /// The size of <c>font-size: medium</c> in points for the medium: 12 pt (16 CSS px, what every browser uses) on screen,
-        /// <see cref="FontSize"/> on paper, where the page, not a browser, sets the type.
+        /// <see cref="FontSize"/> on paper, where the page, not a browser, sets the type, unless the host says what it is there (<paramref name="paperMedium"/>).
         /// </summary>
-        public static double Medium(bool screen) => screen ? ScreenMedium : FontSize;
+        public static double Medium(bool screen, double? paperMedium = null) => screen ? ScreenMedium : paperMedium ?? FontSize;
 
         /// <summary>Medium on screen: 16 px.</summary>
         private const double ScreenMedium = 12;
 
         /// <summary>
         /// The size in points of an absolute-size keyword, given as its step from <c>medium</c> on paper (-4 <c>xx-small</c>, -3 <c>x-small</c>,
-        /// -2 <c>small</c>, 0 <c>medium</c>, 2 <c>large</c>, 3 <c>x-large</c>, 4 <c>xx-large</c>). Screen follows the scale browsers use (CSS Fonts 4
-        /// §2.5, "font-size-prop": 9, 10, 13, 16, 18, 24 and 32 px around a 16 px medium), which is not a fixed step.
+        /// -2 <c>small</c>, 0 <c>medium</c>, 2 <c>large</c>, 3 <c>x-large</c>, 4 <c>xx-large</c>, 5 <c>xxx-large</c>). Screen follows the scale browsers use (CSS Fonts 4
+        /// §2.5, "font-size-prop": 9, 10, 13, 16, 18, 24, 32 and 48 px around a 16 px medium), which is not a fixed step. So does paper around the medium the host
+        /// gives it (<paramref name="paperMedium"/>).
         /// </summary>
-        public static double Keyword(int paperStep, bool screen) => !screen
+        public static double Keyword(int paperStep, bool screen, double? paperMedium = null) => !screen && paperMedium is null
             ? FontSize + paperStep
-            : paperStep switch
+            : Medium(screen, paperMedium) * paperStep switch
             {
-                -4 => 6.75,
-                -3 => 7.5,
-                -2 => 9.75,
-                2 => 13.5,
-                3 => 18,
-                4 => 24,
-                _ => ScreenMedium,
+                -4 => 0.5625,
+                -3 => 0.625,
+                -2 => 0.8125,
+                2 => 1.125,
+                3 => 1.5,
+                4 => 2,
+                5 => 3,
+                _ => 1,
             };
 
         /// <summary>

@@ -490,7 +490,7 @@ namespace PeachBrackets.Html.Dom
         internal string ResolveFontSizeValueComputation(string value)
         {
             FontSizeDeclared = true;
-            var screen = IsScreenMedia;
+            var (screen, paperMedium) = (IsScreenMedia, PaperMedium);
             var trimmed = value.Trim();
             if (CssValueParser.IsCalcFunction(value))
             {
@@ -498,12 +498,12 @@ namespace PeachBrackets.Html.Dom
                 // text, every inheriting descendant would apply the calc() again against its own parent.
                 var calcParent = ParentCarrier;
                 var parentSizePt = calcParent is null
-                    ? DefaultFontResolver.Medium(screen)
+                    ? DefaultFontResolver.Medium(screen, paperMedium)
                     : calcParent.GetEmHeight();
 
                 if (IsParentRelativeOnlyCalc(value))
                 {
-                    var points = FontSizeResolver.Resolve(trimmed, parentSizePt, parentSizePt, fonts: calcParent?.DerivedStyle, screen: screen);
+                    var points = FontSizeResolver.Resolve(trimmed, parentSizePt, parentSizePt, fonts: calcParent?.DerivedStyle, screen: screen, paperMedium: paperMedium);
                     return $"{points.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)}pt";
                 }
 
@@ -512,7 +512,7 @@ namespace PeachBrackets.Html.Dom
                 // that inherits the text has nothing left to measure against its own parent.
                 return ParentRelativeTerm().Replace(trimmed, match =>
                 {
-                    var points = FontSizeResolver.Resolve(match.Value, parentSizePt, parentSizePt, fonts: calcParent?.DerivedStyle, screen: screen);
+                    var points = FontSizeResolver.Resolve(match.Value, parentSizePt, parentSizePt, fonts: calcParent?.DerivedStyle, screen: screen, paperMedium: paperMedium);
                     return $"{points.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)}pt";
                 });
             }
@@ -533,7 +533,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     var parentSizePt = parent.GetEmHeight();
 
-                    var points = FontSizeResolver.Resolve(trimmed, parentSizePt, parentSizePt, fonts: parent.DerivedStyle, screen: screen);
+                    var points = FontSizeResolver.Resolve(trimmed, parentSizePt, parentSizePt, fonts: parent.DerivedStyle, screen: screen, paperMedium: paperMedium);
                     return $"{points.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)}pt";
                 }
             }
@@ -589,6 +589,9 @@ namespace PeachBrackets.Html.Dom
         /// rather than the paper default.
         /// </summary>
         internal bool IsScreenMedia => HtmlContainer?.Continuous == true;
+
+        /// <summary>The size of <c>font-size: medium</c> on paper where the host gives one, see <see cref="HtmlDocumentOptions.MediumFontSizePoints"/>.</summary>
+        internal double? PaperMedium => HtmlContainer?.PaperMedium;
 
         /// <summary>The document's <c>@font-palette-values</c> registry, or null when none/unavailable.</summary>
         internal IReadOnlyDictionary<(string Name, string Family), RegisteredFontPalette>? FontPaletteValuesRegistry

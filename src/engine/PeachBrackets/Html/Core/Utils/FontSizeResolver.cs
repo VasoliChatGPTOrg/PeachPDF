@@ -14,7 +14,7 @@ namespace PeachBrackets.Html.Utils
     /// </summary>
     internal static class FontSizeResolver
     {
-        // CSS Fonts 4 leaves the ratio of `smaller` and `larger` to the user agent; browsers use 1.2 (on paper the engine keeps its fixed 2pt step).
+        // CSS Fonts 4 leaves the ratio of `smaller` and `larger` to the user agent; browsers use 1.2 (on paper the engine keeps its fixed 2pt step unless the host sets the medium).
         private const double ScreenRelativeStep = 1.2;
 
         /// <summary>
@@ -53,24 +53,26 @@ namespace PeachBrackets.Html.Utils
         /// (CSS Values 4 §6.1.1). <c>null</c> takes each unit's spec fallback.</param>
         /// <param name="screen">Whether the document is laid out for a screen, which sizes the absolute-size keywords the way browsers do
         /// (see <see cref="DefaultFontResolver.Keyword"/>).</param>
+        /// <param name="paperMedium">The size of <c>medium</c> on paper where the host gives one: the browsers' scale and ratio then apply there too.</param>
         internal static double Resolve(string fontSizeValue, double parentSize, double remSize,
             double? containerInlineSizePt = null, double? containerBlockSizePt = null,
             double? viewportWidthPt = null, double? viewportHeightPt = null,
             double? containerWidthPt = null, double? containerHeightPt = null,
             double? viewportInlineSizePt = null, double? viewportBlockSizePt = null,
-            IFontMetricSource? fonts = null, bool screen = false)
+            IFontMetricSource? fonts = null, bool screen = false, double? paperMedium = null)
         {
             var fsize = fontSizeValue switch
             {
-                Keywords.Medium => DefaultFontResolver.Keyword(0, screen),
-                Keywords.XxSmall => DefaultFontResolver.Keyword(-4, screen),
-                Keywords.XSmall => DefaultFontResolver.Keyword(-3, screen),
-                Keywords.Small => DefaultFontResolver.Keyword(-2, screen),
-                Keywords.Large => DefaultFontResolver.Keyword(2, screen),
-                Keywords.XLarge => DefaultFontResolver.Keyword(3, screen),
-                Keywords.XxLarge => DefaultFontResolver.Keyword(4, screen),
-                Keywords.Smaller => screen ? parentSize / ScreenRelativeStep : parentSize - 2,
-                Keywords.Larger => screen ? parentSize * ScreenRelativeStep : parentSize + 2,
+                Keywords.Medium => DefaultFontResolver.Keyword(0, screen, paperMedium),
+                Keywords.XxSmall => DefaultFontResolver.Keyword(-4, screen, paperMedium),
+                Keywords.XSmall => DefaultFontResolver.Keyword(-3, screen, paperMedium),
+                Keywords.Small => DefaultFontResolver.Keyword(-2, screen, paperMedium),
+                Keywords.Large => DefaultFontResolver.Keyword(2, screen, paperMedium),
+                Keywords.XLarge => DefaultFontResolver.Keyword(3, screen, paperMedium),
+                Keywords.XxLarge => DefaultFontResolver.Keyword(4, screen, paperMedium),
+                Keywords.XxxLarge => DefaultFontResolver.Keyword(5, screen, paperMedium),
+                Keywords.Smaller => screen || paperMedium is not null ? parentSize / ScreenRelativeStep : parentSize - 2,
+                Keywords.Larger => screen || paperMedium is not null ? parentSize * ScreenRelativeStep : parentSize + 2,
                 _ => CssValueParser.ParseLength(fontSizeValue, parentSize, parentSize, remSize, null, true,
                     containerInlineSizePt, containerBlockSizePt, viewportWidthPt, viewportHeightPt,
                     containerWidthPt, containerHeightPt, viewportInlineSizePt, viewportBlockSizePt, fonts: fonts)
@@ -84,7 +86,7 @@ namespace PeachBrackets.Html.Utils
 
         /// <param name="fontSize">The parsed <c>font-size</c> value. A resolved <see cref="LengthOrCalc"/>
         /// value plays the role the string overload's <c>_</c> switch arm does (a length/<c>calc()</c> to
-        /// parse); a resolved <see cref="FontSizeKeyword"/> plays the role of its 9 explicit keyword arms.
+        /// parse); a resolved <see cref="FontSizeKeyword"/> plays the role of its 10 explicit keyword arms.
         /// By the time this runs, <c>em</c>/<c>ex</c>/<c>ch</c>/<c>%</c>/<c>smaller</c>/<c>larger</c> have
         /// already been eagerly resolved to an absolute point <see cref="Length"/> at cascade time (see
         /// <c>CssBox.ResolveFontSizeValueComputation</c>), so only a <c>calc()</c> (deferred via
@@ -106,12 +108,13 @@ namespace PeachBrackets.Html.Utils
         /// <param name="viewportBlockSizePt">See the string overload's parameter of the same name.</param>
         /// <param name="fonts">See the string overload's parameter of the same name.</param>
         /// <param name="screen">See the string overload's parameter of the same name.</param>
+        /// <param name="paperMedium">See the string overload's parameter of the same name.</param>
         internal static double Resolve(CssKeywordOrValue<FontSizeKeyword, LengthOrCalc> fontSize, double parentSize, double remSize,
             double? containerInlineSizePt = null, double? containerBlockSizePt = null,
             double? viewportWidthPt = null, double? viewportHeightPt = null,
             double? containerWidthPt = null, double? containerHeightPt = null,
             double? viewportInlineSizePt = null, double? viewportBlockSizePt = null,
-            IFontMetricSource? fonts = null, bool screen = false)
+            IFontMetricSource? fonts = null, bool screen = false, double? paperMedium = null)
         {
             double fsize;
             if (fontSize.Value is { } value)
@@ -128,15 +131,16 @@ namespace PeachBrackets.Html.Utils
             {
                 fsize = fontSize.Keyword switch
                 {
-                    FontSizeKeyword.XxSmall => DefaultFontResolver.Keyword(-4, screen),
-                    FontSizeKeyword.XSmall => DefaultFontResolver.Keyword(-3, screen),
-                    FontSizeKeyword.Small => DefaultFontResolver.Keyword(-2, screen),
-                    FontSizeKeyword.Large => DefaultFontResolver.Keyword(2, screen),
-                    FontSizeKeyword.XLarge => DefaultFontResolver.Keyword(3, screen),
-                    FontSizeKeyword.XxLarge => DefaultFontResolver.Keyword(4, screen),
-                    FontSizeKeyword.Smaller => screen ? parentSize / ScreenRelativeStep : parentSize - 2,
-                    FontSizeKeyword.Larger => screen ? parentSize * ScreenRelativeStep : parentSize + 2,
-                    _ => DefaultFontResolver.Keyword(0, screen) // Medium, or unset (unreachable in practice - see CssKeywordOrValue's own doc comment)
+                    FontSizeKeyword.XxSmall => DefaultFontResolver.Keyword(-4, screen, paperMedium),
+                    FontSizeKeyword.XSmall => DefaultFontResolver.Keyword(-3, screen, paperMedium),
+                    FontSizeKeyword.Small => DefaultFontResolver.Keyword(-2, screen, paperMedium),
+                    FontSizeKeyword.Large => DefaultFontResolver.Keyword(2, screen, paperMedium),
+                    FontSizeKeyword.XLarge => DefaultFontResolver.Keyword(3, screen, paperMedium),
+                    FontSizeKeyword.XxLarge => DefaultFontResolver.Keyword(4, screen, paperMedium),
+                    FontSizeKeyword.XxxLarge => DefaultFontResolver.Keyword(5, screen, paperMedium),
+                    FontSizeKeyword.Smaller => screen || paperMedium is not null ? parentSize / ScreenRelativeStep : parentSize - 2,
+                    FontSizeKeyword.Larger => screen || paperMedium is not null ? parentSize * ScreenRelativeStep : parentSize + 2,
+                    _ => DefaultFontResolver.Keyword(0, screen, paperMedium) // Medium, or unset (unreachable in practice - see CssKeywordOrValue's own doc comment)
                 };
             }
 

@@ -125,6 +125,8 @@ namespace PeachBrackets.Css
                     return new Length(1.5f, Length.Unit.Em);
                 case FontSize.Huge: //2em
                     return new Length(2f, Length.Unit.Em);
+                case FontSize.Largest: //3em
+                    return new Length(3f, Length.Unit.Em);
                 case FontSize.Large: //1.2em
                     return new Length(1.2f, Length.Unit.Em);
                 case FontSize.Larger: //*120%

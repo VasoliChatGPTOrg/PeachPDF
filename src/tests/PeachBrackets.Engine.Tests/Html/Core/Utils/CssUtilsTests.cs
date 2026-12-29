@@ -1034,7 +1034,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
         [InlineData("column-span", "sometimes", "all")]
         [InlineData("flex-grow", "-1", "2")]
         [InlineData("flex-shrink", "-1", "2")]
-        [InlineData("font-size", "xxx-large", "large")]
+        [InlineData("font-size", "xxxx-large", "large")]
         [InlineData("line-height", "auto", "1.5")]
         [InlineData("tab-size", "-1", "4")]
         [InlineData("tab-size", "-1px", "4")]

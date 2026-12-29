@@ -587,6 +587,7 @@ namespace PeachBrackets.Css
                 {Keywords.Large, FontSizeKeyword.Large},
                 {Keywords.XLarge, FontSizeKeyword.XLarge},
                 {Keywords.XxLarge, FontSizeKeyword.XxLarge},
+                {Keywords.XxxLarge, FontSizeKeyword.XxxLarge},
                 {Keywords.Smaller, FontSizeKeyword.Smaller},
                 {Keywords.Larger, FontSizeKeyword.Larger}
             }.Freeze();
@@ -801,6 +802,7 @@ namespace PeachBrackets.Css
                 {Keywords.Large, FontSize.Large},
                 {Keywords.XLarge, FontSize.Big},
                 {Keywords.XxLarge, FontSize.Huge},
+                {Keywords.XxxLarge, FontSize.Largest},
                 {Keywords.Larger, FontSize.Larger},
                 {Keywords.Smaller, FontSize.Smaller}
             }.Freeze();

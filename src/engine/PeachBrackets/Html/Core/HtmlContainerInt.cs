@@ -1491,6 +1491,9 @@ namespace PeachBrackets.Html
         /// </summary>
         internal bool Continuous => MediaType == MediaType.Screen;
 
+        /// <summary>The size of <c>font-size: medium</c> on paper where the host gives one, see <see cref="HtmlDocumentOptions.MediumFontSizePoints"/>.</summary>
+        internal double? PaperMedium { get; set; }
+
         /// <summary>Whether the document is a declarative page (made by the builders in <c>PeachBrackets.Building</c>, not parsed from markup).</summary>
         internal bool IsDeclarativePage { get; private set; }
 
