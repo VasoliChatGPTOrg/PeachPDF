@@ -104,14 +104,13 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             // Only the page-level clip widens: the ancestor's own clip is pushed after it and still applies,
             // so a marker hanging out of an overflow:hidden box is cut by that box, not shown in the margin.
-            var (g, _) = await PaintAsync(
-                "<div style='overflow:hidden'><ol style='margin:0;padding:0'><li>a</li></ol></div>");
+            static string List(string overflow) => $"<div style='overflow:{overflow}'><ol style='margin:0;padding:0'><li>a</li></ol></div>";
+            var (g, _) = await PaintAsync(List("hidden"));
+            var (shown, _) = await PaintAsync(List("visible"));
 
-            var pushes = g.Log.OfType<TestRecordingGraphics.PushClipCall>().Select(c => c.Rect).ToList();
-            var call = Assert.Single(g.DrawStringCalls, c => c.Text.Trim() == "1.");
-
-            // A clip narrower than the page clip was pushed for the div, and it starts right of the marker.
-            Assert.Contains(pushes.Skip(1), r => r.Left > call.PaintPoint.X);
+            // A word that the clip leaves nothing of is not drawn at all, as in any other text.
+            Assert.DoesNotContain(g.DrawStringCalls, c => c.Text.Trim() == "1.");
+            Assert.Single(shown.DrawStringCalls, c => c.Text.Trim() == "1.");
         }
 
         [Fact]

@@ -111,7 +111,69 @@ namespace PeachBrackets.Html.Dom
                 var visualText = ResolveBidiText(text, marginRule.Style, pageStyle, out var logicalText);
                 var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
                 var rectPx = new Rect(rect.X * pixelsPerPoint, rect.Y * pixelsPerPoint, rect.Width * pixelsPerPoint, rect.Height * pixelsPerPoint);
-                canvas.DrawStringInRect(visualText, font, color, rectPx, horizontal, vertical, logicalText);
+                var runs = FontRunsOf(visualText, font, marginRule.Style, pageStyle, renderContext);
+
+                if (runs.Count > 1)
+                    DrawRuns(canvas, visualText, logicalText, runs, font, color, rectPx, horizontal, vertical);
+                else
+                    canvas.DrawStringInRect(visualText, runs.Count == 1 ? runs[0].Font : font, color, rectPx, horizontal, vertical, logicalText);
+            }
+        }
+
+        /// <summary>
+        /// Splits <paramref name="text"/> into parts that one font each can draw, as text in the page is split: a character that the margin box's own font does not have, or that
+        /// an <c>@font-face</c> declares for a <c>unicode-range</c>, comes from the next family of the list, or from any other font that has it.
+        /// </summary>
+        internal static List<(int Start, int Length, Font Font)> FontRunsOf(
+            string text, Font font, StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
+        {
+            var (familyList, pixelSize, fontStyle) = ResolveFontRequest(style, pageStyle, renderContext);
+            var hasRanges = FontFamilyList.Parse(familyList).Any(family => renderContext.FamilyHasExplicitUnicodeRanges(family.Name));
+            var runs = new List<(int Start, int Length, Font Font)>();
+
+            for (var index = 0; index < text.Length;)
+            {
+                var length = CombiningSequences.LengthAt(text, index);
+                var sequence = text.AsSpan(index, length);
+                var used = font;
+
+                if (DefaultIgnorables.Contains(Rune.GetRuneAt(text, index).Value))
+                    used = runs.Count > 0 ? runs[^1].Font : font;
+                else if (hasRanges || !CombiningSequences.IsSupported(sequence, font.HasGlyph))
+                    used = FontFamilyResolver.Resolve(renderContext, familyList, pixelSize, fontStyle, sequence.ToString()) ?? font;
+
+                if (runs.Count > 0 && (ReferenceEquals(runs[^1].Font, used) || Equals(runs[^1].Font.FaceKey, used.FaceKey)))
+                    runs[^1] = runs[^1] with { Length = runs[^1].Length + length };
+                else
+                    runs.Add((index, length, used));
+
+                index += length;
+            }
+
+            return runs;
+        }
+
+        /// <summary>Draws the parts of a line one after another on the baseline of <paramref name="font"/>, whose height the line has.</summary>
+        private static void DrawRuns(
+            Canvas canvas, string text, string? logicalText, List<(int Start, int Length, Font Font)> runs, Font font, PaintColor color, Rect rect,
+            BoxAlignment horizontal, BoxAlignment vertical)
+        {
+            var sizes = runs.ConvertAll(run => canvas.MeasureString(text.Substring(run.Start, run.Length), run.Font));
+            // A font states its height and ascent once something was measured with it.
+            canvas.MeasureString(text, font);
+
+            var spare = rect.Width - sizes.Sum(static size => size.Width);
+            var x = rect.X + (horizontal switch { BoxAlignment.Center => spare / 2, BoxAlignment.End => spare, _ => 0 });
+            var below = rect.Height - font.Height;
+            var baseline = rect.Y + (vertical switch { BoxAlignment.Center => below / 2, BoxAlignment.End => below, _ => 0 }) + font.TextBaselineOffset;
+
+            for (var i = 0; i < runs.Count; i++)
+            {
+                var run = runs[i];
+                canvas.DrawString(
+                    text.Substring(run.Start, run.Length), run.Font, color, new PaintPoint(x, baseline - run.Font.TextBaselineOffset), sizes[i], 0, null, null,
+                    logicalText?.Substring(run.Start, run.Length));
+                x += sizes[i].Width;
             }
         }
 
@@ -995,7 +1057,8 @@ namespace PeachBrackets.Html.Dom
             DomParser.ParseLengthToPdfPoints(sizeStr)
             ?? FontSizeResolver.Resolve(sizeStr, DefaultFontResolver.FontSize, DefaultFontResolver.FontSize);
 
-        internal static Font BuildFont(StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
+        private static (string FamilyList, double PixelSize, PaintFontStyle Style) ResolveFontRequest(
+            StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
         {
             var familyList = FirstNonEmpty(style.FontFamily, pageStyle?.FontFamily) ?? DefaultFontResolver.DefaultFont;
             var weightStr = FirstNonEmpty(style.FontWeight, pageStyle?.FontWeight);
@@ -1022,7 +1085,12 @@ namespace PeachBrackets.Html.Dom
             // PixelsPerPoint (normally 1.0, but not under ShrinkToFit/ScaleToPageSize or non-72
             // PixelsPerInch).
             var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
-            var pixelSize = sizePt * pixelsPerPoint;
+            return (familyList, sizePt * pixelsPerPoint, fontStyle);
+        }
+
+        internal static Font BuildFont(StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
+        {
+            var (familyList, pixelSize, fontStyle) = ResolveFontRequest(style, pageStyle, renderContext);
             var resolvedFont = FontFamilyResolver.Resolve(renderContext, familyList, pixelSize, fontStyle)
                                 ?? FontFamilyResolver.Resolve(renderContext, DefaultFontResolver.DefaultFont, pixelSize, fontStyle);
 

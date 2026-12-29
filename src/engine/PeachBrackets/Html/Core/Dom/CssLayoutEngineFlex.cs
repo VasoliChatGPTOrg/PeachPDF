@@ -218,10 +218,12 @@ namespace PeachBrackets.Html.Dom
             // definite from the definite height (its inline size) - the width-side counterpart of the height fallback
             // below, and so also what makes a column's main size definite, since its main axis is physical X there. An
             // explicit width wins; so does nothing for a horizontal container, whose stretch-fit width beats the ratio.
-            if (CssLayoutEngine.TryGetVerticalAspectRatioWidth(_flexBox, out var ratioWidth))
-            {
-                containerWidth = ratioWidth;
-            }
+            var hasRatioWidth = CssLayoutEngine.TryGetVerticalAspectRatioWidth(_flexBox, out var ratioWidth);
+            if (hasRatioWidth) containerWidth = ratioWidth;
+
+            // The width of a container in vertical text is its block size: an auto one is that of its content, as an auto height is in horizontal text.
+            var widthIsThatOfContent = _flexBox.WritingMode.Value.IsVertical() && !hasRatioWidth && !CssValueParser.IsValidLength(_flexBox.Width)
+                && !(_flexBox.Position.Value is PositionMode.Absolute or PositionMode.Fixed && _flexBox.Left.Value.IsValue && _flexBox.Right.Value.IsValue);
 
             _flexBox.ActualRight = _flexBox.Location.X + containerWidth + _flexBox.ActualBoxSizeIncludedWidth;
             _flexBox.ActualBottom = _flexBox.Location.Y;
@@ -261,7 +263,7 @@ namespace PeachBrackets.Html.Dom
             // Container cross-axis size (0 when auto/unknown until content lays out)
             double containerCrossSize = _mainAxisIsPhysicalX
                 ? (hasDefiniteHeight ? _flexBox.ClientBottom - _flexBox.ClientTop : 0)
-                : _flexBox.ClientRight - _flexBox.ClientLeft;
+                : widthIsThatOfContent ? 0 : _flexBox.ClientRight - _flexBox.ClientLeft;
 
             // Whether the main axis has indefinite size (auto height, with main landing on physical Y = no
             // grow/shrink). A main axis on physical X never is: GetBoxWidth above always resolves Width
@@ -437,7 +439,7 @@ namespace PeachBrackets.Html.Dom
                 double totalCross = lines.Sum(l => l.CrossSize);
                 double crossFree = Math.Max(0, containerCrossSize - totalCross - totalCrossGap);
                 // A main-axis-physical-Y container's cross axis is physical X, which is resolved before any of this.
-                DistributeCrossSpace(lines, crossFree, crossGap, containerCrossSize, !_mainAxisIsPhysicalX || hasDefiniteHeight);
+                DistributeCrossSpace(lines, crossFree, crossGap, containerCrossSize, _mainAxisIsPhysicalX ? hasDefiniteHeight : !widthIsThatOfContent);
 
                 // Phase 7: justify-content — main-axis positions
                 foreach (var line in lines)
@@ -473,9 +475,17 @@ namespace PeachBrackets.Html.Dom
                     // nothing about it: a container with a `width` has been sized already, and sizing it again
                     // from where its lines happen to end would *discard* that width wherever the lines do not
                     // reach the far edge — which is anywhere align-content has free space to distribute.
-                    else if (!CssValueParser.IsValidLength(_flexBox.Width))
+                    else if (!widthIsThatOfContent && !CssValueParser.IsValidLength(_flexBox.Width))
                         _flexBox.ActualRight = _flexBox.ClientLeft + maxCrossEnd
                             + _flexBox.ActualPaddingRight + _flexBox.ActualBorderRightWidth;
+                }
+
+                if (widthIsThatOfContent)
+                {
+                    var blockSize = _mainAxisIsPhysicalX
+                        ? lines.Max(static line => line.Items.Max(static item => item.MainOffset + item.FinalMainSize + item.MarginAfter))
+                        : maxCrossEnd;
+                    CssLayoutEngine.ShrinkAutoWidthTo(_flexBox, WritingModeFrame.For(_flexBox), blockSize);
                 }
 
                 // Phase 9b: the break points between lines are real ones now that the items sit where they

@@ -51,17 +51,19 @@ namespace PeachBrackets.Engine.Tests.Integration
 
         [Theory]
         [InlineData("decimal", ".|1")]
-        [InlineData("hebrew", "א.")]
-        [InlineData("'(a) '", " (|a|)")]
-        // One call for each run of a direction, from left to right; the letters of a run that is right to left are turned round when they are shaped.
+        [InlineData("hebrew", ".|א")]
+        [InlineData("'(a) '", "(|a|)")]
+        [InlineData("'אב גד '", "גד|אב")]
+        // The words of the marker as they stand, from left to right (UAX #9 L2): a letter that the font does not have is a word of its own, in the font that has it.
         public async Task TheTextOfTheMarker_IsDrawnInDisplayOrder(string style, string pieces)
         {
             var (_, container) = await LayoutPageAsync("<ol dir='rtl'><li>שלום</li></ol>", "ol{list-style-type:" + style + "}");
             var g = new TestRecordingGraphics();
             new FragmentPainter(container).Paint(g, container.FragmentTree!.Fragmentainers[0]);
 
-            var drawn = g.Log.OfType<TestRecordingGraphics.DrawStringCall>().Where(call => !call.Text.Contains('ש')).Select(call => call.Text);
-            Assert.Equal(pieces.Split('|'), drawn);
+            var drawn = g.Log.OfType<TestRecordingGraphics.DrawStringCall>().Where(call => !call.Text.Contains('ש')).OrderBy(call => call.PaintPoint.X).ToList();
+            Assert.Equal(pieces.Split('|'), drawn.Select(call => call.Text));
+            Assert.All(drawn.Zip(drawn.Skip(1)), pair => Assert.True(pair.First.PaintPoint.X + pair.First.Size.Width <= pair.Second.PaintPoint.X + 0.01, "the words overlap"));
         }
 
         [Theory]

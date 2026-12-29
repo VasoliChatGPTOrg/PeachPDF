@@ -1393,6 +1393,7 @@ namespace PeachBrackets.Html.Parse
 
             // 3. UA normal (no cascade layers in the UA sheet, so revert-layer target == revert target)
             AssignCssBlocks(valueParser, box, uaRules, importantPass: false, null, null, null, null, pendingVarProperties);
+            if (box.WritingMode.Value != WritingMode.HorizontalTb && uaRules.Count > 0) box.TurnDefaultMargins();
             // A keyframe's `revert` rolls back to this same UA-level state (the animation origin counts as author
             // origin for revert, CSS Cascade 5 §7.3.4), so it asks for the snapshot too.
             var needsUaSnapshot = authorUsesRevert || box.HtmlContainer?.KeyframesUseRevert == true;
@@ -2387,8 +2388,8 @@ namespace PeachBrackets.Html.Parse
                     if (child is CssBoxMarker || child.IsBeforePseudoElement || child.IsAfterPseudoElement)
                     {
                         CssContentEngine.ApplyContent(child);
-                        CssBidiParagraphResolver.ResolveOwnTextAsParagraph(child);
                         if (child is CssBoxMarker marker) marker.ResolveDefaultContent();
+                        CssBidiParagraphResolver.ResolveOwnTextAsParagraph(child);
                         if (!string.IsNullOrEmpty(child.Text)) child.ParseToWords();
                     }
 
@@ -4304,17 +4305,17 @@ namespace PeachBrackets.Html.Parse
 
                 CssContentEngine.ApplyContent(childBox);
 
+                if (childBox is CssBoxMarker markerBox)
+                {
+                    markerBox.ResolveDefaultContent();
+                }
+
                 // CssBidiParagraphResolver.AssignBidiLevels's own whole-tree walk (CascadeApplyStyles's
                 // later, dedicated pass) runs before this method - childBox's generated content (a
                 // ::before/::after/::marker box) exists by then but is still textless, so that walk
                 // can't assign it real bidi levels. Now that ApplyContent just gave it real text,
                 // resolve it (see that method's own remarks) before ParseToWords runs on it below.
                 CssBidiParagraphResolver.ResolveOwnTextAsParagraph(childBox);
-
-                if (childBox is CssBoxMarker markerBox)
-                {
-                    markerBox.ResolveDefaultContent();
-                }
 
                 // Per CSS2.1 §12.1/CSS Content Level 3, "normal" computes to "none" for ::before/::after
                 // specifically - no box is generated at all, not merely an empty one. Without this, a
@@ -4818,16 +4819,12 @@ namespace PeachBrackets.Html.Parse
             // Nor does one holding a float inside a table cell: a float that spans the page, or is wider than a column,
             // leaves the lines after it past the page foot or past the cell, and the words there are lost. That keeps the
             // inline flow it had until the columns engine places them (see the accepted gap).
-            // Nor under a vertical
-            // writing mode: measured on a 225pt x 90pt `vertical-rl; column-count: 2` box holding one run
-            // of text, CreateVerticalLineBoxes keeps the content inside the box (72pt x 58pt), while the
-            // columns engine stacks it into a single 511pt run that leaves the box entirely.
+            // The columns of a vertical box are cut from its blocks too (CssBox.TryLayoutVerticalColumnsAsync), and state what each of them holds by those blocks.
             var wrapsInlineRunForColumns =
                 box.EstablishesMultiColumnContext
                 && box.Boxes.Count > 0
                 && DomUtils.ContainsInlinesOnly(box)
                 && box.Boxes.Any(b => !b.IsFloated && !b.IsAbsolutelyPositioned && JoinsTheInlineRun(b))
-                && !box.WritingMode.Value.IsVertical()
                 && !(box.Boxes.Any(b => b.IsFloated) && IsInsideTableCell(box));
 
             // A flex or grid container establishes no inline formatting context, so CSS 2.1 §9.2.1.1's

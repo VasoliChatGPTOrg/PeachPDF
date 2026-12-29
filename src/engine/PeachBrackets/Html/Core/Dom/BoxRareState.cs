@@ -83,7 +83,10 @@ namespace PeachBrackets.Html.Dom
         internal double? NaturalRowAxisExtentCarry;
         internal List<(double X, double Top, double Bottom)>? ColumnRuleSegments;
         internal List<(double Y, double Left, double Right)>? BlockAxisColumnRuleSegments;
+        internal VerticalColumnFlow.UncutColumns? ColumnsToCut;
+        internal int VerticalColumnCount;
         internal double? StripInlineExtent;
+        internal double? VerticalInlineRoom;
         internal double? ColumnsFullInlineExtent;
         internal double? AlgorithmicDefiniteHeight;
         internal ShadowRootInfo? ShadowRoot;

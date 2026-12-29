@@ -295,7 +295,9 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var (root, _) = await LayoutHarness.LayoutAsync(html, configureRenderContext: Register);
             var mc = P(root, "mc");
-            var tops = LineTops(mc).Distinct().OrderBy(t => t).ToList();
+
+            // The text stands in an anonymous block of the container, as that of a horizontal one does (CSS 2.1 section 9.2.1.1).
+            var tops = mc.Boxes.Prepend(mc).SelectMany(LineTops).Distinct().OrderBy(t => t).ToList();
 
             Assert.Equal(2, tops.Count);
             Assert.Equal(20, tops[0], 1);

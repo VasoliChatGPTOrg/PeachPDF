@@ -163,6 +163,21 @@ namespace PeachBrackets.Html.Fragments
         /// </summary>
         internal static BoxGeometrySnapshot CreateEmpty() => new();
 
+        internal BoxGeometrySnapshot Copy()
+        {
+            var copy = new BoxGeometrySnapshot { _translationRoot = _translationRoot };
+
+            foreach (var (box, geometry) in _geometry)
+            {
+                var stated = copy.Add(box, geometry.Location, geometry.ActualRight, geometry.ActualBottom);
+                stated.IsStatedPerFragmentainer = geometry.IsStatedPerFragmentainer;
+                stated.WordOrigins.AddRange(geometry.WordOrigins);
+                foreach (var (line, rect) in geometry.Rectangles) stated.Rectangles[line] = rect;
+            }
+
+            return copy;
+        }
+
         /// <summary>States <paramref name="box"/>'s geometry in this fragmentainer.</summary>
         internal BoxGeometry Add(CssBox box, PaintPoint location, double right, double bottom)
         {

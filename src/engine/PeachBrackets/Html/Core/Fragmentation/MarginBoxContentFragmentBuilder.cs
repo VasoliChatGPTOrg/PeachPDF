@@ -38,8 +38,24 @@ namespace PeachBrackets.Html.Fragmentation
         /// <param name="originY">what is subtracted to place the part on its page</param>
         internal static BoxFragment? Build(CssBox box, double from, double to, double originY) => BuildPart(box, clip: null, new Part(from, to, originY));
 
+        /// <summary>
+        /// The fragment of what a note beside vertical text has on one page, whose lines and boxes were moved there: the ones from <paramref name="top"/> to
+        /// <paramref name="bottom"/>. Null when none of it is there.
+        /// </summary>
+        /// <param name="box">the body</param>
+        /// <param name="top">where the page begins</param>
+        /// <param name="bottom">where the next one does</param>
+        /// <param name="originY">what is subtracted to place the part on its page</param>
+        /// <param name="inPieces">the boxes that have lines on more than one page</param>
+        internal static BoxFragment? BuildPage(CssBox box, double top, double bottom, double originY, IReadOnlySet<CssBox> inPieces) =>
+            BuildPart(box, clip: null, new Part(top, bottom, originY, inPieces));
+
         /// <summary>A part of a subtree, cut between two lines, and where it is shown.</summary>
-        private readonly record struct Part(double From, double To, double OriginY)
+        /// <param name="From">where it begins</param>
+        /// <param name="To">where it ends</param>
+        /// <param name="OriginY">what is subtracted to place it on its page</param>
+        /// <param name="InPieces">for a part that is what stands on a page, the boxes that are on other pages too</param>
+        private readonly record struct Part(double From, double To, double OriginY, IReadOnlySet<CssBox>? InPieces = null)
         {
             private const double Tolerance = 0.25;
 
@@ -51,7 +67,7 @@ namespace PeachBrackets.Html.Fragmentation
 
         private static BoxFragment? BuildPart(CssBox box, ClipSource? clip, Part part)
         {
-            if (FootnoteStack.StaysWhole(box) && !box.IsInline)
+            if (!box.IsInline && (part.InPieces is { } inPieces ? !inPieces.Contains(box) : FootnoteStack.StaysWhole(box)))
             {
                 if (!part.Holds(box.Location.Y)) return null;
 
@@ -60,7 +76,7 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             var whole = double.IsInfinity(part.From);
-            var words = box.Words.Where(w => whole || part.Holds(w.Line?.LineTop ?? w.Top)).Select(w => new TextFragment(part.Local(w.Rectangle), w)).ToList();
+            var words = box.Words.Where(w => whole || part.Holds(part.InPieces is null ? w.Line?.LineTop ?? w.Top : w.Top)).Select(w => new TextFragment(part.Local(w.Rectangle), w)).ToList();
             var forChildren = box.Boxes.Count > 0 && DomUtils.ClipsItsOverflow(box) ? ClipSource.Of(box) : clip;
             var ownClip = forChildren is not null && !ReferenceEquals(forChildren, clip);
             var children = box.Boxes
@@ -74,14 +90,15 @@ namespace PeachBrackets.Html.Fragmentation
 
             if (box.RectangleCount > 0)
             {
-                lines = [.. box.Rectangles.Where(kv => whole || part.Holds(kv.Key.LineTop)).Select(kv =>
+                lines = [.. box.Rectangles.Where(kv => whole || part.Holds(part.InPieces is null ? kv.Key.LineTop : kv.Value.Top)).Select(kv =>
                 {
                     var rect = part.Local(kv.Value);
                     return new LineFragment(rect, kv.Key, new SliceGeometry(rect, rect, true, true));
                 })];
             }
-            else if (box.IsInline && box.Bounds is { Width: 0, Height: 0 })
+            else if (box.IsInline && box.Bounds is { Width: 0, Height: 0 } || !whole && part.InPieces is not null)
             {
+                // The box of a note beside vertical text has the place of its last piece: the others have no border and background.
                 lines = [];
             }
             else

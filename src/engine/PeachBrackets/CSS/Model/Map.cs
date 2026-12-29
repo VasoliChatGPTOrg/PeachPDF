@@ -42,6 +42,7 @@ namespace PeachBrackets.Css
                 {Keywords.Uppercase, TextTransform.Uppercase},
                 {Keywords.Lowercase, TextTransform.Lowercase},
                 {Keywords.FullWidth, TextTransform.FullWidth},
+                {Keywords.EpubFullWidth, TextTransform.FullWidth},
                 {Keywords.FullSizeKana, TextTransform.FullSizeKana},
                 {Keywords.MathAuto, TextTransform.MathAuto}
             }.Freeze();

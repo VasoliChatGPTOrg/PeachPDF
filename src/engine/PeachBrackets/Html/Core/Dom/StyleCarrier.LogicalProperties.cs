@@ -92,6 +92,34 @@ namespace PeachBrackets.Html.Dom
             || CornerStartStartShape is not null || CornerStartEndShape is not null || CornerEndStartShape is not null || CornerEndEndShape is not null
             || BorderStartStartRadius is not null || BorderStartEndRadius is not null || BorderEndStartRadius is not null || BorderEndEndRadius is not null;
 
+        /// <summary>
+        /// Puts the margins the user-agent sheet has just given an element in vertical text on the sides the standard names: its <c>margin-block</c> and <c>margin-inline</c>
+        /// are written there as top/bottom and left/right, which is what they are in horizontal text (see <c>CssDefaults</c>). Called before any other declaration is
+        /// applied, so it is the writing mode the element inherits that counts, and what an author states for a side replaces what stands there.
+        /// </summary>
+        internal void TurnDefaultMargins()
+        {
+            // The margins of these are physical in the standard as well.
+            if (ElementTag is not { } tag || tag.Name.Equals("input", StringComparison.OrdinalIgnoreCase) || tag.Name.Equals("img", StringComparison.OrdinalIgnoreCase)) return;
+
+            var (blockStart, blockEnd, inlineStart, inlineEnd) = (MarginTop, MarginBottom, MarginLeft, MarginRight);
+            Set(LogicalPropertyResolver.BlockStart(WritingMode.Value), blockStart);
+            Set(LogicalPropertyResolver.BlockEnd(WritingMode.Value), blockEnd);
+            Set(LogicalPropertyResolver.InlineStart(WritingMode.Value, Direction.Value), inlineStart);
+            Set(LogicalPropertyResolver.InlineEnd(WritingMode.Value, Direction.Value), inlineEnd);
+
+            void Set(PhysicalSide side, CssProperty<CssKeywordOrValue<AutoKeyword, LengthOrCalc>> margin)
+            {
+                switch (side)
+                {
+                    case PhysicalSide.Top: MarginTop = margin; break;
+                    case PhysicalSide.Right: MarginRight = margin; break;
+                    case PhysicalSide.Bottom: MarginBottom = margin; break;
+                    default: MarginLeft = margin; break;
+                }
+            }
+        }
+
         internal void ResolveLogicalProperties()
         {
             if (InlineSize is null && BlockSize is null && MinInlineSize is null && MinBlockSize is null && MaxInlineSize is null && MaxBlockSize is null

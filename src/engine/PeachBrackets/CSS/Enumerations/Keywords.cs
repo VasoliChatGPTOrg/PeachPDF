@@ -136,6 +136,7 @@
         public const string Uppercase = "uppercase";
         public const string Lowercase = "lowercase";
         public const string FullWidth = "full-width";
+        public const string EpubFullWidth = "-epub-fullwidth";
         public const string FullSizeKana = "full-size-kana";
         public const string MathAuto = "math-auto";
         public const string Baseline = "baseline";

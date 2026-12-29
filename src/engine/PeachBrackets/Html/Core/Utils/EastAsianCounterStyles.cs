@@ -61,8 +61,22 @@ namespace PeachBrackets.Html.Utils
         /// <summary>Whether <paramref name="style"/> names one of the ten styles.</summary>
         internal static bool IsEastAsianCounterStyle(string style) => Styles.ContainsKey(style);
 
-        /// <summary>The suffix the style puts after a list marker (section 7.1: 、 for Chinese and Japanese, a comma and space for Korean), or null for another style.</summary>
-        internal static string? SuffixOf(string style) => Styles.TryGetValue(style, out var s) ? s.Suffix : null;
+        /// <summary>
+        /// The suffix the style puts after a list marker: 、 for Chinese and Japanese, a comma and space for Korean (section 7.1), 、 for the shorter Japanese and Chinese styles
+        /// (sections 6.1 to 6.3) and a slash and space for Ethiopic (section 7.2), or null for a style with a full stop.
+        /// </summary>
+        internal static string? SuffixOf(string style)
+        {
+            if (Styles.TryGetValue(style, out var s)) return s.Suffix;
+
+            return style.ToLowerInvariant() switch
+            {
+                Keywords.CjkDecimal or Keywords.CjkEarthlyBranch or Keywords.CjkHeavenlyStem
+                    or Keywords.Hiragana or Keywords.HiraganaIroha or Keywords.Katakana or Keywords.KatakanaIroha => "、",
+                Keywords.EthiopicNumeric => "/ ",
+                _ => null
+            };
+        }
 
         /// <summary>
         /// The counter <paramref name="number"/> written in <paramref name="style"/>, or null when the style is not one of the ten or the

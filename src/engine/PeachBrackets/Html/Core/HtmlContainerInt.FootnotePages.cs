@@ -91,6 +91,8 @@ namespace PeachBrackets.Html
             _slotsLeftToFootnotes.Clear();
             _topsOfContinuedBoxes.Clear();
             _floatsOverPages.Clear();
+            _verticalFootnotesBySlot.Clear();
+            _flowsWithNotesBesideTheText.Clear();
             _footnotesSettled = 0;
             _footnotesSettledBefore = 0;
             FootnotePassReruns = 0;
@@ -486,7 +488,7 @@ namespace PeachBrackets.Html
         /// </summary>
         private PlacedFootnoteCall? PlacedCallOf(CssBoxFootnoteCall call)
         {
-            if (call.Words.Count == 0 && call.RectangleCount == 0) return null;
+            if (call.Words.Count == 0 && call.RectangleCount == 0 || HasItsNoteBesideTheText(call)) return null;
             if (FootnotePolicyContainingBlockOf(call).AwaitsThisLayout || IsLeftForTheNextPage(call)) return null;
 
             CssLineBox? line = null;

@@ -147,6 +147,26 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// A second showing of the same header or footer, which stands (<paramref name="dx"/>, <paramref name="dy"/>) from this one with its own geometry and lines.
+        /// </summary>
+        internal CssProxyBox ShowAgain(double dx, double dy)
+        {
+            var again = new CssProxyBox(ParentBox, _sourceBox, SourceIndex)
+            {
+                Location = Location,
+                Size = Size,
+                _snapshot = _snapshot?.Copy()
+            };
+
+            if (_sourceBox.CollapsedBorderSegments is { } segments)
+                segments.AddRange(segments.FindAll(segment => ReferenceEquals(segment.ShownBy, this)).ConvertAll(segment => segment with { ShownBy = again }));
+
+            again.OffsetLeft(dx);
+            again.OffsetTop(dy);
+            return again;
+        }
+
+        /// <summary>
         /// Moves the captured <see cref="SourceGeometry"/> along with this proxy. Without this, a mover
         /// that translates a subtree containing this proxy after it has already laid out (a flex item's
         /// final placement, a column re-banding pass, table row placement) would move the proxy's own
@@ -155,6 +175,15 @@ namespace PeachBrackets.Html.Dom
         /// repeated header/footer's fragments — describing the position it was captured at, silently wrong
         /// by however far the move went. See <see href="https://github.com/jhaygood86/PeachPDF/issues/437">#437</see>.
         /// </summary>
-        protected override void OnTranslated(double dx, double dy) => _snapshot?.Translate(dx, dy);
+        protected override void OnTranslated(double dx, double dy)
+        {
+            _snapshot?.Translate(dx, dy);
+
+            for (var i = 0; i < SourceBox.CollapsedBorderSegments?.Count; i++)
+            {
+                var segment = SourceBox.CollapsedBorderSegments[i];
+                if (ReferenceEquals(segment.ShownBy, this)) SourceBox.CollapsedBorderSegments[i] = segment.Moved(dx, dy);
+            }
+        }
     }
 }

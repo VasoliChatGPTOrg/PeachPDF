@@ -382,22 +382,27 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             // Issue #776's box-own-edge case, trailing side: mirrors the leading-side test above but for
             // the block-end (physical left) edge - "inner"'s own trailing margin (30pt) is larger than its
-            // only child "grandchild"'s own trailing margin (12pt), so folding them together (rather than
-            // using grandchild's raw contribution alone) demonstrably changes inner's own shrink-to-fit
-            // width: 30(grandchild's width) + 30(the larger, collapsed value) = 60, not 30 + 12 = 42.
+            // only child "grandchild"'s own trailing margin (12pt). CSS 2.1 section 8.3.1: the two collapse
+            // behind inner's edge, so inner is as wide as grandchild (30) and what follows it is one
+            // collapsed margin (30, not 42) further - as the bottom margins of horizontal blocks do. (The
+            // margin was once part of inner's width, for the last box of its parent alone.)
             var html = LayoutHarness.Wrap("""
                 <div id="outer" style="writing-mode: vertical-rl; width: 100pt">
                   <div id="inner" style="writing-mode: vertical-rl; margin-left: 30pt">
                     <div id="grandchild" style="width: 30pt; margin-left: 12pt">Grandchild.</div>
                   </div>
+                  <div id="next" style="width: 10pt">Next.</div>
                 </div>
                 """);
 
             var (root, _) = await LayoutHarness.LayoutAsync(html);
             var inner = LayoutHarness.FindById(root, "inner");
+            var next = LayoutHarness.FindById(root, "next");
             Assert.NotNull(inner);
+            Assert.NotNull(next);
 
-            Assert.Equal(60, inner!.ActualRight - inner.Location.X, 1);
+            Assert.Equal(30, inner!.ActualRight - inner.Location.X, 1);
+            Assert.Equal(30, inner.Location.X - next!.ActualRight, 1);
         }
 
         [Fact]
@@ -447,8 +452,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                 <div style="writing-mode: vertical-rl">
                   <div style="position: running(aside)"><p>Running content.</p></div>
                   <div style="float: left; width: 20pt; height: 20pt">Float.</div>
-                  <p id="p1" style="width: 40pt">First.</p>
-                  <p id="p2" style="width: 40pt">Second.</p>
+                  <p id="p1" style="width: 40pt; margin: 0">First.</p>
+                  <p id="p2" style="width: 40pt; margin: 0">Second.</p>
                 </div>
                 """);
 
@@ -1584,7 +1589,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var html = LayoutHarness.Wrap("""
                 <div id="wrapper" style="writing-mode: vertical-rl">
                 <div id="box">
-                <p>A block child not this box's own direct text</p>
+                <p style="margin: 0">A block child not this box's own direct text</p>
                 </div>
                 </div>
                 """);
@@ -1651,8 +1656,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var html = LayoutHarness.Wrap("""
                 <div id="el" style="writing-mode: vertical-rl; width: 200px; height: 300px">
-                <p id="p1" style="width: 40pt">First. <span style="position: absolute">Positioned.</span></p>
-                <p id="p2" style="width: 40pt">Second.</p>
+                <p id="p1" style="width: 40pt; margin: 0">First. <span style="position: absolute">Positioned.</span></p>
+                <p id="p2" style="width: 40pt; margin: 0">Second.</p>
                 </div>
                 """);
 

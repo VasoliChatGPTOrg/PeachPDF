@@ -174,8 +174,8 @@ namespace PeachBrackets.Html
                Written with the PHYSICAL margin shorthand, not the spec's logical spelling, on purpose:
                a logical declaration always beats a physical one on the same edge whatever their
                origin or order (see the logical-properties limitation in html-css-support.md), so a
-               UA `margin-block` would defeat every author `margin` and every `align` hint. Nothing
-               here is writing-mode dependent, since a rule is not laid out vertically.
+               UA `margin-block` would defeat every author `margin` and every `align` hint. In
+               vertical text StyleCarrier.TurnDefaultMargins puts them on the sides the standard names.
 
                background-color: currentcolor fills a flat rule's content box in its own colour, as
                Blink does: without it a thick <hr size=10 color=red> is two red lines with a white

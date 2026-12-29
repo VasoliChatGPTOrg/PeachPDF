@@ -130,10 +130,15 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
+        /// <summary>How long the words of <paramref name="box"/> are along a line of vertical text. Their width is only that until they are placed, then it is how thick they stand in the line.</summary>
         private static async ValueTask<double> LengthOfWords(Canvas g, CssBox box)
         {
             await MeasureWords(box, g);
-            return WidthOfWordsWithin(box);
+            return LengthWithin(box);
+
+            double LengthWithin(CssBox root) =>
+                root.Words.Sum(word => NaturalWordSize(g, word).Width + word.FullWidth - word.Width)
+                + root.Boxes.Where(static child => !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None).Sum(LengthWithin);
         }
 
         private static CssProperty<CssKeywordOrValue<AutoKeyword, LengthOrCalc>> MarginOf(double points) =>
@@ -170,7 +175,11 @@ namespace PeachBrackets.Html.Dom
             {
                 if (box.ParentBox is not { } parent) return null;
 
-                var next = parent.Boxes.IndexOf(box) + (before ? -1 : 1);
+                // What is not shown, such as the parentheses of a ruby element, is not between them.
+                var step = before ? -1 : 1;
+                var next = parent.Boxes.IndexOf(box) + step;
+                while (next >= 0 && next < parent.Boxes.Count && parent.Boxes[next].DerivedStyle.ActualDisplay == Keywords.None) next += step;
+
                 if (next >= 0 && next < parent.Boxes.Count)
                 {
                     box = parent.Boxes[next];

@@ -3609,13 +3609,14 @@ namespace PeachBrackets.Html
         /// </summary>
         private FragmentTree AttachFootnoteAreas(FragmentTree tree)
         {
-            if (_footnoteAreasBySlot.Count == 0) return tree;
+            if (_footnoteAreasBySlot.Count == 0 && _verticalFootnotesBySlot.Count == 0) return tree;
 
             var updated = new List<FragmentainerFragment>(tree.Fragmentainers.Count);
 
             foreach (var fragmentainer in tree.Fragmentainers)
             {
-                if (!_footnoteAreasBySlot.TryGetValue(fragmentainer.SlotIndex, out var areas) || areas.Count == 0)
+                var areas = _footnoteAreasBySlot.GetValueOrDefault(fragmentainer.SlotIndex) ?? [];
+                if (areas.Count == 0 && !_verticalFootnotesBySlot.ContainsKey(fragmentainer.SlotIndex))
                 {
                     updated.Add(fragmentainer);
                     continue;
@@ -3666,6 +3667,8 @@ namespace PeachBrackets.Html
                         dividerRect, bodies, area.DividerColor,
                         area.Column is null ? FootnoteAreaScope.Page : FootnoteAreaScope.Column));
                 }
+
+                AddNotesBesideTheText(fragmentainer.SlotIndex, localOriginY, fragments);
 
                 updated.Add(fragments.Count == 0
                     ? fragmentainer
@@ -4686,9 +4689,10 @@ namespace PeachBrackets.Html
             IReadOnlySet<CssBox> continuing,
             FragmentainerContext self,
             FragmentainerContext? parentContext,
-            bool blockAxisIsHorizontal = false) =>
+            bool blockAxisIsHorizontal = false,
+            IReadOnlySet<CssBox>? continuedFrom = null) =>
             _emitter?.RecordCapturedInstance(
-                contextRoot, slot, band, inline, geometry, continuing, self, parentContext, blockAxisIsHorizontal);
+                contextRoot, slot, band, inline, geometry, continuing, self, parentContext, blockAxisIsHorizontal, continuedFrom);
 
         /// <summary>Whether <paramref name="contextRoot"/> has recorded columns in any slot.</summary>
         internal bool HoldsCapturedInstances(CssBox contextRoot) => _emitter?.OwnsCapturedInstances(contextRoot) ?? false;
@@ -5637,6 +5641,9 @@ namespace PeachBrackets.Html
                         runningNumber += slotRule.Step;
                         renumbered |= ApplyFootnoteNumber(call, runningNumber);
                     }
+
+                    // Those beside vertical text are in the count, and were placed with it.
+                    calls.RemoveAll(HasItsNoteBesideTheText);
 
                     var areas = PartitionFootnoteAreas(slot, calls, callAnchors, pageContentLeft, pageContentWidth);
 

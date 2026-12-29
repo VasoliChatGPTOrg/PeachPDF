@@ -405,7 +405,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var calls = g.DrawStringCalls;
             Assert.Equal(["A", " ", "b"], calls.Select(c => c.Text));
-            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.Ascent, calls[1].PaintPoint.Y + calls[1].Font.Ascent, 3);
+            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.TextBaselineOffset, calls[1].PaintPoint.Y + calls[1].Font.TextBaselineOffset, 3);
         }
 
         [Fact]
@@ -422,7 +422,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var calls = g.DrawStringCalls;
             Assert.Equal(["42", " ", "42"], calls.Select(c => c.Text));
-            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.Ascent, calls[1].PaintPoint.Y + calls[1].Font.Ascent, 3);
+            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.TextBaselineOffset, calls[1].PaintPoint.Y + calls[1].Font.TextBaselineOffset, 3);
         }
 
         [Fact]
@@ -458,7 +458,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var calls = g.DrawStringCalls;
             Assert.Equal(["42", " ", "42"], calls.Select(c => c.Text));
-            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.Ascent, calls[1].PaintPoint.Y + calls[1].Font.Ascent, 3);
+            Assert.Equal(calls[2].PaintPoint.Y + calls[2].Font.TextBaselineOffset, calls[1].PaintPoint.Y + calls[1].Font.TextBaselineOffset, 3);
         }
 
         [Fact]

@@ -36,7 +36,7 @@ case already has). `CssBox.ActualRight` is a *written* property whose getter is 
 so the `vertical-rl` case has to capture the true (pre-shrink) right edge and re-apply it after moving
 `Location.X`, or the getter reports a moved edge Size.Width was never told to give up — verified against
 both PDFium and MuPDF rasterization (matching output) and the full test suite. Once the width has shrunk, the box's `auto` horizontal margins are re-resolved against it
-(`CssLayoutEngine.RecentreAutoMarginsOfShrunkBox`, called from `ShrinkAutoWidthTo`), because the placement pass had
+(`CssBox.VerticalExtent.cs`), because the placement pass had
 resolved them from the width the box had before its content shrank it (the containing block's, or a `max-width`
 clamp): `margin: 0 auto` keeps centering a shrunk vertical block in an ordinary left-to-right horizontal containing
 block, and `margin-left: auto` keeps pushing it to the end edge. The whole subtree moves with it (`OffsetLeft`).
@@ -547,7 +547,16 @@ would double-apply the same shift.
 
 Flexbox: a container in a vertical writing mode whose `width` is `auto` and whose `height` is definite takes its width from `aspect-ratio` (`CssLayoutEngine.TryGetVerticalAspectRatioWidth`, issue #772, closed). The width is its block size, which nothing stretches, so the ratio fixes it from the definite inline size; a horizontal container's auto width is stretch-fit and keeps winning over the ratio, which is why `TryGetAspectRatioWidth` itself must still not be used on a horizontal box. The resulting width is the main size of a `column` container there (its main axis is physical X).
 
+A document whose `html` or `body` is vertical, and a vertical block in horizontal text with more lines than the page is wide, is one flow that is cut over the pages (`CssBox.VerticalPages.cs`, `VerticalColumnFlow`): it is laid out once along an endless block axis and its pieces are then moved to the pages, between lines, blocks and table rows, with its notes at the block-end side (`VerticalFootnotePlan`). See [the fix](../recent-fixes/2026-12-29-a-vertical-book-goes-on-over-the-pages.md).
+
 ## What's still out of scope
+
+- **Some boxes of such a flow are not cut between its pages**: a flex or grid container, a multi-column container inside the columns of another, a table inside a repeated `<thead>` or `<tfoot>`, and a single table row. Each goes to the next page whole, and what is longer than a page is cut off at its edge.
+- **A note whose own `writing-mode` is horizontal** in vertical text is as wide as half a page and is not cut. A note that goes on to another page has its border and background only where the note is whole on a page.
+- **A `legend` of a vertical `fieldset`** stands inside the box and not in its block-start border.
+- **The default margins of an element are turned by the writing mode it inherits**, not by one it sets itself: the user-agent margins are applied before the element's own `writing-mode` is known. A paragraph that is itself `writing-mode: vertical-rl` in horizontal text has its margins above and below.
+- **The borders of the outermost vertical box** that begins inside horizontal text are cut by a page as those of a horizontal box are.
+- **The margin behind the last child of a vertical multi-column box** goes behind that box.
 
 - **The atomic-inline exclusion (and an upright run's skip-ink) are horizontal-only**
   ([#1145](https://github.com/jhaygood86/PeachPDF/issues/1145)) — the geometry orientation bug this
@@ -578,7 +587,6 @@ Flexbox: a container in a vertical writing mode whose `width` is `auto` and whos
   value, producing a rotation mismatch. Per CSS Writing Modes, `writing-mode` has no defined effect on a
   non-atomic inline in the first place, so this is a narrow, spec-consistent-to-ignore edge case rather
   than a behavior authors should rely on either way.
-- **The words of different font sizes in a column** are aligned by their line-over edge rather than a shared baseline, in HTML and SVG alike (also true for `vertical-rl`/`vertical-lr`). `sideways-rl`/`sideways-lr` otherwise work in both pipelines: vertical modes (`WritingMode.IsVertical()`) with always-sideways glyphs, and `sideways-lr` reading bottom to top.
 - **A vertical table that is a flex or grid item is not paginated by column** (the rest of
   [#793](https://github.com/jhaygood86/PeachPDF/issues/793) is done: `rowspan`, `colspan`, ragged rows,
   `<thead>`/`<tfoot>`, `<caption>` and collapsed borders all paginate). `LineRelocation.MayNotBeCut` reads

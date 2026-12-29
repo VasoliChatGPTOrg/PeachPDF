@@ -32,52 +32,14 @@ namespace PeachBrackets.Html.Paint.Content
 
             if (box.Words.Count == 0) return; // content: none, or list-style-type: none with no image
 
-            // A marker whose own word fell outside this page's band has nothing to draw here.
-            if (!fragment.TryGetWordRect(box.Words[0], out var wordRect)) return;
-
-            if (box.MarkerShape is not null)
+            if (box.MarkerShape is null)
             {
-                PaintShape(g, box, wordRect);
-            }
-            else
-            {
-                PaintText(g, box, wordRect);
-            }
-        }
-
-        /// <summary>
-        /// Draws the text of a marker. It is laid out as one word, on no line of its item, so its characters are put in the order they are displayed in here
-        /// (UAX #9, the marker being a paragraph of its own): the period of an item that runs right to left is on the left of its number.
-        /// </summary>
-        private static void PaintText(Canvas g, CssBoxMarker box, Rect rect)
-        {
-            var text = box.Text ?? string.Empty;
-            var isRtl = box.Direction.Value == DirectionMode.Rtl;
-
-            if (!isRtl && !CssRectWord.HasRightToLeftLetter(text))
-            {
-                g.DrawString(text, box.ActualFont, box.ActualColor, new PaintPoint(rect.X, rect.Y), new Size(rect.Width, rect.Height),
-                    letterSpacing: 0, fontPalette: null, box.ActualTextShapingFeatures);
+                painter.PaintWords(g, box, fragment);
                 return;
             }
 
-            var levels = Bidi.Analyze(text, isRtl ? BaseDirection.Rtl : BaseDirection.Ltr).Levels;
-            var x = rect.X;
-
-            foreach (var run in Bidi.ReorderLine(levels, 0, text.Length))
-            {
-                var logical = text.Substring(run.Start, run.Length);
-
-                // The rules of a font name the letters of a right-to-left script in reading order: only their glyphs are turned round.
-                var turnsGlyphs = run.IsRtl && CssRectWord.HasRightToLeftLetter(logical);
-                var shown = run.IsRtl && !turnsGlyphs ? Bidi.Mirror(logical, run.Level) : logical;
-                var features = turnsGlyphs ? box.ActualTextShapingFeatures with { ReverseForDisplay = true } : box.ActualTextShapingFeatures;
-                var width = g.MeasureString(shown, box.ActualFont, features).Width;
-
-                g.DrawString(shown, box.ActualFont, box.ActualColor, new PaintPoint(x, rect.Y), new Size(width, rect.Height),
-                    letterSpacing: 0, fontPalette: null, features, shown == logical ? null : logical);
-                x += width;
-            }
+            // A marker whose own word fell outside this page's band has nothing to draw here.
+            if (fragment.TryGetWordRect(box.Words[0], out var wordRect)) PaintShape(g, box, wordRect);
         }
 
         private static void PaintMarkerImage(Canvas g, CssBoxMarker box, Rect rect)

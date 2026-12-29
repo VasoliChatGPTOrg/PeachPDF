@@ -10,6 +10,7 @@
 // - Sun Tsu,
 // "The Art of War"
 
+using System;
 using PeachBrackets.Css;
 using PeachBrackets.Html.CounterStyles;
 using PeachDrawing.Core;
@@ -208,10 +209,20 @@ namespace PeachBrackets.Html.Dom
             if (ListStylePosition.Value != ListStylePositionMode.Outside) return;
             if (ParentBox is not CssBox owner) return;
 
-            var word = Words.Count > 0 ? Words[0] : null;
+            if (owner.WritingMode.Value.IsVertical() && owner.PlacesItselfAsBlockBox)
+            {
+                PlaceBeforeFirstVerticalLine(g, owner);
+                return;
+            }
 
-            var width = word?.Width ?? 0;
-            var height = word?.Height ?? owner.ActualFont.Height;
+            // A marker is more than one word where its text changes writing system or holds a space ("一、", "Step 1").
+            var width = 0d;
+            var height = Words.Count > 0 ? 0 : owner.ActualFont.Height;
+            for (var i = 0; i < Words.Count; i++)
+            {
+                width += Words[i].Width + SpaceAfterWord(i);
+                height = Math.Max(height, Words[i].Height);
+            }
 
             // CSS 2.1 §10.8.1 / css-lists-3 §3.5: the marker sits on the baseline of the item's own
             // first line, not at its content-box top. The two coincide only while the marker's font
@@ -248,11 +259,62 @@ namespace PeachBrackets.Html.Dom
             Location = new PaintPoint(left, top);
             Size = new Size(width, height);
 
-            if (word is not null)
+            var along = left;
+            foreach (var run in CssLayoutEngine.OrderWordsOfALine(Words))
             {
-                word.Left = left;
-                word.Top = top;
+                for (var i = 0; i < run.Length; i++)
+                {
+                    var index = run.IsRtl ? run.Start + run.Length - 1 - i : run.Start + i;
+                    var word = Words[index];
+                    var space = SpaceAfterWord(index);
+                    word.Left = run.IsRtl ? along + space : along;
+                    word.Top = top;
+                    along += word.Width + space;
+                }
             }
+        }
+
+        private double SpaceAfterWord(int index) => index + 1 < Words.Count ? Words[index].ActualWordSpacing : 0;
+
+        /// <summary>Places an outside marker of an item in vertical text: before the start of its first line, along it, and in the middle of its thickness.</summary>
+        private void PlaceBeforeFirstVerticalLine(Canvas g, CssBox owner)
+        {
+            var frame = WritingModeFrame.For(owner);
+            var (left, right) = FirstVerticalLineOf(owner)?.VerticalLineEdges(frame.BlockStartIsRight)
+                ?? (frame.BlockStartIsRight ? (owner.ClientRight - owner.ActualFont.Height, owner.ClientRight) : (owner.ClientLeft, owner.ClientLeft + owner.ActualFont.Height));
+
+            var sizes = Words.ConvertAll(word => MarkerShape is null ? CssLayoutEngine.NaturalWordSize(g, word) : (word.Width, word.Height));
+            var length = 0d;
+            var thickness = 0d;
+
+            for (var i = 0; i < sizes.Count; i++)
+            {
+                length += sizes[i].Item1 + SpaceAfterWord(i);
+                thickness = Math.Max(thickness, sizes[i].Item2);
+            }
+
+            var top = frame.InlineStartIsBottom ? owner.ClientBottom + ActualMarginTop : owner.ClientTop - ActualMarginBottom - length;
+            var middle = (left + right) / 2;
+            Location = new PaintPoint(middle - thickness / 2, top);
+            Size = new Size(thickness, length);
+
+            for (var i = 0; i < Words.Count; i++)
+            {
+                var (along, across) = sizes[i];
+                (Words[i].Left, Words[i].Top, Words[i].Width, Words[i].Height) = (middle - across / 2, top, across, along);
+                top += along + SpaceAfterWord(i);
+            }
+        }
+
+        private static CssLineBox? FirstVerticalLineOf(CssBox owner)
+        {
+            for (var box = owner; box is not null; box = Fragmentation.BreakPropagation.FirstInFlowChild(box))
+            {
+                if (!box.WritingMode.Value.IsVertical()) return null;
+                if (box.LineBoxes.Find(line => line.Words.Count > 0) is { } first) return first;
+            }
+
+            return null;
         }
 
         /// <summary>

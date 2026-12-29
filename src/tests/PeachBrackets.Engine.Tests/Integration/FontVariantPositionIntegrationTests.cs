@@ -198,17 +198,24 @@ namespace PeachBrackets.Engine.Tests.Integration
                 "<p id=\"p\">x<span id=\"sup\" style=\"font-variant-position:super\">S</span>" +
                 "<span id=\"sub\" style=\"font-variant-position:sub\">B</span></p>");
 
-            var recorder = new RecordingGraphics(new HtmlRenderContext());
+            var recorder = new TestRecordingGraphics();
             FragmentPaintHarness.PaintPage(container, recorder);
 
-            var baseline = recorder.DrawnStrings.Single(d => d.Text == "x").Y;
-            var superscript = recorder.DrawnStrings.Single(d => d.Text == "S").Y;
-            var subscript = recorder.DrawnStrings.Single(d => d.Text == "B").Y;
+            // The baselines themselves: the tops of the letters also differ by the size of their font.
+            var baseline = BaselineOf("x");
+            var superscript = BaselineOf("S");
+            var subscript = BaselineOf("B");
 
             // The layout axis grows downward, so a superscript is painted at a smaller Y than the
             // ordinary text sharing its line, and a subscript at a larger one.
             Assert.True(superscript < baseline, $"superscript Y {superscript} should be above baseline Y {baseline}");
             Assert.True(subscript > baseline, $"subscript Y {subscript} should be below baseline Y {baseline}");
+
+            double BaselineOf(string text)
+            {
+                var drawn = recorder.DrawStringCalls.Single(call => call.Text == text);
+                return drawn.PaintPoint.Y + drawn.Font.TextBaselineOffset;
+            }
         }
 
         [Fact]

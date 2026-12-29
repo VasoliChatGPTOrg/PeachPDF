@@ -1262,7 +1262,7 @@ namespace PeachBrackets.Html.Dom
             var wrapLimit = stripExtent is { } strip
                 ? Math.Max(1, strip)
                 : heightIsAuto
-                    ? Math.Max(1, blockBox.HtmlContainer?.PageSize.Height ?? 1)
+                    ? blockBox.VerticalLineRoom()
                     : Math.Max(1, DefiniteContentHeight(blockBox));
 
             var frame = WritingModeFrame.ForContentBox(
@@ -1377,8 +1377,21 @@ namespace PeachBrackets.Html.Dom
 
             await PlaceFloatsUpTo(0, 0);
 
-            var (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) =
-                ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, 0, ProspectiveColumnExtent(0), placedFloats);
+            blockBox.HangingFirstWidth = MeasureHangingFirst(g, blockBox);
+
+            // The span of the column being started: what floats leave of it, less the indent of the line at its start (css-text-3 section 8.1), which alignment keeps clear of as well.
+            (double StartInset, double WrapLimit, double TopInset, double BottomInset) SpanOfColumn(int wordIndex)
+            {
+                var (startInset, limit, topInset, bottomInset) =
+                    ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(wordIndex), placedFloats);
+                var indent = GetLineTextIndent(blockBox, isFirstLine: ReferenceEquals(line, blockBox.LineBoxes[0]), line.FollowsForcedBreak);
+
+                return frame.InlineStartIsBottom
+                    ? (startInset + indent, Math.Max(startInset + indent, limit), topInset, bottomInset + indent)
+                    : (startInset + indent, Math.Max(startInset + indent, limit), topInset + indent, bottomInset);
+            }
+
+            var (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(0);
             inlineOffset = columnStartInset;
             line.VerticalTopInset = columnTopInset;
             line.VerticalBottomInset = columnBottomInset;
@@ -1413,9 +1426,8 @@ namespace PeachBrackets.Html.Dom
                 // otherwise have reached into a float placed against the thickness so far.
                 await PlaceFloatsUpTo(currentWordIndex, blockOffset);
 
-                line = new CssLineBox(blockBox);
-                (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) =
-                    ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(currentWordIndex), placedFloats);
+                line = new CssLineBox(blockBox) { FollowsForcedBreak = line.PrecedesForcedBreak };
+                (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(currentWordIndex);
                 inlineOffset = columnStartInset;
                 line.VerticalTopInset = columnTopInset;
                 line.VerticalBottomInset = columnBottomInset;
@@ -1458,8 +1470,7 @@ namespace PeachBrackets.Html.Dom
                     && line.Words.Count == 0
                     && await PlaceFloatsUpTo(i, blockOffset))
                 {
-                    (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) =
-                        ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(currentWordIndex), placedFloats);
+                    (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(currentWordIndex);
                     inlineOffset = columnStartInset;
                     line.VerticalTopInset = columnTopInset;
                     line.VerticalBottomInset = columnBottomInset;
@@ -2039,34 +2050,39 @@ namespace PeachBrackets.Html.Dom
                     + blockBox.ActualPaddingRight + blockBox.ActualBorderRightWidth;
             }
 
-            RecentreAutoMarginsOfShrunkBox(blockBox, placedContentLeft);
+            PlaceShrunkBoxInItsContainer(blockBox, placedContentLeft);
         }
 
         /// <summary>
-        /// Re-resolves the <c>auto</c> horizontal margins of an in-flow block that
-        /// <see cref="ShrinkAutoWidthTo"/> just narrowed, against the width it ended with.
+        /// Puts an in-flow block that <see cref="ShrinkAutoWidthTo"/> just narrowed where its margins have it in its horizontal
+        /// containing block, against the width it ended with.
         /// </summary>
         /// <remarks>
         /// A vertical box's auto width is the extent of its content along the block axis, known only once that content
         /// is laid out - after the box was placed, with the margins resolved from the width it had then (the containing
         /// block's, or its <c>max-width</c>, which is why <c>margin: 0 auto</c> beside a <c>max-width</c> centred it
         /// against the clamp). Per CSS 2.1 section 10.3.3 an auto margin takes what the used width leaves of the
-        /// containing block, so with the used width now settled the box is moved to where those margins put it. A
-        /// right-to-left or vertical containing block, or a box that is not an ordinary in-flow block (floats, flex and
-        /// grid items, positioned boxes, which have margin rules of their own), is left as placed.
+        /// containing block, so with the used width now settled the box is moved to where those margins put it. Without one
+        /// it stands at the inline start of the containing block, on the left in left-to-right text, wherever its own lines begin.
+        /// A vertical containing block, or a box that is not an ordinary in-flow block (floats, flex and
+        /// grid items, positioned boxes, which have margin rules of their own), is left as placed, and so are the root and the body, whose writing mode is the page's.
         /// </remarks>
         /// <param name="box">the box that was shrunk</param>
         /// <param name="placedContentLeft">the left edge of the containing block's content box the box was placed against</param>
-        private static void RecentreAutoMarginsOfShrunkBox(CssBox box, double placedContentLeft)
+        private static void PlaceShrunkBoxInItsContainer(CssBox box, double placedContentLeft)
         {
-            if (box.ParentBox is null || box.MarginLeft.Value.IsValue || !IsInFlowBlockLevel(box)) return;
+            if (box.ParentBox is null || !IsInFlowBlockLevel(box) || box.IsRootOrBodyOfTheDocument) return;
 
-            if (box.ContainingBlock is not { WritingMode.Value: Css.WritingMode.HorizontalTb, Direction.Value: DirectionMode.Ltr }) return;
+            if (box.ContainingBlock is not { WritingMode.Value: Css.WritingMode.HorizontalTb } container) return;
 
             var free = ContainingContentWidth(box, box.Location.Y) - (box.ActualRight - box.Location.X);
-            var marginLeft = box.MarginRight.Value.IsValue
-                ? Math.Max(0, free - box.ActualMarginRight)
-                : Math.Max(0, free) / 2;
+            var marginLeft = (box.MarginLeft.Value.IsValue, box.MarginRight.Value.IsValue) switch
+            {
+                (false, false) => Math.Max(0, free) / 2,
+                (false, true) => Math.Max(0, free - box.ActualMarginRight),
+                (true, true) when container.Direction.Value == DirectionMode.Rtl => free - box.ActualMarginRight,
+                _ => box.ActualMarginLeft,
+            };
 
             var shift = placedContentLeft + marginLeft - box.Location.X;
             if (Math.Abs(shift) > 1e-6) box.OffsetLeft(shift);
@@ -2078,7 +2094,7 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="CssRect.Width"/>/<see cref="CssRect.Height"/>, which <see cref="CreateVerticalLineBoxes"/>
         /// overwrites with the word's *physical* (rotated) footprint once placed.
         /// </summary>
-        private static (double Width, double Height) NaturalWordSize(Canvas g, CssRect word)
+        internal static (double Width, double Height) NaturalWordSize(Canvas g, CssRect word)
         {
             // Cached once per word (see CssRect.NaturalSize's own remarks): both to avoid re-shaping the
             // same text on every repeated layout pass, and because an image/leader word's Width/Height -
@@ -2088,7 +2104,12 @@ namespace PeachBrackets.Html.Dom
             if (word.NaturalSize is { } cached) return cached;
 
             (double Width, double Height) natural;
-            if (word.IsImage || word is CssRectLeader)
+            if (word.IsImage)
+            {
+                // A picture is not turned: along the column it is as long as it is tall.
+                natural = (word.Height, word.Width);
+            }
+            else if (word is CssRectLeader)
             {
                 natural = (word.Width, word.Height);
             }
@@ -2269,6 +2290,11 @@ namespace PeachBrackets.Html.Dom
                 // (#1299) among the inline content it sits in rather than splitting that content around it,
                 // so one can be a descendant of a box this method is called on. Folding its words into the
                 // column flow would place its content inline.
+                if (CssBox.IsOutsideMarker(child)) continue;
+
+                // A list item's own marker gets the word of its shape or image only where it is measured.
+                if (child is CssBoxMarker && child.Words.Count == 0) await child.MeasureWordsSize(g);
+
                 if (child.IsOutOfFlow)
                 {
                     // Where in the word stream it sits, for a float: it is placed at the block-axis position
@@ -2313,6 +2339,9 @@ namespace PeachBrackets.Html.Dom
                     words.Add(await LayOutVerticalAtomicInline(g, child));
                     continue;
                 }
+
+                // A second layout puts the inline box on new lines: what it had on the first ones goes.
+                child.RectanglesReset();
 
                 var firstWordOfChild = words.Count;
                 await MeasureAndCollectWordsInDocumentOrder(g, child, words, outOfFlowDescendants, emptyInlineThickness, inlineEvents);
@@ -2865,7 +2894,8 @@ namespace PeachBrackets.Html.Dom
                 // are a horizontal-tb concept in the modules this engine covers), and a no-op when the row
                 // has no baseline to line up against (every cell in it either isn't rowSpan == 1 or isn't
                 // baseline-aligned - LayoutBodyRow's pre-pass then has nothing to report).
-                if (isVertical || rowBaselineOffset is not { } rowOffset) return 0d;
+                if (isVertical) return AlignCellOfAVerticalTable(cell, cellKeyword);
+                if (rowBaselineOffset is not { } rowOffset) return 0d;
 
                 var (ascent, hasInFlowContent) = CellBaselineInfo(cell);
 
@@ -2896,10 +2926,12 @@ namespace PeachBrackets.Html.Dom
                 return baselineDist;
             }
 
+            if (isVertical) return AlignCellOfAVerticalTable(cell, cellKeyword);
+
             if (cellKeyword is VerticalAlignment.Top)
                 return 0d;
 
-            var cellFarEdge = isVertical ? cell.ClientRight : cell.ClientBottom;
+            var cellFarEdge = cell.ClientBottom;
 
             // Measure over the cell's children, not the cell itself: GetMaximumBottom/GetMaximumRight's own
             // explicit-size fallback exists for a childless box with an explicit height/width, but the cell
@@ -2911,12 +2943,12 @@ namespace PeachBrackets.Html.Dom
             // An absolutely positioned child is never measured: it is not content of the cell (CSS 2.1
             // §10.6.3). Measured, a `top: 100%` child below the text pushed that text above the cell.
             // GetMaximumBottom/GetMaximumRight skip such boxes further down the same way.
-            var farEdge = isVertical ? cell.ClientLeft : cell.ClientTop;
+            var farEdge = cell.ClientTop;
             foreach (var b in cell.Boxes)
             {
                 if (b.IsAbsolutelyPositioned) continue;
 
-                farEdge = isVertical ? CssBox.GetMaximumRight(b, farEdge) : CssBox.GetMaximumBottom(b, farEdge);
+                farEdge = CssBox.GetMaximumBottom(b, farEdge);
             }
 
             // Never past the cell's own far edge: a cell whose `height` is declared does not grow to hold what is in it here (it does in a browser,
@@ -2924,20 +2956,17 @@ namespace PeachBrackets.Html.Dom
             // The content ends where CellContentBottom says (the margin edge of the last in-flow block, floats and the cell's own lines), not where
             // the lowest word was drawn: a relative offset moves paint and not room (§9.4.3) and a negative bottom margin ends the content above its
             // box (§8.3.1). The word measure above stays the answer only where no such edge exists.
-            if (!isVertical)
-            {
-                var contentBottom = CellContentBottom(cell);
-                farEdge = double.IsNegativeInfinity(contentBottom)
-                    ? Math.Min(farEdge, cellFarEdge)
-                    : Math.Max(cell.ClientTop, Math.Min(contentBottom, cellFarEdge));
-            }
+            var contentBottom = CellContentBottom(cell);
+            farEdge = double.IsNegativeInfinity(contentBottom)
+                ? Math.Min(farEdge, cellFarEdge)
+                : Math.Max(cell.ClientTop, Math.Min(contentBottom, cellFarEdge));
 
             // A cell whose content runs across a page foot is fragmented, and a fragmented cell has no free room to distribute: css-tables-3 §6.1
             // gives each fragment the cell's content in turn, and the spanned rows' extent measured here includes the room a repeated header or
             // footer group takes on each page, which is not the cell's. Browsers do not centre or bottom-align a split cell either (Gecko forces
             // top alignment for one, `nsTableRowFrame::ReflowCellFrame`). Measured against that extent the content was moved down by room that
             // is not there, and the lines pushed past the strip they were laid out in were drawn on no page.
-            if (!isVertical && cell.HtmlContainer is { HasRealPageGrid: true } grid
+            if (cell.HtmlContainer is { HasRealPageGrid: true } grid
                 && farEdge > grid.PageBottomOf(grid.SlotStartingAt(cell.ClientTop)) + 0.01)
             {
                 return 0d;
@@ -2955,13 +2984,59 @@ namespace PeachBrackets.Html.Dom
             // it, so a line the alignment pushes across the foot is cut by the page and its words are drawn on
             // none (a heading's last line in a cell of a row taller than a page). The content stays closer to
             // the top by what the nearest foot leaves.
-            if (!isVertical && dist > 0d && cell.HtmlContainer is { HasRealPageGrid: true } html)
+            if (dist > 0d && cell.HtmlContainer is { HasRealPageGrid: true } html)
             {
                 dist = Math.Min(dist, RoomAboveTheNextFoot(cell, html));
             }
 
-            OffsetCellContent(cell, dist, isVertical);
+            OffsetCellContent(cell, dist, isVertical: false);
 
+            return dist;
+        }
+
+        /// <summary>
+        /// Aligns the content of a cell of a vertical table in the row, whose extent is physical width: its start is the block-start side of the cell, on the right for
+        /// <c>vertical-rl</c>. The content was placed while the cell was as wide as that content, so where it is now says nothing about where it belongs.
+        /// </summary>
+        private static double AlignCellOfAVerticalTable(CssBox cell, VerticalAlignment? alignment)
+        {
+            var startsAtRight = WritingModeFrame.For(cell).BlockStartIsRight;
+            var (left, right) = (double.PositiveInfinity, double.NegativeInfinity);
+
+            foreach (var b in cell.Boxes)
+            {
+                if (b.IsInline || b.IsRunningPositioned || b.IsOutOfFlow && !b.IsFloated || b.DerivedStyle.ActualDisplay == Keywords.None) continue;
+
+                left = Math.Min(left, b.Location.X - b.ActualMarginLeft);
+                right = Math.Max(right, b.ActualRight + b.ActualMarginRight);
+            }
+
+            foreach (var line in cell.LineBoxes)
+            {
+                if (line.Words.Count == 0) continue;
+
+                var edges = line.VerticalLineEdges(startsAtRight);
+                left = Math.Min(left, edges.Left);
+                right = Math.Max(right, edges.Right);
+            }
+
+            if (right < left) return 0d;
+
+            var (toLeft, toRight) = (cell.ClientLeft - left, cell.ClientRight - right);
+            var (toStart, toEnd) = startsAtRight ? (toRight, toLeft) : (toLeft, toRight);
+
+            // Content wider than the cell keeps its start, as it does in a horizontal one.
+            var hasRoom = cell.ClientRight - cell.ClientLeft >= right - left;
+            var dist = alignment switch
+            {
+                VerticalAlignment.Bottom when hasRoom => toEnd,
+                VerticalAlignment.Middle when hasRoom => (toStart + toEnd) / 2,
+                _ => toStart
+            };
+
+            if (Math.Abs(dist) < 0.001) return 0d;
+
+            OffsetCellContent(cell, dist, isVertical: true);
             return dist;
         }
 
@@ -4616,6 +4691,14 @@ namespace PeachBrackets.Html.Dom
 
         public static void ApplyHeight(CssBox box)
         {
+            // How long a block of vertical text is along its lines was stated by the one around it before it was laid out, its own height and limits included.
+            if (box.StripInlineExtent is { } alongTheLines && box.WritingMode.Value.IsVertical() && box.ParentBox?.WritingMode.Value.IsVertical() == true
+                && !box.IsTableCell && box.DerivedStyle.ActualDisplay is not (Keywords.Table or Keywords.InlineTable))
+            {
+                box.ActualBottom = box.ClientTop + alongTheLines + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
+                return;
+            }
+
             box.ResolveCalcSizeHeights();
 
             var boxHeight = GetBoxHeight(box);
@@ -11089,7 +11172,18 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// UAX#9 L4 mirroring's pure-text half, shared between <see cref="ApplyBidiReordering"/> and <see cref="ApplyVerticalBidiReordering"/>.
+        /// Turns the words that run right to left into the order their characters are displayed in, and says in which order the words stand from the left (UAX #9 L2), for text that is on
+        /// no line of a flow.
+        /// </summary>
+        internal static IReadOnlyList<BidiRun> OrderWordsOfALine(List<CssRect> words)
+        {
+            foreach (var word in words) MirrorWordTextIfNeeded(word, word.BidiLevel, mirror: int.IsOddInteger(word.BidiLevel));
+
+            return Bidi.ReorderLine([.. words.Select(word => word.BidiLevel)], 0, words.Count);
+        }
+
+        /// <summary>
+        /// UAX#9 L4 mirroring's pure-text half, shared between <see cref="ApplyBidiReordering"/>, <see cref="ApplyVerticalBidiReordering"/> and <see cref="OrderWordsOfALine"/>.
         /// </summary>
         private static void MirrorWordTextIfNeeded(CssRect word, byte level, bool mirror)
         {
@@ -11276,7 +11370,7 @@ namespace PeachBrackets.Html.Dom
         /// (the block's last, or one a forced break closed) and one with nothing to expand at have both
         /// already been routed to <c>text-align-last</c> instead, exactly as in
         /// <see cref="ApplyHorizontalAlignment"/>.
-        /// <c>text-indent</c> is not implemented for vertical content at all yet, so no indent is applied
+        /// The edges are those of the column's span, which leaves the indent of the line out, so none is added
         /// here (compare <see cref="ApplyJustifyAlignment"/>'s own <c>GetLineTextIndent</c> call). See
         /// <see cref="ApplyVerticalFlushAlignment"/>'s own remarks for why the edges are parameters.
         /// </summary>

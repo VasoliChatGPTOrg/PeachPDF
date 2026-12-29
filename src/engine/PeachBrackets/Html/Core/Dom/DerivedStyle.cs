@@ -1243,7 +1243,9 @@ namespace PeachBrackets.Html.Dom
             List<Token> tokens = pooledTokens;
             if (TextIndentGrammar.TryParse(tokens, out var length, out var hasHanging, out var hasEachLine))
             {
-                _actualTextIndent = CssValueParser.ParseLength(length.Text, Box.Size.Width, Box);
+                // A percentage is of the block's own inline size, which in vertical text is its height.
+                var basis = Box.WritingMode.Value.IsVertical() ? Box.StripInlineExtent ?? CssLayoutEngine.ResolveDefiniteHeightValue(Box) ?? 0 : Box.Size.Width;
+                _actualTextIndent = CssValueParser.ParseLength(length.Text, basis, Box);
                 _actualTextIndentHanging = hasHanging;
                 _actualTextIndentEachLine = hasEachLine;
             }

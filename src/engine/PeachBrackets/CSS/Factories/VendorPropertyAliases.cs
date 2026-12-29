@@ -7,7 +7,7 @@ using System.Collections.Generic;
 namespace PeachBrackets.Css
 {
     /// <summary>
-    /// The legacy vendor-prefixed (<c>-webkit-</c>, <c>-moz-</c>) and pre-standard spellings of properties PeachPDF
+    /// The legacy prefixed (<c>-webkit-</c>, <c>-moz-</c>, <c>-epub-</c>) and pre-standard spellings of properties PeachPDF
     /// supports under their standard name. An alias is resolved to its canonical name <em>before</em> a property is
     /// created, so the property object (and everything downstream of it: the cascade, <c>var()</c> resolution,
     /// <c>inherit</c>/<c>initial</c>/<c>revert</c>, <c>@supports</c>, CSSOM reads) only ever sees the standard name.
@@ -58,7 +58,9 @@ namespace PeachBrackets.Css
                 PropertyNames.TextDecoration, PropertyNames.TextDecorationLine, PropertyNames.TextDecorationStyle,
                 PropertyNames.TextDecorationColor, PropertyNames.TextDecorationSkipInk,
                 PropertyNames.FontFeatureSettings, PropertyNames.FontKerning,
-                PropertyNames.WritingMode, PropertyNames.TextOrientation,
+                PropertyNames.WritingMode, PropertyNames.TextOrientation, PropertyNames.TextCombineUpright,
+                PropertyNames.TextEmphasis, PropertyNames.TextEmphasisStyle, PropertyNames.TextEmphasisColor, PropertyNames.TextEmphasisPosition,
+                PropertyNames.TextUnderlinePosition, PropertyNames.TextAlignLast, PropertyNames.RubyPosition, PropertyNames.LineBreak,
                 PropertyNames.MaskImage, PropertyNames.MaskMode, PropertyNames.MaskRepeat, PropertyNames.MaskPosition,
                 PropertyNames.MaskSize, PropertyNames.MaskOrigin, PropertyNames.MaskClip, PropertyNames.MaskComposite,
                 PropertyNames.Animation, PropertyNames.AnimationName, PropertyNames.AnimationDuration, PropertyNames.AnimationTimingFunction,
@@ -72,6 +74,24 @@ namespace PeachBrackets.Css
             {
                 map["-webkit-" + name] = name;
                 map["-moz-" + name] = name;
+            }
+
+            // EPUB 3 wrote the properties of CSS that were not finished then under a prefix of its own, which readers of EPUB 3 books still have to take (EPUB 3.3, appendix E). Ruby and the
+            // emphasis shorthand are not in that list, but books have them.
+            foreach (var name in new[]
+            {
+                PropertyNames.WritingMode, PropertyNames.TextOrientation, PropertyNames.Hyphens, PropertyNames.LineBreak, PropertyNames.WordBreak,
+                PropertyNames.TextAlignLast, PropertyNames.TextEmphasis, PropertyNames.TextEmphasisStyle, PropertyNames.TextEmphasisColor,
+                PropertyNames.TextEmphasisPosition, PropertyNames.TextUnderlinePosition, PropertyNames.RubyPosition, PropertyNames.TextTransform,
+            })
+            {
+                map["-epub-" + name] = name;
+            }
+
+            // What text-combine-upright was called before; its values are translated by LegacyPropertyValues.
+            foreach (var name in new[] { "-epub-text-combine", "-epub-text-combine-horizontal", "-webkit-text-combine", "-ms-text-combine-horizontal" })
+            {
+                map[name] = PropertyNames.TextCombineUpright;
             }
 
             // The item side of the 2009 flexbox model. box-flex's <number> and box-ordinal-group's <integer> mean the

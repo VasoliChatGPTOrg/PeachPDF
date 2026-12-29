@@ -216,14 +216,14 @@ namespace PeachBrackets.Engine.Tests.Integration
         // Representative "numeric" (positional digit-substitution) styles - CSS Counter Styles Level 3 §6.1.
         [InlineData("devanagari", 12, "१२.")]
         [InlineData("thai", 12, "๑๒.")]
-        [InlineData("cjk-decimal", 12, "一二.")]
+        [InlineData("cjk-decimal", 12, "一二、")]
         // "fixed" styles (§6.4) - in range, and beyond it (falls back to plain decimal).
-        [InlineData("cjk-earthly-branch", 1, "子.")]
-        [InlineData("cjk-earthly-branch", 13, "13.")]
-        [InlineData("cjk-heavenly-stem", 1, "甲.")]
-        [InlineData("cjk-heavenly-stem", 11, "11.")]
+        [InlineData("cjk-earthly-branch", 1, "子、")]
+        [InlineData("cjk-earthly-branch", 13, "13、")]
+        [InlineData("cjk-heavenly-stem", 1, "甲、")]
+        [InlineData("cjk-heavenly-stem", 11, "11、")]
         // Ethiopic numeric (§7.2)'s own algorithm.
-        [InlineData("ethiopic-numeric", 100, "፻.")]
+        [InlineData("ethiopic-numeric", 100, "፻/ ")]
         // Armenian variants (§6.1) - lower-armenian is new; upper-armenian is an alias of armenian; both
         // need their thousands place (armenian previously silently dropped it above 999).
         [InlineData("lower-armenian", 1, "ա.")]
@@ -240,8 +240,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("japanese-informal", 110, "百十、")]
         [InlineData("korean-hangul-formal", 10, "일십, ")]
         // hiragana-iroha/katakana-iroha (§6.2) - previously silently reused the dictionary-order table.
-        [InlineData("hiragana-iroha", 1, "い.")]
-        [InlineData("katakana-iroha", 1, "イ.")]
+        [InlineData("hiragana-iroha", 1, "い、")]
+        [InlineData("katakana-iroha", 1, "イ、")]
         public async Task Marker_NewOrFixedListStyleType_RendersExpectedGlyph(string listStyleType, int index, string expected)
         {
             var items = string.Concat(Enumerable.Range(1, index).Select(i => $"<li id='i{i}'>x</li>"));

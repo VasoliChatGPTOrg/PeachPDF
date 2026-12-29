@@ -41,6 +41,17 @@ namespace PeachBrackets.Engine.Tests.CSS
         [InlineData("-webkit-writing-mode: vertical-rl", "writing-mode", null)]
         [InlineData("-webkit-font-feature-settings: \"liga\" 0", "font-feature-settings", null)]
         [InlineData("-webkit-text-decoration-line: underline", "text-decoration-line", null)]
+        // EPUB 3.3, appendix E: the prefixed properties of EPUB 3 books.
+        [InlineData("-epub-writing-mode: vertical-rl", "writing-mode", null)]
+        [InlineData("-epub-text-orientation: upright", "text-orientation", null)]
+        [InlineData("-epub-hyphens: auto", "hyphens", null)]
+        [InlineData("-epub-line-break: strict", "line-break", null)]
+        [InlineData("-epub-word-break: keep-all", "word-break", null)]
+        [InlineData("-epub-text-align-last: center", "text-align-last", null)]
+        [InlineData("-epub-text-emphasis-style: sesame", "text-emphasis-style", null)]
+        [InlineData("-epub-text-underline-position: under", "text-underline-position", null)]
+        [InlineData("-epub-text-transform: -epub-fullwidth", "text-transform", null)]
+        [InlineData("-webkit-text-combine: horizontal", "text-combine-upright", null)]
         public void LonghandAlias_IsCreatedAsTheStandardProperty(string declaration, string standardName, System.Type? expectedType)
         {
             var property = ParseDeclaration(declaration);
@@ -48,6 +59,24 @@ namespace PeachBrackets.Engine.Tests.CSS
             Assert.Equal(standardName, property.Name);
             Assert.True(property.HasValue);
             if (expectedType != null) Assert.IsType(expectedType, property);
+        }
+
+        // The keywords of the prefixed property that the standard one has under another name (EPUB 3.3, appendix E); they are none of the standard property's own.
+        [Theory]
+        [InlineData("-epub-text-orientation: vertical-right", "mixed")]
+        [InlineData("-epub-text-orientation: sideways-right", "sideways")]
+        [InlineData("-webkit-text-orientation: rotate-right", "sideways")]
+        [InlineData("-epub-text-combine: horizontal", "all")]
+        [InlineData("-epub-text-underline-position: alphabetic", "auto")]
+        [InlineData("-epub-ruby-position: before", "over")]
+        [InlineData("text-orientation: vertical-right", null)]
+        [InlineData("text-combine-upright: horizontal", null)]
+        public void AKeywordOfThePrefixedSpelling_IsReadAsTheStandardOne(string declaration, string? value)
+        {
+            var property = ParseDeclaration(declaration);
+
+            Assert.Equal(value is not null, property.HasValue);
+            if (value is not null) Assert.Equal(value, property.Value);
         }
 
         [Theory]

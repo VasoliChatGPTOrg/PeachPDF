@@ -1,3 +1,5 @@
+using PeachBrackets.Css;
+using PeachBrackets.Html.Utils;
 using PeachDrawing.Core;
 using System.Threading.Tasks;
 
@@ -17,5 +19,30 @@ namespace PeachBrackets.Html.Dom
     {
         internal static ValueTask LayoutFootnoteBodyFor(Canvas g, CssBox body, Rect contentRect, HtmlContainerInt container) =>
             RunningElementLayout.LayoutRunningElementFor(g, body, contentRect, container);
+
+        /// <summary>
+        /// Lays <paramref name="body"/> out as a block of the vertical flow whose block axis is <paramref name="axis"/>, with lines as long as the ones of the flow, at the
+        /// start of the axis.
+        /// </summary>
+        internal static async ValueTask LayoutFootnoteBodyBesideTheText(
+            Canvas g, CssBox body, VerticalColumnFlow.BlockAxis axis, double available, double lineTop, double lineLength, HtmlContainerInt container)
+        {
+            var (left, _) = axis.Physical(0, available);
+
+            if (body.WritingMode.Value.IsVertical())
+            {
+                CssBox.StateInlineExtentOf(body, lineLength, lineLength, lineLength);
+                await RunningElementLayout.LayoutRunningElementFor(
+                    g, body, new Rect(left, lineTop, available, lineLength), container, axis.BlockStartIsRight ? WritingMode.VerticalRl : WritingMode.VerticalLr);
+            }
+            else
+            {
+                // A note in horizontal lines beside vertical text: a block of its own, which is not cut.
+                await RunningElementLayout.LayoutRunningElementFor(g, body, new Rect(left, lineTop, available / 2, lineLength), container);
+            }
+
+            var (start, _) = axis.Logical(body.Location.X, body.ActualRight);
+            if (start != 0) body.OffsetLeft(axis.Displacement(start));
+        }
     }
 }

@@ -110,14 +110,16 @@ namespace PeachBrackets.Html.Dom
             var container = HtmlContainer;
             if (container is null) return false;
 
+            ColumnsToCut = null;
             var heightIsAuto = !CssValueParser.IsValidLength(Height);
             var inline = heightIsAuto
-                ? Math.Max(1, container.PageSize.Height)
+                ? Math.Max(1, StripInlineExtent ?? VerticalLineRoom())
                 : Math.Max(1, CssLayoutEngine.DefiniteContentHeight(this));
 
             var gap = CssLayoutEngineColumns.ColumnGap(this, inline);
 
             var (count, columnSize) = CssLayoutEngineColumns.ResolveColumns(this, inline, gap);
+            (_rare ??= new BoxRareState()).VerticalColumnCount = count;
             if (count < 2 || columnSize <= 0) return false;
 
             var widthIsAuto = !CssValueParser.IsValidLength(Width);
@@ -160,6 +162,7 @@ namespace PeachBrackets.Html.Dom
             // The long strip is not a real extent of the document, and the box's own width is settled below
             // from the strips actually used - not from the length of the long one.
             container.ActualSize = sizeBefore;
+            if (MovedFrom(clientLeft, clientRight) is var placed && placed != 0) OffsetLeft(-placed);
             Location = Location with { X = originalLocationX };
             ActualRight = originalRight;
 
@@ -169,7 +172,25 @@ namespace PeachBrackets.Html.Dom
             var root = VerticalColumnFlow.Build(this, axis);
 
             var balances = ColumnFill.Value != ColumnFillMode.Auto;
+
             var (strips, used) = VerticalColumnFlow.PackAll(root, count, available, balances);
+
+            // A box that begins the flow itself is as tall as the page, so that its notes stand beside its columns also when these need no second page.
+            if (heightIsAuto && widthIsAuto && root.Kids.Count > 0
+                && (StandsInAFlowThatGoesOnOverPages
+                    || BeginsAFlowOfPages
+                        && (IsRootOrBodyOfTheDocument || strips.Exists(strip => strip.Index >= count || strip.Opener is not null)
+                            || container.HasFootnotes && container.FootnoteCallsIn(this).Count > 0)))
+            {
+                CssLayoutEngine.ShrinkAutoWidthTo(this, frame, root.Kids[^1].End);
+                ActualBottom = clientTop + inline + ActualPaddingBottom + ActualBorderBottomWidth;
+                StripInlineExtent = null;
+                ColumnsFullInlineExtent = null;
+                BlockAxisColumnRuleSegments = null;
+                container.ClearCapturedInstances(this);
+                ColumnsToCut = new VerticalColumnFlow.UncutColumns(count, columnSize, gap, inline, frame.InlineStartIsBottom, balances);
+                return true;
+            }
 
             var pitch = columnSize + gap;
             var inlineStartIsBottom = frame.InlineStartIsBottom;
@@ -189,43 +210,122 @@ namespace PeachBrackets.Html.Dom
             if (widthIsAuto)
             {
                 CssLayoutEngine.ShrinkAutoWidthTo(this, frame, used);
+
+                // The box may have been moved to its place in the containing block at the width it has now, and its content with it.
+                var moved = MovedFrom(clientLeft, clientRight);
+                axis = new VerticalColumnFlow.BlockAxis(clientLeft + moved, clientRight + moved, frame.BlockStartIsRight);
             }
 
             ActualBottom = clientTop + inline + ActualPaddingBottom + ActualBorderBottomWidth;
             StripInlineExtent = null;
             ColumnsFullInlineExtent = null;
 
-            RecordVerticalColumnRules(strips, clientTop, inline, gap, inlineStartIsBottom, axis);
+            RecordVerticalColumnRules(strips, clientTop, gap, inlineStartIsBottom, axis);
 
             // Every strip is a fragmentainer (css-break-3 §2: "a column in multi-column layout"). A box cut
             // across strips has the geometry of its last piece alone, so each strip states what it holds.
-            container.ClearCapturedInstances(this);
-
-            if (root.Kids.Count > 0 && root.Kids[0].Line is null)
-            {
-                var lineStrips = VerticalColumnFlow.LineStrips(root);
-                var parentContext = container.CurrentFragmentainer;
-
-                for (var j = 0; j < strips.Count; j++)
-                {
-                    var strip = strips[j];
-                    var top = clientTop + strip.Dy;
-                    var band = (top, top + strip.Height);
-                    var slot = container.HasRealPageGrid ? container.SlotStartingAt(top) : 0;
-                    var (snapshot, continuing) = VerticalColumnFlow.SnapshotOf(root, j, axis, strips, lineStrips);
-                    var (stripLeft, stripRight) = axis.Physical(strip.Origin, strip.Origin + strip.Extent);
-                    var stripContext = new FragmentainerContext(container, this, slot, band, inheritsSuppression: true);
-
-                    container.RecordCapturedInstance(
-                        this, slot, band, (stripLeft, stripRight), snapshot, continuing,
-                        stripContext, parentContext, blockAxisIsHorizontal: true);
-                }
-            }
+            RecordStrips(root, axis, strips, clientTop);
 
             // Absolutely positioned children resolve against the container once it has its final size.
             await LayoutOutOfFlowChildrenAgain(g);
 
             return true;
+        }
+
+        /// <summary>How far the edge that the block axis of this vertical box starts at is from where it was, at the content edges <paramref name="clientLeft"/> and <paramref name="clientRight"/>.</summary>
+        private double MovedFrom(double clientLeft, double clientRight) =>
+            WritingModeFrame.For(this).BlockStartIsRight ? ClientRight - clientRight : ClientLeft - clientLeft;
+
+        /// <summary>States what each of <paramref name="strips"/> holds, for the fragments of the pages, and returns the fragmentainer each of them is.</summary>
+        /// <param name="contextOf">the fragmentainer a strip is in, or null when it is the page that is being laid out</param>
+        private List<(int Slot, (double Top, double Bottom) Band, FragmentainerContext Context)> RecordStrips(
+            VerticalColumnFlow.Node root, VerticalColumnFlow.BlockAxis axis, List<VerticalColumnFlow.Strip> strips, double clientTop,
+            Func<VerticalColumnFlow.Strip, FragmentainerContext?>? contextOf = null)
+        {
+            var container = HtmlContainer!;
+            container.ClearCapturedInstances(this);
+            var recorded = new List<(int Slot, (double Top, double Bottom) Band, FragmentainerContext Context)>(strips.Count);
+            if (root.Kids.Count == 0 || root.Kids[0].Line is not null) return recorded;
+
+            var lineStrips = VerticalColumnFlow.LineStrips(root);
+
+            IReadOnlySet<CssBox>? continuedFrom = null;
+
+            for (var j = 0; j < strips.Count; j++)
+            {
+                var strip = strips[j];
+                var top = clientTop + strip.Dy;
+                var band = (top, top + strip.Height);
+                var slot = container.HasRealPageGrid ? container.SlotStartingAt(top) : 0;
+                var (snapshot, continuing) = VerticalColumnFlow.SnapshotOf(root, j, axis, strips, lineStrips);
+                var (stripLeft, stripRight) = axis.Physical(strip.Origin, strip.Origin + strip.Extent);
+                var stripContext = new FragmentainerContext(container, this, slot, band, inheritsSuppression: true);
+
+                container.RecordCapturedInstance(
+                    this, slot, band, (stripLeft, stripRight), snapshot, continuing,
+                    stripContext, contextOf?.Invoke(strip) ?? container.CurrentFragmentainer, blockAxisIsHorizontal: true, continuedFrom);
+                continuedFrom = continuing;
+                recorded.Add((slot, band, stripContext));
+            }
+
+            RecordRepeatedGroupsAgain(this, recorded);
+            return recorded;
+        }
+
+        /// <summary>
+        /// The columns of this vertical multi-column box when it stands in a vertical flow that goes on over pages. The box is laid out as one long column then, and
+        /// <see cref="ContinueVerticalFlowOnFollowingPagesAsync"/> cuts it with the flow, which knows where the box begins on its page.
+        /// </summary>
+        internal VerticalColumnFlow.UncutColumns? ColumnsToCut
+        {
+            get => _rare?.ColumnsToCut;
+            set
+            {
+                if (_rare is null)
+                {
+                    if (value is null) return;
+                    _rare = new BoxRareState();
+                }
+
+                _rare.ColumnsToCut = value;
+            }
+        }
+
+        /// <summary>States the columns of <paramref name="node"/>, the node of this box in a flow that was cut and moved, whose pages are <paramref name="pages"/>.</summary>
+        private async ValueTask FinishColumnsOnPages(
+            Canvas g, VerticalColumnFlow.Node node, List<(int Slot, (double Top, double Bottom) Band, FragmentainerContext Context)> pages, double clientTop)
+        {
+            var rows = node.Rows!;
+            RecordVerticalColumnRules(rows.Strips, clientTop, rows.Columns.Gap, rows.Columns.StartsAtBottom, rows.Axis);
+            RecordStrips(rows.Root, rows.Axis, rows.Strips, clientTop, strip => pages.Count > 0 ? pages[node.Splits![strip.Page].Strip].Context : null);
+            await LayoutOutOfFlowChildrenAgain(g);
+        }
+
+        /// <summary>The headers and footers of the tables in this flow were recorded where the tables were laid out, on the long strip: here each is recorded in the strip it went to.</summary>
+        private static void RecordRepeatedGroupsAgain(CssBox box, List<(int Slot, (double Top, double Bottom) Band, FragmentainerContext Context)> strips)
+        {
+            var isCleared = false;
+
+            foreach (var child in box.Boxes)
+            {
+                if (child is not CssProxyBox proxy)
+                {
+                    RecordRepeatedGroupsAgain(child, strips);
+                    continue;
+                }
+
+                if (proxy.SourceGeometry is not { } geometry) continue;
+
+                var container = box.HtmlContainer!;
+                if (!isCleared) container.ClearCapturedInstances(box);
+                isCleared = true;
+
+                var middle = (proxy.Location.Y + proxy.ActualBottom) / 2;
+                var at = strips.FindLastIndex(strip => strip.Band.Top <= middle + 0.01);
+                var (slot, band, context) = strips[Math.Max(0, at)];
+                var self = new FragmentainerContext(container, proxy.SourceBox, slot, band, inheritsSuppression: true);
+                container.RecordRepeatingGroupInstance(box, slot, band, geometry, proxy.SourceBox, self, context);
+            }
         }
 
         /// <summary>
@@ -272,7 +372,7 @@ namespace PeachBrackets.Html.Dom
         }
 
         private void RecordVerticalColumnRules(
-            List<VerticalColumnFlow.Strip> strips, double clientTop, double inline, double gap, bool inlineStartIsBottom,
+            List<VerticalColumnFlow.Strip> strips, double clientTop, double gap, bool inlineStartIsBottom,
             VerticalColumnFlow.BlockAxis axis)
         {
             BlockAxisColumnRuleSegments = null;
@@ -291,9 +391,7 @@ namespace PeachBrackets.Html.Dom
                 var (left, right) = axis.Physical(strip.Origin, strip.Origin + runExtent);
                 var pitch = strip.Height + gap;
 
-                var y = inlineStartIsBottom
-                    ? clientTop + (inline - strip.Height - (strip.Index - 1) * pitch) - gap / 2
-                    : clientTop + strip.Index * pitch - gap / 2;
+                var y = clientTop + strip.Dy + (inlineStartIsBottom ? pitch : 0) - gap / 2;
 
                 (rules ??= []).Add((y, left, right));
             }

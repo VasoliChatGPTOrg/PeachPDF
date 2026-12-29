@@ -5169,6 +5169,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (PlacesItselfAsBlockBox)
             {
+                if (WritingMode.Value.IsVertical()) StateInlineExtentOfThePrincipalFlow();
+
                 // The engines MonolithicContent.RunsAnEngineOfItsOwn names, in the same order; this branch
                 // needs to know *which* one, which is why it cannot ask the combined predicate.
                 if (DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.InlineFlex)
@@ -6255,7 +6257,7 @@ namespace PeachBrackets.Html.Dom
         /// siblings - and between this box's own block-start/block-end edge and its first/last stacked
         /// child - DO really collapse per CSS2.1 §8.3.1 (issue #776), via
         /// <see cref="FoldOwnAdjoiningBlockStartMargins"/>/<see cref="IsBlockAxisMarginCollapseThrough"/>/
-        /// <see cref="FoldOwnTrailingBlockMargin"/> - the same primitives <see cref="CollapsedMarginBefore"/>
+        /// <see cref="FoldOwnAdjoiningVerticalBlockEndMargins"/> - the same primitives <see cref="CollapsedMarginBefore"/>
         /// and <see cref="MarginBottomCollapse"/> use for ordinary <c>horizontal-tb</c> block flow,
         /// generalized to read each box's own block-start/block-end physical side via
         /// <see cref="LogicalPropertyResolver"/> instead of assuming physical top/bottom. The child loop
@@ -6277,9 +6279,10 @@ namespace PeachBrackets.Html.Dom
         /// them takes part in the reflection or in margin collapse - per CSS2.1 §8.3.1 an out-of-flow box's
         /// margin never adjoins anything.
         /// </remarks>
-        private async ValueTask LayoutVerticalBlockChildren(Canvas g)
+        private async ValueTask LayoutVerticalBlockChildren(Canvas g, bool fitsItsContent = false)
         {
             var clientTop = ClientTop;
+            var (leftBefore, rightBefore) = (Location.X, ActualRight);
             var frame = WritingModeFrame.For(this);
 
             var widthIsAuto = !CssValueParser.IsValidLength(Width);
@@ -6287,6 +6290,12 @@ namespace PeachBrackets.Html.Dom
             // Inside a multi-column strip the inline extent is the strip's, definite whatever the height says.
             var stripExtent = StripInlineExtent;
             var heightIsAuto = stripExtent is null && !CssValueParser.IsValidLength(Height);
+
+            // What the blocks fill, and what percentages of it stand for: nothing while the size of this box is that of its content.
+            double? extent = stripExtent ?? (heightIsAuto ? null : CssLayoutEngine.DefiniteContentHeight(this));
+            var room = extent ?? VerticalLineRoom();
+            var holdsShorterBlocks = false;
+            var stacked = 0;
 
             double logicalBlockOffset = 0;
             var maxCrossExtent = clientTop;
@@ -6354,7 +6363,6 @@ namespace PeachBrackets.Html.Dom
                 var endSide = frame.BlockStartIsRight ? PhysicalSide.Left : PhysicalSide.Right;
 
                 var group = hasPrecedingSibling ? pendingGroup : new AdjoiningMarginSet();
-                var ownEndMargin = frame.BlockStartIsRight ? childBox.ActualMarginLeft : childBox.ActualMarginRight;
 
                 // Always folded (even when an override below supersedes it for THIS child's own
                 // position) - `group`'s true collapsed value is still what a self-collapsing child needs
@@ -6400,19 +6408,18 @@ namespace PeachBrackets.Html.Dom
                     ? marginBoxBlockStart.X - startMargin - childWidth
                     : marginBoxBlockStart.X + startMargin;
 
-                childBox.Location = new PaintPoint(trueX, clientTop);
-                childBox.ActualBottom = clientTop;
+                var (inlineStartMargin, inlineEndMargin) = frame.InlineStartIsBottom
+                    ? (childBox.ActualMarginBottom, childBox.ActualMarginTop)
+                    : (childBox.ActualMarginTop, childBox.ActualMarginBottom);
+                childBox.Location = new PaintPoint(trueX, clientTop + inlineStartMargin);
+                childBox.ActualBottom = childBox.Location.Y;
 
-                // A vertical block child of a column's content stretches across the same strip.
-                // A column-span: all child stretches across every column's inline extent instead.
-                childBox.StripInlineExtent = stripExtent is { } stripInline && childBox.WritingMode.Value.IsVertical()
-                    ? Math.Max(1, (ColumnsFullInlineExtent is { } fullInline && childBox.ColumnSpan.Value == ColumnSpanMode.All
-                            ? fullInline
-                            : stripInline) - childBox.ActualPaddingTop - childBox.ActualPaddingBottom
-                        - childBox.ActualBorderTopWidth - childBox.ActualBorderBottomWidth)
-                    : null;
+                // A column-span: all child stretches across every column's inline extent instead of the strip's.
+                var childExtent = extent is not null && ColumnsFullInlineExtent is { } fullInline && childBox.ColumnSpan.Value == ColumnSpanMode.All ? fullInline : extent;
+                StateInlineExtentOf(childBox, childExtent, childExtent ?? room, fitsItsContent ? null : childExtent);
 
                 await childBox.LayoutContentAtItsAssignedPosition(g);
+                if (childExtent is { } across) PlaceByAutoInlineMargins(childBox, across, frame.InlineStartIsBottom);
 
                 // A same-writing-mode, non-orthogonal child (excluded from the fit-content branch above)
                 // reaches its own auto-width shrink - if it has one - only now, inside its own content
@@ -6426,6 +6433,12 @@ namespace PeachBrackets.Html.Dom
                 // own Location.X against it - re-deriving Location.X again here from the placeholder
                 // childWidth would double-apply that same shift on top of an already-correct position.
                 childWidth = childBox.ActualRight - childBox.Location.X;
+
+                // A table, a flex or grid container and a horizontal block of the size of their content grow away from the edge they were placed at.
+                if (frame.BlockStartIsRight && marginBoxBlockStart.X - startMargin - childBox.ActualRight is var toItsPlace && Math.Abs(toItsPlace) > 0.01)
+                {
+                    childBox.OffsetLeft(toItsPlace);
+                }
 
                 // IsBlockAxisMarginCollapseThrough mirrors IsMarginCollapseThrough's own recursive
                 // "self-collapsing empty box" definition, gated on this child's already-resolved
@@ -6444,7 +6457,7 @@ namespace PeachBrackets.Html.Dom
                     // following box from the last REAL anchor, not from each self-collapsing box in
                     // between).
                     //
-                    // FoldSelfCollapsingBlockMargins, not just ownEndMargin: a self-collapsing child's own
+                    // FoldSelfCollapsingBlockMargins, not just its own end margin: a self-collapsing child's own
                     // FoldOwnAdjoiningBlockStartMargins call above only walked its first-in-flow-child
                     // chain, missing a second (or later) self-collapsing SIBLING descendant - the whole
                     // self-collapsing subtree's margins (every descendant, not just the first-child chain)
@@ -6460,12 +6473,24 @@ namespace PeachBrackets.Html.Dom
                 {
                     logicalBlockOffset += startMargin + childWidth;
                     pendingGroup = new AdjoiningMarginSet();
-                    pendingGroup.Fold(ownEndMargin);
+                    childBox.FoldOwnAdjoiningVerticalBlockEndMargins(ref pendingGroup, startSide, endSide);
                 }
 
                 hasPrecedingSibling = true;
-                maxCrossExtent = Math.Max(maxCrossExtent, childBox.ActualBottom);
+                holdsShorterBlocks |= stacked > 0 && Math.Abs(childBox.ActualBottom + inlineEndMargin - maxCrossExtent) > 0.01 || !DomUtils.ContainsInlinesOnly(childBox);
+                stacked++;
+                maxCrossExtent = Math.Max(maxCrossExtent, childBox.ActualBottom + inlineEndMargin);
                 stackedChildren?.Add(childBox);
+            }
+
+            if (extent is null && VerticalInlineRoom is null && holdsShorterBlocks && maxCrossExtent > clientTop)
+            {
+                // The box is as long as the longest of its blocks, and the others fill it: a background, a border and centred text reach that far.
+                (Location, ActualRight) = (Location with { X = leftBefore }, rightBefore);
+                StripInlineExtent = maxCrossExtent - clientTop;
+                await LayoutVerticalBlockChildren(g, fitsItsContent: true);
+                StripInlineExtent = null;
+                return;
             }
 
             // Handed to PerformLayoutEpilogue rather than reflected here - see _pendingCrossAxisRtlReflection's
@@ -6475,15 +6500,9 @@ namespace PeachBrackets.Html.Dom
             _pendingBottomFloats = bottomFloats is { Count: > 0 } ? bottomFloats : null;
 
             // Issue #776: fold in whatever is still open from the last stacked child (or a trailing run
-            // of self-collapsing siblings) - and, when this box's own block-end edge qualifies (mirrors
-            // MarginBottomCollapse's own gate), this box's own block-end margin too.
-            if (hasPrecedingSibling)
+            // of self-collapsing siblings), unless it leaves this box to collapse with its own behind it.
+            if (hasPrecedingSibling && !LetsLastBlockEndMarginOut())
             {
-                if (widthIsAuto)
-                {
-                    FoldOwnTrailingBlockMargin(ref pendingGroup);
-                }
-
                 logicalBlockOffset += pendingGroup.CollapsedValue;
             }
 
@@ -6742,37 +6761,42 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Mirrors <see cref="MarginBottomCollapse"/> for the vertical block axis: folds this box's own
-        /// block-end margin into <paramref name="trailingGroup"/> (already carrying the contribution of
-        /// its own last stacked child, including through any trailing run of self-collapsing children)
-        /// when this box's own block-end edge qualifies to collapse through - so it ends up baked into
-        /// <c>logicalBlockOffset</c> (and, via <see cref="CssLayoutEngine.ShrinkAutoWidthTo"/>, this box's
-        /// own resolved size) exactly the way <see cref="MarginBottomCollapse"/> bakes the equivalent
-        /// value into <see cref="ActualBottom"/> for ordinary <c>horizontal-tb</c> flow.
+        /// <see cref="CollapsesBlockEndMarginWithLastChild"/> along the block axis of vertical text (CSS 2.1 section 8.3.1): whether the block-end margin of the last stacked child leaves
+        /// this box, to collapse with its own behind its edge. A box in a parent of another writing mode is a formatting context of its own (CSS Writing Modes 4 section 7.3).
         /// </summary>
-        /// <remarks>
-        /// Gated identically to <see cref="MarginBottomCollapse"/>'s own "is this box its own parent's
-        /// last child" condition (see that method's own extensive comment on why the gate is load-bearing
-        /// against double-counting): this box's own margin only ever gets to fold in here when nothing
-        /// else will separately collapse against it afterward - i.e. when this box has no following
-        /// sibling within its own parent, whichever parent that is (an ordinary horizontal-tb block flow,
-        /// or - the case this generalizes to - another <see cref="LayoutVerticalBlockChildren"/> stacking
-        /// loop one level up, which folds every child's own raw margin into ITS OWN running group
-        /// regardless of position, exactly mirroring how an ordinary sibling's own trailing margin is
-        /// read by <see cref="FoldMarginsPrecedingChild"/> for the next box in line).
-        /// </remarks>
-        private void FoldOwnTrailingBlockMargin(ref AdjoiningMarginSet trailingGroup)
-        {
-            if (ParentBox is null || ParentBox.IndexOfChild(this) != ParentBox.Boxes.Count - 1 ||
-                !(ParentBox.BlockEndMargin < 0.1) ||
-                !(BlockEndPadding < 0.1) || !(BlockEndBorderWidth < 0.1) ||
-                !OverflowKeepsFlow ||
-                HasDifferentWritingModeFromParent)
-            {
-                return;
-            }
+        private bool LetsLastBlockEndMarginOut() =>
+            WritingMode.Value.IsVertical()
+            && !HasDifferentWritingModeFromParent
+            && !CssValueParser.IsValidLength(Width)
+            && !DomUtils.EstablishesIndependentFormattingContext(this)
+            && OverflowKeepsFlow
+            && BlockEndPadding < 0.1
+            && BlockEndBorderWidth < 0.1
+            && (!CssValueParser.IsValidLength(MinWidth) || CssValueParser.ParseLength(MinWidth, ContainingBlock.Size.Width, this) <= 0);
 
-            trailingGroup.Fold(BlockEndMargin);
+        /// <summary>
+        /// <see cref="FoldOwnAdjoiningBlockEndMargins"/> along the block axis of vertical text: the margin of this box at <paramref name="endSide"/> and those of the last children
+        /// that reach its edge.
+        /// </summary>
+        private void FoldOwnAdjoiningVerticalBlockEndMargins(ref AdjoiningMarginSet margins, PhysicalSide startSide, PhysicalSide endSide)
+        {
+            margins.Fold(PhysicalMargin(endSide));
+
+            var current = this;
+
+            for (var depth = 0; depth < 1000 && current.LetsLastBlockEndMarginOut(); depth++)
+            {
+                if (current.Boxes.LastOrDefault(IsBlockEndMarginChainMember) is not { } last) return;
+
+                if (last.IsBlockAxisMarginCollapseThrough(last.ActualRight - last.Location.X))
+                {
+                    last.FoldSelfCollapsingBlockMargins(ref margins, startSide, endSide);
+                    return;
+                }
+
+                margins.Fold(last.PhysicalMargin(endSide));
+                current = last;
+            }
         }
 
         /// <summary>
@@ -8952,7 +8976,7 @@ namespace PeachBrackets.Html.Dom
             // it is the engine's own final answer, and this page-context mover (built for an ordinary
             // block sibling with siblings and a page grid of its own to relocate against) would ask the
             // same question again with none of that context and can disagree.
-            if ((avoidsBreak || monolithic) && !_earlyBreakTaken && !PositionAssignedByEngine && !HoldsAFloatThatRanAcrossFragmentainers())
+            if ((avoidsBreak || monolithic) && !_earlyBreakTaken && !PositionAssignedByEngine && !IsPartOfAVerticalFlow && !HoldsAFloatThatRanAcrossFragmentainers())
             {
                 // The space this box's own top already sits in - BlockConstraint.For reproduces the same
                 // shifted-grid convention (see HtmlContainer.PageIndexOf) the pre-BlockConstraint version
@@ -8986,6 +9010,8 @@ namespace PeachBrackets.Html.Dom
             }
 
 
+            await ContinueVerticalFlowOnFollowingPagesAsync(g);
+
             // widows (§5.4): a paragraph-like box (real line boxes, not multicol's atomic-child model -
             // which never splits a child, so this defect can't occur there in the first place) whose last
             // fragment keeps too few lines. `orphans` is settled at the break point and is decided there
@@ -8999,7 +9025,9 @@ namespace PeachBrackets.Html.Dom
             // rewind, which lay it out again from another page's top, put it back where it was. Its last line was
             // then left across the page foot with no fragment on the next page, and was drawn on no page. Its
             // widows are relaxed instead, as they are when they cannot be satisfied (�4.3).
-            if (DomUtils.ContainsInlinesOnly(this) && LineBoxes.Count > 1
+            //
+            // Not for a vertical paragraph either: its lines stand side by side, and VerticalColumnFlow keeps its widows where they are cut.
+            if (DomUtils.ContainsInlinesOnly(this) && LineBoxes.Count > 1 && !WritingMode.Value.IsVertical()
                 && !_earlyBreakTaken && !PositionAssignedByEngine && Position.Value is not PositionMode.Absolute
                 && int.TryParse(Widows, out var widows) && OrphansOf(this) is var orphans
                 && (orphans > 1 || widows > 1))
@@ -11333,7 +11361,7 @@ namespace PeachBrackets.Html.Dom
         /// hardcoded Top/Right/Bottom/Left accessor - the primitive <see cref="FoldOwnAdjoiningBlockStartMargins"/>
         /// uses to ask "which physical value does this box have on the axis the CALLER cares about" (see
         /// that method's own remarks for why the axis is caller-supplied rather than re-derived per box),
-        /// and <see cref="BlockEndMargin"/>/<see cref="BlockEndBorderWidth"/>/<see cref="BlockEndPadding"/>
+        /// and <see cref="BlockEndBorderWidth"/>/<see cref="BlockEndPadding"/>
         /// use for a box's own, always-self-consistent block-end side. Issue #776: before this, the
         /// margin-collapse cluster only ever read physical Top/Bottom, which is correct for every
         /// <c>horizontal-tb</c> box but meaningless for a <c>vertical-rl</c>/<c>vertical-lr</c> box's own
@@ -11364,21 +11392,13 @@ namespace PeachBrackets.Html.Dom
             _ => ActualPaddingLeft
         };
 
-        /// <summary>This box's own block-end physical side, per its own resolved <see cref="WritingMode"/>.</summary>
-        /// <remarks>
-        /// Unlike block-START (see <see cref="FoldOwnAdjoiningBlockStartMargins"/>'s own <c>side</c>
-        /// parameter), a box's own block-END is always safe to resolve from ITS OWN writing mode directly
-        /// - <see cref="FoldOwnTrailingBlockMargin"/>, the only caller, is always asking about a box's
-        /// relationship to its own immediate parent (gated on their writing modes matching), never
-        /// walking across a chain of different boxes the way the block-start fold does.
-        /// </remarks>
         /// <summary>Whether this box's <c>overflow</c> leaves it an ordinary block for margin collapsing: <c>visible</c>, or the <c>body</c>'s that went to the viewport
         /// (css-overflow-3 3.3), which makes it no scroll container.</summary>
         internal bool OverflowKeepsFlow => Overflow.Value == PeachBrackets.Css.Overflow.Visible || DomUtils.OverflowPropagatesToViewport(this);
 
+        /// <summary>This box's own block-end physical side, per its own resolved <see cref="WritingMode"/>.</summary>
         private PhysicalSide BlockEnd => LogicalPropertyResolver.BlockEnd(WritingMode.Value);
 
-        private double BlockEndMargin => PhysicalMargin(BlockEnd);
         private double BlockEndBorderWidth => PhysicalBorderWidth(BlockEnd);
         private double BlockEndPadding => PhysicalPadding(BlockEnd);
 
@@ -11644,9 +11664,10 @@ namespace PeachBrackets.Html.Dom
             // keeps its first child's margin inside it (CSS 2.1 §8.3.1 "margins of ... elements that establish new block formatting contexts do not collapse
             // with their in-flow children"; css-flexbox-1 §4): walking on into its children would fold that margin into the group that positions the box
             // itself, so the margin was applied twice - once moving the box, once inside it - while the box's height counted it once. (The document's root box is
-            // not one: it is the bookkeeping box above <html>, and the margins of the page's first elements are meant to reach it.)
+            // not one: it is the bookkeeping box above <html>, and the margins of the page's first elements are meant to reach it.) The first margin in the
+            // columns of a multi-column box stays in its first column in the same way (css-multicol-1 §2).
             while (chainMembers.Count < 1000 && current.OverflowKeepsFlow &&
-                   !current.DerivedStyle.IsFlowRoot && (current.ParentBox is null || !DomUtils.EstablishesIndependentFormattingContext(current)) &&
+                   !current.DerivedStyle.IsFlowRoot && !current.EstablishesMultiColumnContext && (current.ParentBox is null || !DomUtils.EstablishesIndependentFormattingContext(current)) &&
                    current.PhysicalBorderWidth(side) < 0.1 && current.PhysicalPadding(side) < 0.1)
             {
                 // A captioned table's grid decoration box (TableGridDecorationBox, issue #721) is a
@@ -12193,7 +12214,31 @@ namespace PeachBrackets.Html.Dom
             }
 
             Location = Location with { Y = Location.Y + amount };
+            MoveRecordedRules(0, amount);
             OnTranslated(0, amount);
+        }
+
+        /// <summary>Moves the lines this box has recorded to draw, where they stand on the page: the collapsed borders of a table and the rules between columns.</summary>
+        private void MoveRecordedRules(double dx, double dy)
+        {
+            if (_rare is null) return;
+
+            for (var i = 0; i < CollapsedBorderSegments?.Count; i++)
+            {
+                CollapsedBorderSegments[i] = CollapsedBorderSegments[i].Moved(dx, dy);
+            }
+
+            for (var i = 0; i < ColumnRuleSegments?.Count; i++)
+            {
+                var (x, top, bottom) = ColumnRuleSegments[i];
+                ColumnRuleSegments[i] = (x + dx, top + dy, bottom + dy);
+            }
+
+            for (var i = 0; i < BlockAxisColumnRuleSegments?.Count; i++)
+            {
+                var (y, left, right) = BlockAxisColumnRuleSegments[i];
+                BlockAxisColumnRuleSegments[i] = (y + dy, left + dx, right + dx);
+            }
         }
 
         /// <summary>
@@ -12372,6 +12417,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             Location = Location with { X = Location.X + amount };
+            MoveRecordedRules(amount, 0);
             OnTranslated(amount, 0);
         }
 
@@ -12397,6 +12443,7 @@ namespace PeachBrackets.Html.Dom
                 b.OffsetLeft(amount, this);
             }
 
+            MoveRecordedRules(amount, 0);
             OnTranslated(amount, 0);
         }
 

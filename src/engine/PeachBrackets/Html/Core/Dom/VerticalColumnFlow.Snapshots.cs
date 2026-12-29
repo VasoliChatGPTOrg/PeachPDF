@@ -116,6 +116,7 @@ namespace PeachBrackets.Html.Dom
                     node.Box, new PaintPoint(left, node.VirtualTop + dy), right, node.VirtualBottom + dy);
 
                 if (node.Pieces.Keys.Last() > strip) continuing.Add(node.Box);
+                if (node.Pieces.Keys.First() == strip && MarkerOf(node.Box) is { } marker) snapshot.AddWhole(marker);
 
                 if (node.Kids.Count > 0 && node.Kids[0].Line is not null)
                 {
@@ -130,6 +131,13 @@ namespace PeachBrackets.Html.Dom
                 foreach (var floated in node.Anchored)
                 {
                     if (floated.Strip == strip) snapshot.AddWhole(floated.Box);
+                }
+
+                if (node.Backdrop is { } backdrop && BackdropIn(node, strip) is { } shown)
+                {
+                    (left, right) = axis.Physical(shown.Start - strips[strip].Shift, shown.End - strips[strip].Shift);
+                    snapshot.Add(backdrop.Box, new PaintPoint(left, backdrop.VirtualTop + dy), right, backdrop.VirtualBottom + dy);
+                    if (node.Pieces.Keys.Last() > strip) continuing.Add(backdrop.Box);
                 }
             }
 

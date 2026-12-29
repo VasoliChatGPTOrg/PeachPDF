@@ -163,6 +163,12 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
         [InlineData("japanese-formal", "、")]
         [InlineData("korean-hangul-formal", ", ")]
         [InlineData("KOREAN-HANJA-FORMAL", ", ")]
+        // Sections 6.1 to 6.3 and 7.2 state these; a full stop stood behind them.
+        [InlineData("cjk-decimal", "、")]
+        [InlineData("cjk-heavenly-stem", "、")]
+        [InlineData("hiragana-iroha", "、")]
+        [InlineData("Katakana", "、")]
+        [InlineData("ethiopic-numeric", "/ ")]
         public void TheMarkerSuffix_IsThePerStyleOne(string style, string suffix)
         {
             Assert.Equal(suffix, EastAsianCounterStyles.SuffixOf(style));

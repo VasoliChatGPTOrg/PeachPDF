@@ -90,7 +90,8 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>Whether <paramref name="slot"/> has a note area, so that it is a page even where no text is on it.</summary>
-        internal bool HoldsFootnotes(int slot) => _footnoteAreasBySlot.TryGetValue(slot, out var areas) && areas.Exists(area => area.Pieces is { Count: > 0 });
+        internal bool HoldsFootnotes(int slot) => _footnoteAreasBySlot.TryGetValue(slot, out var areas) && areas.Exists(area => area.Pieces is { Count: > 0 })
+            || _verticalFootnotesBySlot.ContainsKey(slot);
 
         /// <summary>The last page that notes go on to, or null when none do.</summary>
         internal int? LastSlotOfContinuedFootnotes =>

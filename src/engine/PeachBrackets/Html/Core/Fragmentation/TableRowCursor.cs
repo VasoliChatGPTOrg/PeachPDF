@@ -65,7 +65,8 @@ namespace PeachBrackets.Html.Fragmentation
         {
             CurrentY = top;
             MaxRight = maxRight;
-            MaxBottom = 0d;
+            // Not zero: the row axis of a vertical table is physical X, which is negative far along a flow that is not cut into pages yet.
+            MaxBottom = top;
             SlotIndex = slotIndex;
             IsVertical = isVertical;
         }

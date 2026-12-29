@@ -259,11 +259,18 @@ namespace PeachBrackets.Html.Paint
                 return ink is { Width: > 0, Height: > 0 };
             }
 
-            if (marker.Words.Count > 0 && fragment.TryGetWordRect(marker.Words[0], out ink))
-                return true;
-
             ink = Rect.Empty;
-            return false;
+            var isHere = false;
+
+            foreach (var word in marker.Words)
+            {
+                if (!fragment.TryGetWordRect(word, out var rect)) continue;
+
+                ink = isHere ? Rect.Union(ink, rect) : rect;
+                isHere = true;
+            }
+
+            return isHere;
         }
 
         /// <summary>

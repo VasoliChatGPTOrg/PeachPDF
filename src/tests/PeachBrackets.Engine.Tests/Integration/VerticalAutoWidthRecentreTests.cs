@@ -65,14 +65,17 @@ public class VerticalAutoWidthRecentreTests
         }
     }
 
-    [Fact]
-    public async Task AFixedMarginBox_IsNotMoved()
+    /// <summary>
+    /// No auto margin to resolve: with every value given, the margin at the end of the containing block's lines is the one that is not kept (CSS 2.1 section 10.3.3, which
+    /// CSS Writing Modes 4 section 7.1 has for the box of an orthogonal flow too), so the box stands at their start, whichever side its own lines begin at.
+    /// Browsers place both boxes there; the vertical-rl one stood at the end edge before.
+    /// </summary>
+    [Theory]
+    [InlineData("vertical-rl")]
+    [InlineData("vertical-lr")]
+    public async Task AFixedMarginBox_StandsAtTheStartOfItsContainer(string writingMode)
     {
-        // No auto margin to resolve: vertical-rl keeps its block-start (right) edge where it was and vertical-lr its left one.
-        var (parent, rl) = await LayoutAsync("vertical-rl", "margin-left:7pt");
-        Assert.Equal(parent.ClientLeft + 400, rl.ActualRight, 2);
-
-        var (parentLr, lr) = await LayoutAsync("vertical-lr", "margin-left:7pt");
-        Assert.Equal(parentLr.ClientLeft + 7, lr.Location.X, 2);
+        var (parent, child) = await LayoutAsync(writingMode, "margin-left:7pt");
+        Assert.Equal(parent.ClientLeft + 7, child.Location.X, 2);
     }
 }

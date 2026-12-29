@@ -54,7 +54,7 @@ namespace PeachBrackets.Html.Dom
         /// </para>
         /// </remarks>
         internal static async ValueTask LayoutRunningElementFor(
-            Canvas g, CssBox runningBox, Rect marginBoxContentRect, HtmlContainerInt container)
+            Canvas g, CssBox runningBox, Rect marginBoxContentRect, HtmlContainerInt container, WritingMode? writingMode = null)
         {
             var savedParent = runningBox.ParentBox;
             var syntheticContainer = new CssBox(null, null)
@@ -64,6 +64,8 @@ namespace PeachBrackets.Html.Dom
                 Location = new PaintPoint(marginBoxContentRect.X, marginBoxContentRect.Y),
                 Size = new Size(marginBoxContentRect.Width, marginBoxContentRect.Height)
             };
+
+            if (writingMode is { } mode) syntheticContainer.WritingMode = CssProperty<WritingMode>.FromValue(mode == WritingMode.VerticalRl ? "vertical-rl" : "vertical-lr", mode);
 
             // Before the reparent, deliberately. Re-resolving `content` re-runs
             // CssContentEngine.ApplyContent, whose open-quote/close-quote handling walks

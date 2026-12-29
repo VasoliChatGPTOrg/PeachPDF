@@ -216,6 +216,17 @@ namespace PeachBrackets.Html.Dom
             || !(box.IsInline || box.DerivedStyle.ActualDisplay is Css.Keywords.Block or Css.Keywords.ListItem or Css.Keywords.FlowRoot)
             || HoldsAFloat(box);
 
+        /// <summary>Whether <paramref name="box"/> stands somewhere in <paramref name="outer"/>.</summary>
+        internal static bool IsIn(CssBox box, CssBox outer)
+        {
+            for (var parent = box.ParentBox; parent is not null; parent = parent.ParentBox)
+            {
+                if (ReferenceEquals(parent, outer)) return true;
+            }
+
+            return false;
+        }
+
         private static bool HoldsAFloat(CssBox box)
         {
             foreach (var child in box.Boxes)

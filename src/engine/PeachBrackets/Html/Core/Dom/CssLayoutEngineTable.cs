@@ -28,7 +28,7 @@ namespace PeachBrackets.Html.Dom
     /// <summary>
     /// Layout engine for tables executing the complex layout of tables with rows/columns/headers/etc.
     /// </summary>
-    internal sealed class CssLayoutEngineTable
+    internal sealed partial class CssLayoutEngineTable
     {
         /// <summary>
         /// the main box of the table
@@ -475,6 +475,7 @@ namespace PeachBrackets.Html.Dom
 
             var writingMode = tableBox.WritingMode.Value;
             _isVertical = writingMode.IsVertical();
+            _verticalRoom = _isVertical ? VerticalRoomOf(tableBox) : null;
             _rowAxisStartIsAtMax = LogicalPropertyResolver.BlockStart(writingMode) is PhysicalSide.Right or PhysicalSide.Bottom;
             _isFixedLayout = tableBox.TableLayout.Value == TableLayoutMode.Fixed
                 && CssValueParser.IsValidLength(_isVertical ? tableBox.Height : tableBox.Width);
@@ -874,6 +875,7 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
+                if (_isVertical) await MeasureVerticalCells(g);
                 var availCellSpace = CalculateColumnWidths();
                 _columnWidthDeclared = Array.ConvertAll(_columnWidths!, width => !double.IsNaN(width));
 
@@ -1887,6 +1889,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 KeepOnThePageOf(proxy, segments, before);
+                for (var i = before; i < segments.Count; i++) segments[i] = segments[i] with { ShownBy = proxy };
             }
 
             if (_headerBox is not null) _headerBox.CollapsedBorderSegments = headerSegments;
@@ -3501,7 +3504,7 @@ namespace PeachBrackets.Html.Dom
         /// case <see cref="GetAvailableTableWidth"/> is only a placeholder and nothing may be squeezed toward it.
         /// </summary>
         private bool HasNoDefiniteExtentToShrinkToward =>
-            _isVertical && !_widthSpecified && !CssLayoutEngine.IsHeightDefinite(_tableBox.ContainingBlock);
+            _isVertical && !_widthSpecified && _verticalRoom is null && !CssLayoutEngine.IsHeightDefinite(_tableBox.ContainingBlock);
 
         /// <summary>Whether <paramref name="available"/> is the table's own maximum content width, to within two pixels (see <see cref="TakeExcessFromUndeclaredColumns"/>).</summary>
         /// <remarks>
@@ -3515,6 +3518,8 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private bool IsSizedToThisTablesMaximum(double available)
         {
+            if (_isVertical) return false;
+
             _tableBox.GetMinMaxWidth(_graphics, out _, out var tableMaximum);
             var tolerance = TableInlineBorderStart + TableInlineBorderEnd + TableInlinePaddingStart + TableInlinePaddingEnd;
             return Math.Abs(available - tableMaximum) <= tolerance + 2 * Length.PointsPerPx;
@@ -3990,7 +3995,16 @@ namespace PeachBrackets.Html.Dom
             // before this runs) geometry, rather than _topCaptionsHeight - a per-engine-instance field
             // that resets to 0 on a continuation's fresh instance even though the caption above it was
             // laid out by an earlier one. Reading the caption box itself is correct on every pass alike.
-            if (_isVertical)
+            if (_isVertical && _rowAxisStartIsAtMax)
+            {
+                // The mirror image of the case below: the top caption is on the right of the grid.
+                var right = _topCaptions.Count > 0 ? _topCaptions[^1].Location.X - _topCaptions[^1].ActualMarginRight : _tableBox.ActualRight;
+
+                decorationBox.Location = new PaintPoint(_tableBox.Location.X + _tableBox.ActualRight - gridBorderBoxBottom, _tableBox.Location.Y);
+                decorationBox.ActualRight = right;
+                decorationBox.ActualBottom = _tableBox.ActualBottom;
+            }
+            else if (_isVertical)
             {
                 var gridBorderBoxTop = _topCaptions.Count > 0
                     ? _topCaptions[^1].ActualRight + _topCaptions[^1].ActualMarginRight
@@ -4062,7 +4076,8 @@ namespace PeachBrackets.Html.Dom
             // otherwise. _topCaptionsHeight is now a real row-axis-thickness scalar for a vertical table
             // too (LayoutCaptionGroup above is writing-mode-aware), so including it unconditionally here
             // is correct for both orientations, not merely harmless.
-            var startY = Math.Max((_isVertical ? _tableBox.ClientLeft : _tableBox.ClientTop) + _topCaptionsHeight + StartYSpacing(), 0);
+            // The floor is the top of the document; along physical X there is none.
+            var startY = Math.Max((_isVertical ? _tableBox.ClientLeft : _tableBox.ClientTop) + _topCaptionsHeight + StartYSpacing(), _isVertical ? double.NegativeInfinity : 0);
 
             var container = _tableBox.HtmlContainer;
             // A vertical table's own rows advance along physical X, not physical Y, so they have no
@@ -5401,6 +5416,7 @@ namespace PeachBrackets.Html.Dom
         private void RelocateColumnsAcrossPageBoundaries(int placedRows)
         {
             if (!_isVertical || _bodyRows.Count == 0 || placedRows == 0) return;
+            if (_tableBox.IsPartOfAVerticalFlow) return;
 
             // A continuation pass resumes only the still-open cell content of a row already placed by an
             // earlier pass - row 0's geometry (this method's own reference for every column's position) is
@@ -7364,6 +7380,7 @@ namespace PeachBrackets.Html.Dom
                     // table and everything after it carry the gap that run's break left inside the cell.
                     if (!_isVertical) cell.ActualBottom = cell.Location.Y;
                 }
+                if (_isVertical) StateVerticalCellRoom(cell, width, isExtent: true);
 
                 // width is the cell's column-axis extent (from _columnWidths[], physical Y for a vertical
                 // table) - ActualBottom for a vertical table, ActualRight otherwise.
@@ -7429,6 +7446,9 @@ namespace PeachBrackets.Html.Dom
                 // setup), so no cell reached from this loop ever stops mid-fragment - PendingBreakToken is
                 // always null here, and the two Math.Max calls never actually compete over the same cell.
                 if (_isVertical) cell.ActualBottom = Math.Max(cell.ActualBottom, cell.Location.Y + width);
+
+                // Lines that run right to left were set from the right edge of a cell no wider yet than its own edges, so the cell grew to the left of where it was put.
+                if (_isVertical && Math.Abs(cell.Location.X - currentY) > 0.001) cell.OffsetLeft(currentY - cell.Location.X);
 
                 // Did this cell finish? Asked here because here is the only place the answer exists: a
                 // box's record is cleared at the start of its next layout, and the engine's whole-table
@@ -8272,6 +8292,12 @@ namespace PeachBrackets.Html.Dom
             // (always-inline) axis rather than a flex container's main axis (which flex-direction can
             // point at either logical axis).
             var inlineSizeCss = _isVertical ? _tableBox.Height : _tableBox.Width;
+            if (_verticalRoom is { } room)
+            {
+                if (_tableBox.StripInlineExtent is not null && CssValueParser.IsValidLength(inlineSizeCss)) _widthSpecified = true;
+                return room;
+            }
+
             // The vertical (physical-Y) axis has no relationship to per-page horizontal reflow - a
             // vertical table's own pagination is deferred whole (#762), same as GetAvailableTableWidth's
             // own remarks above. The horizontal axis resolves through the same page-aware basis an
@@ -8368,21 +8394,6 @@ namespace PeachBrackets.Html.Dom
             maxFullWidths = new double[_columnWidths!.Length];
             minFullWidths = new double[_columnWidths.Length];
 
-            // CssBox.GetMinMaxWidth/GetMinimumWidth measure a box's own content-intrinsic size by
-            // walking its (horizontal) word wrapping - there is no writing-mode-aware equivalent that
-            // measures a vertical-writing-mode cell's own inline-axis (physical Y) content extent the
-            // way CreateVerticalLineBoxes lays it out. Building one is real, separate feature work
-            // (tracked as a follow-up), not a mechanical remap, so a vertical table's auto (unspecified-
-            // width) columns fall back to splitting the available inline space evenly instead: min=0,
-            // max=+Infinity for every applicable column skips this method's whole content-measurement
-            // loop and lets DetermineMissingColumnWidths' own "spread extra width between all columns"
-            // step (which needs no content-based bound to work) do the actual distribution.
-            if (_isVertical)
-            {
-                for (var i = 0; i < maxFullWidths.Length; i++) maxFullWidths[i] = double.PositiveInfinity;
-                return;
-            }
-
             var availCellWidth = GetAvailableCellWidth();
             List<(int Col, int Span, double Min, double Max)>? spanning = null;
 
@@ -8405,18 +8416,18 @@ namespace PeachBrackets.Html.Dom
                     var col = _columnWidths.Length > realCol ? realCol : _columnWidths.Length - 1;
 
                     if ((onlyNans && !double.IsNaN(_columnWidths[col])) || i >= row.Boxes.Count) continue;
-                    cell.GetMinMaxWidth(_graphics, out var minWidth, out var maxWidth);
+                    var (minWidth, maxWidth) = CellContentInlineSize(cell);
                     minWidth = QuirksNowrapMinimumWidth(cell, minWidth, availCellWidth);
 
                     // Clamp by the cell's own CSS min-width/max-width, if explicitly set, so a cell
                     // can cap or raise the column's content-driven bounds independent of its content.
-                    if (CssValueParser.IsValidLength(cell.MaxWidth))
+                    if (CssValueParser.IsValidLength(CellInlineMaxSize(cell)))
                     {
-                        maxWidth = Math.Min(maxWidth, CssValueParser.ParseLength(cell.MaxWidth, availCellWidth, cell));
+                        maxWidth = Math.Min(maxWidth, CssValueParser.ParseLength(CellInlineMaxSize(cell), availCellWidth, cell));
                     }
-                    if (cell.MinWidth != "0" && CssValueParser.IsValidLength(cell.MinWidth))
+                    if (CellInlineMinSize(cell) != "0" && CssValueParser.IsValidLength(CellInlineMinSize(cell)))
                     {
-                        minWidth = Math.Max(minWidth, CssValueParser.ParseLength(cell.MinWidth, availCellWidth, cell));
+                        minWidth = Math.Max(minWidth, CssValueParser.ParseLength(CellInlineMinSize(cell), availCellWidth, cell));
                     }
                     maxWidth = Math.Max(maxWidth, minWidth);
 
@@ -8675,17 +8686,7 @@ namespace PeachBrackets.Html.Dom
 
                     var spannedWidth = GetSpannedMinWidth(row, col, colspan) + GetInteriorSpacing(col, colspan);
 
-                    // CssBox.GetMinMaxWidth has no vertical-writing-mode-aware equivalent - see
-                    // GetColumnsMinMaxWidthByContent's own remarks - so a vertical table's content-
-                    // driven minimum falls back to 0 (only an explicit min-width/min-height still
-                    // constrains the column) rather than measuring horizontal word-wrap content that
-                    // does not describe this cell's own (vertical) flow.
-                    var cellMinWidth = 0d;
-                    if (!_isVertical)
-                    {
-                        cell.GetMinMaxWidth(_graphics, out cellMinWidth, out _);
-                        cellMinWidth = QuirksNowrapMinimumWidth(cell, cellMinWidth, availCellWidth);
-                    }
+                    var cellMinWidth = QuirksNowrapMinimumWidth(cell, CellContentInlineSize(cell).Min, availCellWidth);
 
                     // A vertical table's column-sizing hint IS a cell's own explicit `height`
                     // (CellInlineSize - see CalculateColumnWidths), and CSS 2.1 17.5.3 makes a table

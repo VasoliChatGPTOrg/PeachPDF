@@ -45,7 +45,7 @@ namespace PeachBrackets.Html.Paint
         /// <param name="g">the device to draw into</param>
         /// <param name="box">the box whose text style is painted</param>
         /// <param name="fragment">the fragment whose words are painted</param>
-        private void PaintWords(Canvas g, CssBox box, BoxFragment fragment)
+        internal void PaintWords(Canvas g, CssBox box, BoxFragment fragment)
         {
             if (box.Width is null or { Length: <= 0 }) return;
 
@@ -389,7 +389,7 @@ namespace PeachBrackets.Html.Paint
             // ascent difference so every fragment's baseline lines up. This is exactly 0 for an ordinary
             // word (font == ActualFont), so it is a no-op there.
             var font = fontOverride ?? CssBox.ResolveWordFont(word, styleSource);
-            var baselineAdjust = styleSource.ActualFont.Ascent - font.Ascent;
+            var baselineAdjust = styleSource.ActualFont.TextBaselineOffset - font.TextBaselineOffset;
             var baselineShift = 0.0;
 
             // A synthesized font-variant-position sub/superscript then moves off that shared baseline by
@@ -447,7 +447,14 @@ namespace PeachBrackets.Html.Paint
                 // A browser puts a line of text on a whole device pixel vertically, so the same text reads alike wherever the layout above it left it
                 // (a flex item centered at a half pixel, a box after a fractional line height). Opt-in with the rest of the pixel snapping.
                 if (box.HtmlContainer is { SnapBoxDecorationsToCssPixels: true })
-                    wordTop = snapsThroughTranslation ? DecorationPixelSnapping.SnapBaselineUnderTranslation(g, wordTop, font.Ascent) : DecorationPixelSnapping.SnapBaseline(g, wordTop, font.Ascent);
+                {
+                    // The baseline of the box's own font is what is put on the pixel, so that a part in another font stays on it.
+                    var ownTop = rect.Y + baselineShift;
+                    var ownAscent = styleSource.ActualFont.Ascent;
+                    var snapped = snapsThroughTranslation ? DecorationPixelSnapping.SnapBaselineUnderTranslation(g, ownTop, ownAscent) : DecorationPixelSnapping.SnapBaseline(g, ownTop, ownAscent);
+                    wordTop += snapped - ownTop;
+                }
+
                 var wordPoint = new PaintPoint(rect.X, wordTop);
                 PaintTextShadows(g, effectsStyle ?? styleSource, font, text, wordPoint, textSize, wordFeatures, logicalText);
                 g.DrawString(text, font, colorOverride ?? styleSource.ActualTextFillColor, wordPoint, textSize, styleSource.ActualLetterSpacing, styleSource.ActualFontPalette, wordFeatures, logicalText);
@@ -577,7 +584,7 @@ namespace PeachBrackets.Html.Paint
                 // rect.Y + its own box font's ascent.
                 _ => (
                     new PaintPoint(rightToLeft ? (edge?.Edge ?? rect.Right + advance) - advance : edge?.Edge ?? rect.X - advance,
-                        rect.Y + styleSource.ActualFont.Ascent - font.Ascent + baselineShift),
+                        rect.Y + styleSource.ActualFont.TextBaselineOffset - font.TextBaselineOffset + baselineShift),
                     new Size(advance, font.Height)),
             };
 

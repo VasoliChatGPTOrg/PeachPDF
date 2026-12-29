@@ -738,6 +738,9 @@ namespace PeachBrackets.Html.Dom
             // ends with a float deferred to a column that never came would otherwise hand it to the first column of the next.
             var deferredAtTheStart = columnsBox.SnapshotDeferredFloats();
 
+            // How far the document reaches is the furthest any box ever did: a discarded attempt with taller columns would count, too.
+            var actualSizeBeforeTheFill = htmlContainer.ActualSize;
+
             for (var attempt = 0; ; attempt++)
             {
                 (carry, contentBottom, filledColumns, var heightForFirstLines) =
@@ -813,6 +816,7 @@ namespace PeachBrackets.Html.Dom
 
                 PassRewind.RollBackTo(resume, children);
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
+                htmlContainer.ActualSize = actualSizeBeforeTheFill;
 
                 // The attempt being discarded recorded columns of its own - but only its own: an earlier
                 // run sharing this (columnsBox, startSlot) slot already finished and must not be erased

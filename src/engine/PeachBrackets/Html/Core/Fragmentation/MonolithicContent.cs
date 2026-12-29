@@ -227,6 +227,11 @@ namespace PeachBrackets.Html.Fragmentation
         /// predicate can never disagree with what actually ran.
         /// </para>
         /// <para>
+        /// <b>A flow with more lines than the page is wide goes on over the pages all the same</b>: it is laid out
+        /// whole here, as one long strip, and <c>CssBox.ContinueVerticalFlowOnFollowingPagesAsync</c> cuts that strip
+        /// into pages between its lines, across the page and not down it.
+        /// </para>
+        /// <para>
         /// <b>A vertical multi-column container is included.</b> Its columns are strips stacked along the
         /// inline axis (<c>CssBox.TryLayoutVerticalColumnsAsync</c>), all inside the one page band, and the
         /// flow is cut between them after layout rather than resumed, so it cannot hand back a resumption

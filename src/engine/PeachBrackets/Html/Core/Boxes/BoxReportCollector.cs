@@ -54,11 +54,16 @@ namespace PeachBrackets.Html.Boxes
             var left = area.DividerRect.X;
             var top = area.DividerRect.Y;
             var bottom = area.DividerRect.Y + area.DividerRect.Height;
+            var right = area.DividerRect.X + area.DividerRect.Width;
             foreach (var body in area.Bodies)
+            {
+                left = Math.Min(left, body.Rect.X);
+                right = Math.Max(right, body.Rect.X + body.Rect.Width);
                 bottom = Math.Max(bottom, body.Rect.Y + body.Rect.Height);
+            }
 
             var report = new BoxReport(BoxReportKind.Footnotes, context.Page, context.Frame.X(left), context.Frame.Y(top),
-                area.DividerRect.Width / context.Ppp, (bottom - top) / context.Ppp, context.SheetWidth, context.SheetHeight);
+                (right - left) / context.Ppp, (bottom - top) / context.Ppp, context.SheetWidth, context.SheetHeight);
             root.Add(report);
             foreach (var body in area.Bodies)
                 AddBox(context, report, body);

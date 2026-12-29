@@ -1507,7 +1507,7 @@ namespace PeachBrackets.Css
                         RaiseErrorOccurred(ParseError.ValueMissing, token.Position);
                     else if (property != null)
                     {
-                        if (property.TrySetValue(value))
+                        if (property.TrySetValue(LegacyPropertyValues.Rewrite(propertyName, value) ?? value))
                             property.IsImportant = important;
                         else if (_parser.Options.QuirksMode && QuirkyValues.Rewrite(propertyName, value) is { } quirky && property.TrySetValue(quirky))
                             property.IsImportant = important;

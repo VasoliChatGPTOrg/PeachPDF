@@ -1479,6 +1479,10 @@ namespace PeachBrackets.Html.Fragmentation
         /// whether the fragmentainers follow one another along the inline axis of a vertical writing mode, so a
         /// box cut between them is cut across its width — see <see cref="FragmentRegion"/>.
         /// </param>
+        /// <param name="continuedFrom">
+        /// the boxes that carry on from the fragmentainer before, for a caller whose fragmentainers are on
+        /// pages of their own; those of the one recorded before it in the slot if it states none.
+        /// </param>
         internal void RecordCapturedInstance(
             CssBox contextRoot,
             int slot,
@@ -1488,7 +1492,8 @@ namespace PeachBrackets.Html.Fragmentation
             IReadOnlySet<CssBox> continuing,
             FragmentainerContext self,
             FragmentainerContext? parentContext,
-            bool blockAxisIsHorizontal = false)
+            bool blockAxisIsHorizontal = false,
+            IReadOnlySet<CssBox>? continuedFrom = null)
         {
             if (!_capturedInstances.TryGetValue((contextRoot, slot), out var fragmentainers))
             {
@@ -1511,7 +1516,7 @@ namespace PeachBrackets.Html.Fragmentation
                     BlockAxisIsHorizontal: blockAxisIsHorizontal),
                 geometry,
                 continuing,
-                fragmentainers.Count > 0 ? fragmentainers[^1].Continuing : NoBoxes,
+                continuedFrom ?? (fragmentainers.Count > 0 ? fragmentainers[^1].Continuing : NoBoxes),
                 self,
                 parentContext,
                 ContextRoot: contextRoot));
@@ -3271,7 +3276,7 @@ namespace PeachBrackets.Html.Fragmentation
                         var resumes = ResumesAnEarlierFragment(draft);
                         var continues = ContinuesIntoALaterFragment(draft);
                         var blockStartIsRight =
-                            LogicalPropertyResolver.BlockStart(draft.Box.WritingMode.Value) == PhysicalSide.Right;
+                            BlockStartsAtTheRight(draft.Box);
 
                         return
                         [
@@ -4484,6 +4489,7 @@ namespace PeachBrackets.Html.Fragmentation
                     // already re-inserts them in (ascending SourceIndex, lowest first) to undo this same
                     // detachment on the tree itself; merging here mirrors that.
                     var detachedSourceIndex = FindDetachedSourceIndices(box, fragmentainers);
+                    var holdsRepeatedGroupsOnly = fragmentainers.TrueForAll(static f => f.DetachedSourceRoot is not null);
 
                     var pendingDetached = new List<(int SourceIndex, int FragmentainerIndex)>();
                     for (var i = 0; i < fragmentainers.Count; i++)
@@ -4518,6 +4524,13 @@ namespace PeachBrackets.Html.Fragmentation
                         // did before captured instances existed.
                         if (!HeldByAny(fragmentainers, childBox))
                         {
+                            // A table's own instances are of its header and footer only: its rows are the enclosing column's.
+                            if (capture is not null && holdsRepeatedGroupsOnly)
+                            {
+                                if (snapshot is null || snapshot.Holds(childBox)) yield return (childBox, snapshot, capture, instance);
+                                continue;
+                            }
+
                             // Inside an outer column the same container is walked once per outer column, and an in-flow
                             // child its inner columns here do not hold is in another outer column's: read live, it was
                             // drawn again at its final position over the page's whole region.
@@ -4735,8 +4748,9 @@ namespace PeachBrackets.Html.Fragmentation
 
             // A float the column's fill did not place - it stopped before reaching it, so it is in the next column's flow - is
             // not in the column's snapshot, and what the box holds now is where a later column put it.
-            if (capture is not null && snapshot is not null && childBox.IsFloated && !snapshot.Holds(childBox)) return false;
-
+            // The column of a vertical flow states every box that has something in it (VerticalColumnFlow.SnapshotOf), so any other one is in another column.
+            if (capture is not null && snapshot is not null && (childBox.IsFloated || capture.Value.Region.BlockAxisIsHorizontal && !childBox.IsExcludedFromFlow)
+                && !snapshot.Holds(childBox)) return false;
 
             return true;
         }
@@ -5098,6 +5112,10 @@ namespace PeachBrackets.Html.Fragmentation
             return indices;
         }
 
+        // The box behind the rows of a captioned table is anonymous and has the writing mode of no one.
+        private static bool BlockStartsAtTheRight(CssBox box) =>
+            LogicalPropertyResolver.BlockStart((box.IsTableGridDecorationBox ? box.ParentBox! : box).WritingMode.Value) == PhysicalSide.Right;
+
         /// <summary>
         /// The whole unbroken box this fragment is a block-axis slice of — §6.2's <c>slice</c> rendering
         /// "with no breaks present", measured in the axis the break actually falls in.
@@ -5148,7 +5166,7 @@ namespace PeachBrackets.Html.Fragmentation
                     total += width;
                 }
 
-                return LogicalPropertyResolver.BlockStart(draft.Box.WritingMode.Value) == PhysicalSide.Right
+                return BlockStartsAtTheRight(draft.Box)
                     ? new Rect(bounds.Right + preceding - total, bounds.Y, total, bounds.Height)
                     : new Rect(bounds.X - preceding, bounds.Y, total, bounds.Height);
             }

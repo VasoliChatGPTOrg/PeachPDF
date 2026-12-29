@@ -1150,10 +1150,15 @@ namespace PeachBrackets.Engine.Tests.Integration
             var topWord = LayoutHarness.Descendants(vTop!).SelectMany(b => b.Words).First();
             var bottomWord = LayoutHarness.Descendants(vBottom!).SelectMany(b => b.Words).First();
 
-            // 'bottom'-aligned content should sit further along the row axis (toward the cell's own
-            // ClientRight) than 'top'-aligned content, which stays put at its content-driven position.
-            Assert.True(bottomWord.Left > topWord.Left,
+            // 'bottom' is the block-end side of the cell and 'top' the block-start side (css-writing-modes-4 section 6.3, the line-relative
+            // mapping of css-tables): in vertical-rl the block axis runs to the left, so 'bottom' is on the left there, as browsers show it.
+            // (This expected the right side in both modes, which left 'top' content of a vertical-rl cell at the end of the row.)
+            var towardsTheEnd = writingMode == "vertical-rl" ? topWord.Left - bottomWord.Left : bottomWord.Left - topWord.Left;
+            Assert.True(towardsTheEnd > 50,
                 $"'bottom'-aligned word (X={bottomWord.Left}) should sit further along the row axis than 'top'-aligned word (X={topWord.Left})");
+            var startGap = writingMode == "vertical-rl" ? vTop!.ClientRight - topWord.Right : topWord.Left - vTop!.ClientLeft;
+            // A line can be a little narrower than its letters are high, which then stand out on both sides.
+            Assert.InRange(startGap, -1, 3);
 
             // And it must not have moved along the column axis at all - vertical-align is a row-axis-only
             // repositioning.
@@ -1379,10 +1384,10 @@ namespace PeachBrackets.Engine.Tests.Integration
         /// height the same deterministic way. The containing <c>div</c>'s own layout epilogue (which
         /// would otherwise be the only place its explicit 400pt height becomes live) hasn't run yet at
         /// the point this table — one of its children — lays out. Each row's cell sits in the table's
-        /// one (and only) column, so both share that column's own auto column-axis extent — which fills
-        /// the real 400pt available space (matching ordinary horizontal auto-table behavior mapped onto
-        /// the column axis) rather than shrinking toward zero, which is what a stale placeholder read
-        /// would have produced.
+        /// one (and only) column. The column is as long as the cells ask for: a table of auto size takes the
+        /// length of its content where that fits (CSS 2.1 section 17.5.2.2, the axes swapped), as a horizontal
+        /// one does. It was 400pt while the columns of a vertical table shared the available space evenly.
+        /// A stale placeholder read would have shrunk it toward zero.
         /// </summary>
         [Fact]
         public async Task PlainGridVerticalTable_AutoHeight_InsideADefiniteHeightAncestor_DoesNotShrinkColumnsTowardAPlaceholder()
@@ -1402,10 +1407,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.NotNull(a);
             Assert.NotNull(b);
 
-            // Neither cell shrinks toward zero (the stale-placeholder bug this guards against); the
-            // table's own auto column-axis extent instead fills the real 400pt available space.
-            Assert.InRange(a!.ActualBoxSizingHeight, 395, 405);
-            Assert.InRange(b!.ActualBoxSizingHeight, 395, 405);
+            // Neither cell shrinks toward zero (the stale-placeholder bug this guards against).
+            Assert.InRange(a!.ActualBoxSizingHeight, 149, 153);
+            Assert.InRange(b!.ActualBoxSizingHeight, 149, 153);
         }
 
         #region Vertical Table Row-Axis Width/Min-Width Enforcement Tests (issue #1131)

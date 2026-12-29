@@ -22,10 +22,10 @@ namespace PeachBrackets.Html.Dom
     /// </para>
     /// <para>
     /// The break points are the ones css-break-3 §4.1 lists for block flow: between sibling blocks (§4.1,
-    /// rule 1) and between line boxes inside a block (rule 2), never inside either. A box that is not
-    /// itself cut - a replaced element, a table, a flex or grid container, an orthogonal flow, a float -
-    /// is one indivisible piece, as css-break-3 §2 says monolithic content is; one that is taller than the
-    /// column overflows it rather than being cut.
+    /// rule 1) and between line boxes inside a block (rule 2), never inside either. A table is cut
+    /// between its rows. A box that is not itself cut - a replaced element, a flex or grid container, an
+    /// orthogonal flow, a float - is one indivisible piece, as css-break-3 §2 says monolithic content is; one
+    /// that is taller than the column overflows it rather than being cut.
     /// </para>
     /// </remarks>
     internal static partial class VerticalColumnFlow
@@ -81,24 +81,106 @@ namespace PeachBrackets.Html.Dom
 
             internal bool IsLeaf => Kids.Count == 0;
 
+            /// <summary>What stands in the columns of this box, which are cut with the pages.</summary>
+            internal ColumnRows? Rows { get; init; }
+
+            /// <summary>Whether this box has <see cref="Rows"/>, or one of the boxes in it does.</summary>
+            internal bool HoldsRows { get; set; }
+
+            /// <summary>How far <see cref="Start"/> is behind the place where the box was laid out, because a box before it takes another room than it was laid out with.</summary>
+            internal double Displaced { get; set; }
+
             /// <summary>
             /// Where a childless block taller than a column is cut: the strip and the logical range of each of its pieces, as css-break-3 section 4 has a block with
             /// a definite block size continue into the next fragmentainer. Null for a node that is not.
             /// </summary>
             internal List<(int Strip, double Start, double End)>? Splits { get; set; }
+
+            internal KeptRun? Kept { get; set; }
+
+            /// <summary>The header and footer this table, or the table this is a part of, repeats.</summary>
+            internal RepeatedGroups? Groups { get; set; }
+
+            /// <summary>The box a captioned table's border and background are painted by, which lies behind its rows.</summary>
+            internal Node? Backdrop { get; set; }
+
+            /// <summary>The header and footer of a cut table as the strips after and before the ones that hold them show them.</summary>
+            internal List<(int Strip, CssProxyBox Box)> Shown { get; } = [];
         }
 
         /// <summary>Builds the break-point tree of <paramref name="container"/>'s laid-out content.</summary>
-        internal static Node Build(CssBox container, BlockAxis axis)
+        internal static Node Build(CssBox container, BlockAxis axis, FragmentationContext context = FragmentationContext.Column)
         {
             var root = new Node(container, null, 0, 0);
-            Fill(root, axis);
+            Fill(root, axis, context);
             if (root.Kids.Count > 0) root.Start = root.Kids[0].Start;
-            foreach (var kid in root.Kids) kid.IsSpanning = kid.Box.ColumnSpan.Value == ColumnSpanMode.All;
+            if (context is FragmentationContext.Column)
+                foreach (var kid in root.Kids) kid.IsSpanning = kid.Box.ColumnSpan.Value == ColumnSpanMode.All;
             return root;
         }
 
-        private static void Fill(Node node, BlockAxis axis)
+        /// <summary>The break-point tree of <paramref name="block"/> alone, its own edges included, cut between pages.</summary>
+        internal static Node BuildBlock(CssBox block, BlockAxis axis)
+        {
+            var kid = WholeBlock(block, axis, FragmentationContext.Page);
+            var root = new Node(block, null, kid.Start, kid.End);
+            root.Kids.Add(kid);
+            if (IsVerticalTable(block)) FillTable(kid, axis, FragmentationContext.Page);
+            else if (IsCut(block)) Fill(kid, axis, FragmentationContext.Page);
+
+            return root;
+        }
+
+        /// <summary>The node each line, and each block that is not cut into lines, has in the tree of <paramref name="root"/>.</summary>
+        internal static (Dictionary<CssLineBox, Anchor> Lines, Dictionary<CssBox, Anchor> Blocks) NodesOf(Node root)
+        {
+            var lines = new Dictionary<CssLineBox, Anchor>();
+            var blocks = new Dictionary<CssBox, Anchor>(ReferenceEqualityComparer.Instance);
+            Add(root, null);
+            return (lines, blocks);
+
+            void Add(Node top, Node? holder) => Visit(top, node =>
+            {
+                if (node.Rows is { } rows) Add(rows.Root, node);
+                else if (node.Line is not null) lines[node.Line] = new Anchor(node, holder);
+                else if (node.IsLeaf) blocks[node.Box] = new Anchor(node, holder);
+
+                foreach (var floated in node.Anchored) blocks[floated.Box] = new Anchor(floated, holder);
+            });
+        }
+
+        /// <summary>The node <paramref name="box"/>, which is inline, stands in: its line, or the block that holds it in one piece.</summary>
+        internal static Anchor? NodeOf(CssBox box, (Dictionary<CssLineBox, Anchor> Lines, Dictionary<CssBox, Anchor> Blocks) nodes)
+        {
+            foreach (var word in box.Words)
+            {
+                if (word.Line is { } line && nodes.Lines.TryGetValue(line, out var node)) return node;
+            }
+
+            for (var outer = box; outer is not null; outer = outer.ParentBox)
+            {
+                if (nodes.Blocks.TryGetValue(outer, out var node)) return node;
+                foreach (var word in outer.Words)
+                {
+                    if (word.Line is { } line && nodes.Lines.TryGetValue(line, out var inLine)) return inLine;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>The boxes of <paramref name="root"/> that are on more than one page, once it was moved.</summary>
+        internal static HashSet<CssBox> BoxesInPieces(Node root)
+        {
+            var boxes = new HashSet<CssBox>(ReferenceEqualityComparer.Instance);
+            Visit(root, node =>
+            {
+                if (node.Line is null && node.Pieces.Count > 1) boxes.Add(node.Box);
+            });
+            return boxes;
+        }
+
+        private static void Fill(Node node, BlockAxis axis, FragmentationContext context)
         {
             var box = node.Box;
             node.Orphans = Math.Max(1, int.TryParse(box.Orphans, out var o) ? o : 1);
@@ -119,12 +201,14 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None)
                     {
-                        node.Anchored.Add(WholeBlock(child, axis));
+                        node.Anchored.Add(WholeBlock(child, axis, context));
                     }
                 }
 
                 return;
             }
+
+            node.HoldsRows |= node.Rows is not null;
 
             foreach (var child in box.Boxes)
             {
@@ -133,17 +217,23 @@ namespace PeachBrackets.Html.Dom
 
                 if (child.IsFloated)
                 {
-                    node.Anchored.Add(WholeBlock(child, axis));
+                    node.Anchored.Add(WholeBlock(child, axis, context));
                     continue;
                 }
 
                 if (child.IsOutOfFlow) continue;
 
-                var kid = WholeBlock(child, axis);
+                var kid = WholeBlock(child, axis, context);
 
-                if (IsCut(child))
+                if (context is FragmentationContext.Page && node.Kids.Count > 0 && node.Kids[^1].Box.UsedPageName != child.UsedPageName) kid.BreakBefore = true;
+
+                if (IsVerticalTable(child))
                 {
-                    Fill(kid, axis);
+                    FillTable(kid, axis, context);
+                }
+                else if (IsCut(child))
+                {
+                    Fill(kid, axis, context);
                     if (kid.Kids.Count > 0)
                     {
                         // A cut block keeps its own border box as its range, but never starts after its first
@@ -154,17 +244,19 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 node.Kids.Add(kid);
+                node.HoldsRows |= kid.HoldsRows |= kid.Rows is not null;
             }
         }
 
-        private static Node WholeBlock(CssBox box, BlockAxis axis)
+        private static Node WholeBlock(CssBox box, BlockAxis axis, FragmentationContext context)
         {
             var (start, end) = axis.Logical(box.Location.X, box.ActualRight);
             return new Node(box, null, start, end)
             {
-                BreakBefore = BreakValues.IsForcedBreak(box.BreakBefore.Value, FragmentationContext.Column),
-                BreakAfter = BreakValues.IsForcedBreak(box.BreakAfter.Value, FragmentationContext.Column),
-                AvoidInside = BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Column)
+                BreakBefore = BreakValues.IsForcedBreak(box.BreakBefore.Value, context),
+                BreakAfter = BreakValues.IsForcedBreak(box.BreakAfter.Value, context),
+                AvoidInside = BreakValues.AvoidsBreak(box.BreakInside.Value, context),
+                Rows = context is FragmentationContext.Page && box.ColumnsToCut is { } columns ? RowsOf(box, columns, axis.BlockStartIsRight) : null
             };
         }
 
@@ -191,6 +283,9 @@ namespace PeachBrackets.Html.Dom
             && !MonolithicContent.IsMonolithic(child)
             && (child.Boxes.Count > 0 || child.LineBoxes.Count > 0);
 
+        internal static bool IsBlockThatHoldsBlocks(CssBox box) =>
+            box.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem && box.WritingMode.Value.IsVertical() && box.PlacesItselfAsBlockBox;
+
         // ─── Packing ───────────────────────────────────────────────────────────────────────────────
 
         /// <summary>
@@ -206,6 +301,9 @@ namespace PeachBrackets.Html.Dom
             internal int Index { get; } = index;
 
             internal bool IsSpan { get; } = isSpan;
+
+            /// <summary>For a column of a box that goes on over pages, the page of the box it is on, from its first one.</summary>
+            internal int Page { get; init; }
 
             /// <summary>Where this strip begins on the long strip.</summary>
             internal double Start { get; } = start;
@@ -224,6 +322,9 @@ namespace PeachBrackets.Html.Dom
 
             /// <summary>How much of the block axis this strip's content takes, from its origin.</summary>
             internal double Extent { get; set; }
+
+            /// <summary>The box whose forced break begins this strip, and the side of a sheet that break asks for.</summary>
+            internal (CssBox Box, PageSide Side)? Opener { get; set; }
         }
 
         /// <summary>
@@ -232,7 +333,7 @@ namespace PeachBrackets.Html.Dom
         /// following one another along the block axis. Returns every strip in block order and the block
         /// extent they take together.
         /// </summary>
-        internal static (List<Strip> Strips, double Used) PackAll(Node root, int count, double available, bool balances)
+        internal static (List<Strip> Strips, double Used) PackAll(Node root, int count, double available, bool balances, Func<int, double>? sizes = null)
         {
             var strips = new List<Strip>();
             var origin = 0.0;
@@ -245,12 +346,12 @@ namespace PeachBrackets.Html.Dom
                 if (run.Count == 0) return;
 
                 var room = Math.Max(0, available - origin);
-                var size = balances ? BalancedSize(run, count, room) : room;
-                var runStrips = Pack(run, size, segment);
-                var by = strips.Count;
 
-                // The gap between the runs - a margin that did not collapse - is part of the flow.
-                origin += Math.Max(0, run[0].Start - previousEnd);
+                // The gap before the run - a margin that did not collapse - takes room of its first strip, and of no other.
+                var start = Math.Min(previousEnd, run[0].Start);
+                var size = balances ? BalancedSize(run, count, room, start) : room;
+                var runStrips = Pack(run, size, segment, sizes, start: start);
+                var by = strips.Count;
 
                 foreach (var node in run) Rebase(node, by);
                 foreach (var node in run) MeasureExtents(node, runStrips, by);
@@ -323,7 +424,8 @@ namespace PeachBrackets.Html.Dom
                 else
                 {
                     var strip = runStrips[node.Strip - by];
-                    strip.Extent = Math.Max(strip.Extent, node.End - strip.Start);
+                    var tail = node.Groups is { IsRepeated: true } groups && node.Kept is not { HoldsFooter: true } ? groups.Tail : 0;
+                    strip.Extent = Math.Max(strip.Extent, node.End + tail - strip.Start);
                 }
             }
 
@@ -356,40 +458,74 @@ namespace PeachBrackets.Html.Dom
         /// returns the strips, in order. The strip indexes recorded on the nodes are positions in the
         /// returned list; <see cref="PackAll"/> rebases them onto the whole list.
         /// </summary>
-        internal static List<Strip> Pack(IReadOnlyList<Node> run, double blockSize, int segment)
+        /// <param name="run">the nodes to place</param>
+        /// <param name="blockSize">how much of the block axis a strip holds</param>
+        /// <param name="segment">what the strips are numbered under</param>
+        /// <param name="sizes">the size of each strip by its index, where they differ, none larger than <paramref name="blockSize"/></param>
+        /// <param name="columns">how many strips are on one page, for columns: what begins a page begins the first of them</param>
+        /// <param name="start">where the first strip begins, before the first node when a margin stands there</param>
+        internal static List<Strip> Pack(
+            IReadOnlyList<Node> run, double blockSize, int segment, Func<int, double>? sizes = null, int columns = 1, double? start = null)
         {
-            var strips = new List<Strip> { new(segment, 0, isSpan: false, run.Count > 0 ? run[0].Start : 0) };
+            double SizeOf(int strip) => sizes?.Invoke(strip) ?? blockSize;
+            var strips = new List<Strip> { new(segment, 0, isSpan: false, start ?? (run.Count > 0 ? run[0].Start : 0)) };
             var current = strips[0].Start;
+            var size = SizeOf(0);
             var hasContent = false;
             var forceNext = false;
+            BreakMode? breakAfter = null;
+
+            // Where the outermost block begins that nothing of is placed yet: it goes to a new strip with its own edge and padding, not from its first line on.
+            double? opening = null;
 
             void StartStrip(double at)
             {
+                at = Math.Min(at, opening ?? at);
                 strips.Add(new Strip(segment, strips.Count, isSpan: false, at));
                 current = at;
+                size = SizeOf(strips.Count - 1);
                 hasContent = false;
                 forceNext = false;
             }
 
             void Place(Node node)
             {
+                var groups = node.Groups;
+                groups?.Settle(blockSize);
+                var lead = node.Box.DerivedStyle.ActualDisplay != Keywords.Table && groups is { IsRepeated: true } ? groups.Lead : 0;
+
                 if (node.BreakBefore || forceNext)
                 {
-                    if (hasContent) StartStrip(node.Start);
+                    if (hasContent)
+                    {
+                        var side = BreakValues.RequiredSide(node.Box.BreakBefore.Value, breakAfter);
+                        var beginsPage = node.BreakBefore && BreakValues.IsForcedBreak(node.Box.BreakBefore.Value, FragmentationContext.Page)
+                            || breakAfter is { } after && BreakValues.IsForcedBreak(after, FragmentationContext.Page);
+                        while (beginsPage && strips.Count % columns != 0) StartStrip(node.Start - lead);
+                        StartStrip(node.Start - lead);
+                        strips[^1].Opener = (node.Box, side);
+                    }
+
                     forceNext = false;
+                    breakAfter = null;
                 }
 
-                if (node.IsLeaf)
+                if (node.Rows is not null)
+                {
+                    PlaceRows(node, node.Rows);
+                }
+                else if (node.IsLeaf)
                 {
                     if (node.Line is null && node.Box.LineBoxes.Count == 0 && IsFragmentableBlock(node.Box) && node.End - node.Start > blockSize + Epsilon)
                     {
                         // A block with nothing in it but its own size is cut where the strips end, its first piece beginning in the strip it is in.
                         node.Splits = [];
+                        opening = null;
                         var cursor = node.Start;
 
                         while (cursor < node.End - Epsilon)
                         {
-                            var pieceEnd = Math.Min(node.End, current + blockSize);
+                            var pieceEnd = Math.Min(node.End, current + size);
                             if (pieceEnd <= cursor + Epsilon) pieceEnd = node.End;
 
                             node.Splits.Add((strips.Count - 1, cursor, pieceEnd));
@@ -403,16 +539,34 @@ namespace PeachBrackets.Html.Dom
                         return;
                     }
 
-                    if (hasContent && node.End - current > blockSize + Epsilon) StartStrip(node.Start);
+                    var tail = groups is { IsRepeated: true } ? groups.Tail : 0;
+                    if (node.Kept is { HoldsFooter: true }) tail = 0;
+
+                    // A run that no strip is long enough for is cut like any other.
+                    var kept = node.Kept is { } run && run.To - run.From + lead + tail <= SizeOf(strips.Count) + Epsilon ? node.Kept : null;
+                    var beginsRun = kept is null || node.Start <= kept.From + Epsilon;
+
+                    if (hasContent && beginsRun && (kept?.To ?? node.End) + tail - current > size + Epsilon)
+                    {
+                        StartStrip(node.Start - lead);
+
+                        // What the other columns of this page have no room for either goes to the next page.
+                        var needed = (kept?.To ?? node.End) + tail - current;
+                        var nextPage = ((strips.Count - 1) / columns + 1) * columns;
+                        while (columns > 1 && strips.Count <= nextPage && needed > size + Epsilon && needed <= blockSize + Epsilon) StartStrip(node.Start - lead);
+                    }
 
                     node.Strip = strips.Count - 1;
                     hasContent = true;
+                    opening = null;
                 }
                 else
                 {
+                    opening ??= node.Start;
+
                     // break-inside: avoid-column - move a block that would fit a fresh strip rather than split it.
-                    if (node.AvoidInside && hasContent && node.End - node.Start <= blockSize + Epsilon
-                        && node.End - current > blockSize + Epsilon)
+                    if (node.AvoidInside && hasContent && node.End - node.Start <= SizeOf(strips.Count) + Epsilon
+                        && node.End - current > size + Epsilon)
                     {
                         StartStrip(node.Start);
                     }
@@ -420,7 +574,35 @@ namespace PeachBrackets.Html.Dom
                     PlaceKids(node);
                 }
 
-                if (node.BreakAfter) forceNext = true;
+                if (node.BreakAfter) (forceNext, breakAfter) = (true, node.Box.BreakAfter.Value);
+            }
+
+            void PlaceRows(Node node, ColumnRows rows)
+            {
+                if (hasContent && current + size - node.Start - rows.StartEdge < Math.Min(rows.Least(blockSize), blockSize - rows.StartEdge) - Epsilon) StartStrip(node.Start);
+
+                var first = strips.Count - 1;
+                rows.Cut(current + size - node.Start - rows.StartEdge, blockSize, page => SizeOf(first + page));
+
+                node.Splits = [];
+                opening = null;
+                var cursor = node.Start;
+
+                for (var i = 0; i < rows.Extents.Count; i++)
+                {
+                    if (i > 0) StartStrip(cursor);
+
+                    var end = cursor + rows.Extents[i] + (i == 0 ? rows.StartEdge : 0) + (i == rows.Extents.Count - 1 ? rows.EndEdge : 0);
+                    node.Splits.Add((strips.Count - 1, cursor, end));
+                    cursor = end;
+                }
+
+                node.Strip = strips.Count - 1;
+                hasContent = true;
+
+                var grows = cursor - node.End;
+                if (Math.Abs(grows) > 1e-6) ShiftWhatFollows(run, node, grows);
+                node.End = cursor;
             }
 
             void PlaceKids(Node node)
@@ -446,7 +628,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     var fit = 0;
                     while (index + fit < lines.Count
-                           && ((!hasContent && fit == 0) || lines[index + fit].End - current <= blockSize + Epsilon))
+                           && ((!hasContent && fit == 0) || lines[index + fit].End - current <= size + Epsilon))
                     {
                         fit++;
                     }
@@ -470,7 +652,7 @@ namespace PeachBrackets.Html.Dom
                     }
 
                     for (var i = 0; i < fit; i++) lines[index + i].Strip = strips.Count - 1;
-                    if (fit > 0) hasContent = true;
+                    if (fit > 0) (hasContent, opening) = (true, null);
                     index += fit;
 
                     if (index < lines.Count) StartStrip(lines[index].Start);
@@ -502,10 +684,10 @@ namespace PeachBrackets.Html.Dom
         /// The least strip size, no larger than <paramref name="available"/>, that holds <paramref name="run"/>
         /// in <paramref name="count"/> strips - <c>column-fill: balance</c>.
         /// </summary>
-        internal static double BalancedSize(IReadOnlyList<Node> run, int count, double available)
+        internal static double BalancedSize(IReadOnlyList<Node> run, int count, double available, double start)
         {
             if (run.Count == 0) return available;
-            if (Pack(run, available, 0).Count > count) return available;
+            if (Pack(run, available, 0, start: start).Count > count) return available;
 
             var low = 0.0;
             var high = available;
@@ -513,7 +695,7 @@ namespace PeachBrackets.Html.Dom
             for (var i = 0; i < 28 && high - low > 0.05; i++)
             {
                 var mid = (low + high) / 2;
-                if (Pack(run, mid, 0).Count <= count) high = mid;
+                if (Pack(run, mid, 0, start: start).Count <= count) high = mid;
                 else low = mid;
             }
 
@@ -543,7 +725,7 @@ namespace PeachBrackets.Html.Dom
         {
             foreach (var floated in node.Anchored)
             {
-                var dx = axis.Displacement(strips[floated.Strip].Shift);
+                var dx = axis.Displacement(strips[floated.Strip].Shift - floated.Displaced);
                 var dy = strips[floated.Strip].Dy;
                 if (dx != 0) floated.Box.OffsetLeft(dx);
                 if (dy != 0) floated.Box.OffsetTop(dy);
@@ -600,23 +782,33 @@ namespace PeachBrackets.Html.Dom
 
             if (node.Line is { } line)
             {
-                MoveLine(line, axis.Displacement(strips[node.Strip].Shift), strips[node.Strip].Dy);
+                MoveLine(line, axis.Displacement(strips[node.Strip].Shift - node.Displaced), strips[node.Strip].Dy);
                 return;
             }
 
-            if (node.Pieces.Count == 1)
+            if (node.Pieces.Count == 1 && !node.HoldsRows)
             {
                 // All of it lands in one strip: it moves as the one subtree it is, decorations and all.
                 var strip = node.Pieces.Keys.First();
-                var dx = axis.Displacement(strips[strip].Shift);
+                var dx = axis.Displacement(strips[strip].Shift - node.Displaced);
                 var dy = strips[strip].Dy;
                 if (dx != 0) node.Box.OffsetLeft(dx);
                 if (dy != 0) node.Box.OffsetTop(dy);
                 return;
             }
 
+            if (node.Box.DerivedStyle.ActualDisplay == Keywords.Table) MoveTable(node, axis, strips);
+
+            if (node.Rows is not null) MoveToColumns(node, axis, strips);
             foreach (var kid in node.Kids) MoveNode(kid, axis, strips);
             MoveAnchored(node, axis, strips);
+
+            if (MarkerOf(node.Box) is { } marker)
+            {
+                var first = strips[node.Pieces.Keys.First()];
+                marker.OffsetLeft(axis.Displacement(first.Shift - node.Displaced));
+                marker.OffsetTop(first.Dy);
+            }
 
             // The box the pieces belong to reports its last piece, as a box that continues from one column
             // into the next does: the earlier pieces are what the nested fragmentainers state.
@@ -629,7 +821,20 @@ namespace PeachBrackets.Html.Dom
             node.Box.Location = new PaintPoint(left, node.VirtualTop + dyLast);
             node.Box.ActualRight = right;
             node.Box.ActualBottom = node.VirtualBottom + dyLast;
+
+            if (node.Backdrop is { } backdrop && BackdropIn(node, lastStrip) is { } shown)
+            {
+                (left, right) = axis.Physical(shown.Start - strips[lastStrip].Shift, shown.End - strips[lastStrip].Shift);
+                backdrop.VirtualTop = backdrop.Box.Location.Y;
+                backdrop.VirtualBottom = backdrop.Box.ActualBottom;
+                backdrop.Box.Location = new PaintPoint(left, backdrop.VirtualTop + dyLast);
+                backdrop.Box.ActualRight = right;
+                backdrop.Box.ActualBottom = backdrop.VirtualBottom + dyLast;
+            }
         }
+
+        /// <summary>The outside marker of a list item, which stands before its first line and is on no line itself.</summary>
+        private static CssBox? MarkerOf(CssBox item) => item.Boxes.Find(static child => CssBox.IsOutsideMarker(child) && child.Words.Count > 0);
 
         /// <summary>Moves one line box - its words, rectangles and atomic inline boxes - by (<paramref name="dx"/>, <paramref name="dy"/>).</summary>
         private static void MoveLine(CssLineBox line, double dx, double dy)

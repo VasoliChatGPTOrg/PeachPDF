@@ -76,5 +76,14 @@ namespace PeachBrackets.Html.Dom
         Rect Rect,
         LineStyle Style,
         double Width,
-        PaintColor PaintColor);
+        PaintColor PaintColor)
+    {
+        /// <summary>
+        /// Which showing of a repeated header or footer the line belongs to. The lines of all of them are held by the one source group, and a showing that is moved
+        /// takes its own along.
+        /// </summary>
+        public CssProxyBox? ShownBy { get; init; }
+
+        public CollapsedBorderSegment Moved(double dx, double dy) => this with { Rect = Rect with { X = Rect.X + dx, Y = Rect.Y + dy } };
+    }
 }
