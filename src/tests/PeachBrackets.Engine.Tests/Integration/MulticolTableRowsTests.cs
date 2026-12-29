@@ -104,6 +104,37 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         /// <summary>
+        /// The row that ends a column is as high as what it has there: the lines after the break held the places of the measurement, and the cell beside them was
+        /// aligned below the footer.
+        /// </summary>
+        [Fact]
+        public async Task CellBesideOneThatIsCut_IsAlignedInWhatTheRowHasInTheColumn()
+        {
+            var (container, columns) = await LayAsync(
+                $"<table>{Foot}<tbody>{Rows(1, 5)}<tr><td id='s' style='vertical-align: middle'>s</td><td>{Lines("a", 4)}<br><ruby>a5<rt>an</rt></ruby><br>a6</td></tr>{Rows(6, 23)}</tbody></table>");
+
+            Assert.Equal("r1 r2 r3 r4 r5 s F a1 a2", columns[0]);
+            Assert.Equal((120d, 36d), HeightOf(container, "s", page: 0));
+        }
+
+        /// <summary>The content of a cell that spans rows of the next column too may be deeper here than its rows: the last of them ends with it, and the footer is below.</summary>
+        [Fact]
+        public async Task FooterIsBelowTheContentOfACellThatGoesOn()
+        {
+            var (container, columns) = await LayAsync(
+                $"<table>{Foot}<tbody>{Rows(1, 4)}<tr><td id='s' rowspan='2'>{Lines("s", 3)}</td><td id='x'>x</td></tr><tr style='break-inside: avoid'><td>{Lines("a", 3)}</td></tr>{Rows(5, 20)}</tbody></table>");
+
+            Assert.Equal("r1 r2 r3 r4 s1 s2 s3 F", columns[0]);
+            Assert.Equal("r5 r6 r7 r8 F a1 a2 a3", columns[1]);
+            Assert.Equal((100d, 60d), HeightOf(container, "s", page: 0));
+            Assert.Equal((100d, 60d), HeightOf(container, "x", page: 0));
+        }
+
+        private static (double Top, double Height) HeightOf(HtmlContainerInt container, string id, int page) =>
+            All(container.FragmentTree!.Fragmentainers[page].Root).Where(fragment => fragment.Box.HtmlTag?.TryGetAttribute("id") == id)
+                .OrderBy(fragment => fragment.Rect.X).Select(fragment => (Math.Round(fragment.Rect.Y), Math.Round(fragment.Rect.Height))).First();
+
+        /// <summary>
         /// Where a row goes on on the next page, only that page has its lines and the text after the table: the column that ends with the row had them too, below its foot.
         /// </summary>
         [Fact]

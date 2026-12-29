@@ -1348,10 +1348,27 @@ namespace PeachBrackets.Html.Dom
         private readonly HashSet<CssBox> _spansCutByAColumn = [];
 
         /// <summary>
-        /// Carries the cells whose spans go on beyond this column down to its last row, those that began in it and those that only pass through.
+        /// Carries the cells whose spans go on beyond this column down to its last row, those that began in it and those that only pass through. The last row is as
+        /// deep as the content they have here, which would otherwise be under the table's foot in this column.
         /// </summary>
         private void ExtendOpenSpans(TableRowCursor cursor, int placedRows)
         {
+            var reached = cursor.RowSpannedBoxes.Where(span => span.Key >= placedRows).SelectMany(span => span.Value)
+                .Where(cell => !_spansFromEarlierColumns.Contains(cell)).Select(cell => cell.ActualBottom).DefaultIfEmpty().Max();
+
+            if (reached > cursor.MaxBottom && placedRows > ResumeRowIndex)
+            {
+                var last = _bodyRows[placedRows - 1];
+                foreach (var cell in last.Boxes)
+                {
+                    var closing = cell is CssSpacingBox spacer ? spacer.ExtendedBox : cell;
+                    if (Math.Abs(closing.ActualBottom - cursor.MaxBottom) < 0.01) closing.ActualBottom = reached;
+                }
+
+                AssignRowActualBounds(last, reached, null);
+                cursor.MaxBottom = reached;
+            }
+
             foreach (var (endRow, cells) in cursor.RowSpannedBoxes)
             {
                 if (endRow < placedRows) continue;
@@ -7691,13 +7708,14 @@ namespace PeachBrackets.Html.Dom
                 // of the fragmentainer being filled. Measured with the monolithic gate lifted: a 244-word
                 // <td> put its first line 104pt above the document origin and emitted 121 of its words.
                 //
-                // What the cell's fragment is worth here is where its content actually reached, and there
+                // What the cell's fragment is worth here is where the content it kept reached (what comes after the break still holds the places
+                // of the measurement of the columns), and there
                 // is no leftover room to distribute at all - a cell that continues elsewhere overfills its
                 // fragment by definition, which is why the alignment is skipped rather than re-based.
-                if (cell.PendingBreakToken is not null)
+                if (cell.PendingBreakToken is { } stoppedAt)
                 {
                     stoppedCells.Add(cell);
-                    cell.ActualBottom = Math.Max(cell.ActualBottom, CssBox.GetMaximumBottom(cell, 0d));
+                    cell.ActualBottom = Math.Max(cell.ActualBottom, CssLayoutEngineColumns.BottomOfTheStopped(cell, stoppedAt));
                 }
 
                 // Track max bottom

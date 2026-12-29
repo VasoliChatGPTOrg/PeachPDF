@@ -5596,6 +5596,17 @@ namespace PeachBrackets.Html.Dom
             Math.Max(int.TryParse(box.Orphans, out var orphans) && orphans > 1 ? orphans : 1, LinesBesideTheInitialOf(box));
 
         /// <summary>
+        /// The height the lines <paramref name="box"/> has to keep together take. Those it kept say their own, which an annotation or a picture makes higher than the
+        /// line height, and the ones that found no room are taken to be as high as the highest of them.
+        /// </summary>
+        private static double HeightOfTheFirstLines(CssBox box)
+        {
+            var kept = box.LineBoxes.Take(OrphansOf(box)).Select(line => Math.Max(line.BaselineExtent?.Height ?? 0, box.ActualLineHeight)).ToList();
+
+            return kept.Sum() + (OrphansOf(box) - kept.Count) * kept.DefaultIfEmpty(box.ActualLineHeight).Max();
+        }
+
+        /// <summary>
         /// How many lines the initial <paramref name="block"/> begins with is set into, 0 without one. A letter does not divide, so where a page or a column
         /// ends among those lines it went on to the next alone, and the paragraph began without its first letter (css-inline-3 section 7 keeps the lines beside an
         /// initial letter together).
@@ -6092,7 +6103,9 @@ namespace PeachBrackets.Html.Dom
                         if (HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } lowColumn && !childBox._layoutWasResumed
                             && KeepsFewerLinesThanOrphans(childToken, childBox) && !HasRoomAboveInThisFragmentainer(childBox))
                         {
-                            lowColumn.HeightForItsFirstLines = childBox.ClientTop - lowColumn.BandTop + OrphansOf(childBox) * childBox.ActualLineHeight;
+                            // Where the lines it kept do not say it, a line that found no room is higher than they are: a little more is tried.
+                            var height = HeightOfTheFirstLines(childBox) + childBox.ClientTop - lowColumn.BandTop;
+                            lowColumn.HeightForItsFirstLines = height > lowColumn.BandHeight ? height : lowColumn.BandHeight + childBox.ActualLineHeight / 2;
                         }
 
                         // A child that kept too few lines here to satisfy its own orphans minimum - none

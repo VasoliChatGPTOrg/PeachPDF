@@ -1483,6 +1483,15 @@ namespace PeachBrackets.Html.Dom
             link.ChildToken is InlineBreakToken { ResumeWordIndex: 0, CompletedLineCount: 0, Box: { } movedOn }
             && link.ResumeChildIndex < link.Box.Boxes.Count && ReferenceEquals(link.Box.Boxes[link.ResumeChildIndex], movedOn);
 
+        /// <summary>How far down what <paramref name="box"/> has in this fragmentainer reaches, for a box that stopped at <paramref name="token"/>.</summary>
+        internal static double BottomOfTheStopped(CssBox box, BreakToken token)
+        {
+            var beyond = new BoxesBeyondColumn();
+            AddBoxesBeyond(token, beyond);
+
+            return DeepestBottomOf(box, beyond);
+        }
+
         private static void AddBoxesBeyond(BreakToken? token, BoxesBeyondColumn beyond)
         {
             while (token is not null)
@@ -1503,23 +1512,22 @@ namespace PeachBrackets.Html.Dom
                             foreach (var floated in deferred) beyond.Add(floated);
                         }
 
+                        token = link.ChildToken;
+                        break;
+                    }
+
+                    case InlineBreakToken stoppedFlow:
                         // A floated child of the flow that stopped, placed on the line it discarded: laid out here, and
                         // again by the next column, which is the only one that holds it.
-                        if (link.ChildToken is InlineBreakToken { Box.FloatsOfTheDiscardedLine: { } floats })
+                        if (stoppedFlow.Box.FloatsOfTheDiscardedLine is { } floats)
                         {
                             foreach (var floated in floats) beyond.Add(floated);
                         }
 
                         // And the floats and atomic inline boxes the flow has not reached: it stopped before them, so they still hold the
                         // measurement pass's geometry (which can lie over this column), and a later column places them.
-                        if (link.ChildToken is InlineBreakToken stoppedFlow)
-                        {
-                            AddBoxesNotReached(stoppedFlow.Box, stoppedFlow.ResumeWordIndex, beyond);
-                        }
-
-                        token = link.ChildToken;
-                        break;
-                    }
+                        AddBoxesNotReached(stoppedFlow.Box, stoppedFlow.ResumeWordIndex, beyond);
+                        return;
 
                     // A table's cells are parallel flows, and the ones that stopped each say where: a cell that breaks
                     // before its first child has put nothing here, so what it holds is the next column's. Laid out
@@ -1579,7 +1587,8 @@ namespace PeachBrackets.Html.Dom
                         continue;
                     }
 
-                    if (child.IsExcludedFromFlow || child.IsBlock) continue;
+                    // The flow steps over a marker beside its item and a box that is not displayed, and so does not count their words.
+                    if (child.IsExcludedFromFlow || child.IsBlock || CssBox.IsOutsideMarker(child) || child.DerivedStyle.ActualDisplay == Keywords.None) continue;
 
                     if (CssLayoutEngine.IsPlacedAsOneWord(child))
                     {

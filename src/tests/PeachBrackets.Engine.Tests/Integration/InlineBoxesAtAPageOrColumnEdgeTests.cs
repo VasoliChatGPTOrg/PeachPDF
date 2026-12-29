@@ -54,6 +54,31 @@ namespace PeachBrackets.Engine.Tests.Integration
             }
         }
 
+        // Two lines stay together (orphans, css-break-3 section 3.3): the column was made two line heights high, and a line with an annotation is higher than that.
+        [Theory]
+        [InlineData("{0}<br>{1}")]
+        [InlineData("{0}<br>end")]
+        [InlineData("t<br>{1}")]
+        public async Task LinesWithAnnotationsThatStayTogetherAreInOneColumn(string lines)
+        {
+            var drawn = await DrawnAsync($"<div style='columns:2'><p style='margin:0'>{string.Format(lines, string.Format(Ruby, 0), string.Format(Ruby, 1))}</p></div>", 150);
+
+            Assert.All(drawn, w => Assert.InRange(w.X, 20, 60));
+        }
+
+        // The marker of the item, and what is not displayed, was counted as a word of the line: a box before the break was taken for one behind it, and no column drew it.
+        [Theory]
+        [InlineData(Block, "<ul style='margin:0'><li>{0}</li></ul>")]
+        [InlineData(Ruby, "<ul style='margin:0'><li>{0}</li></ul>")]
+        [InlineData(Ruby, "<div><i style='display:none'>none</i>{0}</div>")]
+        public async Task ABoxRightBeforeTheEndOfAColumnIsDrawn(string box, string around)
+        {
+            var drawn = await DrawnAsync($"<div style='columns:2;orphans:1;widows:1'>{string.Format(around, $"t {string.Format(box, 0)}<br>end")}</div>", 150);
+
+            Assert.Equal(["t", "k0", .. box == Ruby ? new[] { "r0" } : [], "end"], drawn.Select(w => w.Text));
+            Assert.True(drawn[^1].X > drawn[0].X + 100, "the line after the box is in the second column");
+        }
+
         // The annotation of a line at the top of a page or column needs its room there: the line stands lower rather than the annotation above the page.
         [Theory]
         [InlineData("{0}")]

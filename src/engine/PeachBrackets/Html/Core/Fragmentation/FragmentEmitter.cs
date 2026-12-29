@@ -4746,15 +4746,10 @@ namespace PeachBrackets.Html.Fragmentation
                 return false;
             }
 
-            // A float or a table's row the column's fill did not place - it stopped before reaching it, so it is in the next column's
-            // flow - is not in the column's snapshot, and what the box holds now is where a later column put it.
-            // The column of a vertical flow states every box that has something in it (VerticalColumnFlow.SnapshotOf), so any other one is in another column.
-            if (capture is not null && snapshot is not null && (childBox.IsFloated || !childBox.IsExcludedFromFlow)
-                && !snapshot.Holds(childBox)) return false;
-
-            return true;
+            // What the column's fill did not place - it stopped before reaching it - is not in the column's snapshot, and what the box holds now is where a
+            // later column put it. Only a box placed by its offsets is asked where it is.
+            return capture is null || snapshot is null || snapshot.Holds(childBox) || !childBox.IsFloated && childBox.IsExcludedFromFlow;
         }
-
 
         /// <summary>
         /// Whether <paramref name="box"/> directly holds a <see cref="CssSpacingBox"/> child - a rowspan
@@ -5702,7 +5697,7 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// Whether <paramref name="geometry"/> holds <paramref name="box"/> or a box it lies in: the walk reaches a box through a
-        /// held ancestor and reads its live geometry when the snapshot does not hold it, so such an instance asks the question too (a float\n        /// it does not hold is the exception: the walk skips it).
+        /// held ancestor and reads the live geometry of a box placed by its offsets when the snapshot does not hold it, so such an instance asks the question too.
         /// </summary>
         private static bool HoldsOrDescendsFromAHeld(BoxGeometrySnapshot geometry, CssBox box)
         {
@@ -5710,7 +5705,7 @@ namespace PeachBrackets.Html.Fragmentation
             {
                 if (geometry.Holds(up)) return true;
 
-                // The walk skips a float or a table's row the snapshot does not hold, and so everything inside it.
+                // The walk skips a box of the flow the snapshot does not hold, and so everything inside it.
                 if (up.IsFloated || !up.IsExcludedFromFlow) return false;
             }
 
