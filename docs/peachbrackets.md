@@ -310,6 +310,9 @@ A `TextRun` has:
 - `CharacterOffsets` - the x of the edge before each UTF-16 index and after the last (`Text.Length + 1` values), in the logical order of the
   text, so a right-to-left run's offsets decrease. `CharacterBoundaries` lists the indices a caret can sit at: the grapheme cluster
   boundaries, so never inside a surrogate pair, an emoji sequence or a letter with its accents.
+- `IsVertical` - whether the line runs down the page, as in the vertical writing modes. Then `CharacterOffsets` are y coordinates, `Baseline` is the x of the
+  middle of the text, and `Ascent` and `Descent` say how far the text reaches to the right and to the left of it. The members below work the same for both kinds
+  of line.
 - `IsRtl`, `BlockId` (the same for every run of a paragraph, list item, table cell or `pre`) and `ElementId` of that block (for text in an
   anonymous block, such as the text beside a block-level footnote, of the nearest enclosing element with an `id`), and `LinkUri`
   when the run is inside a link. A line is split into several runs where a link starts or ends.
@@ -337,7 +340,7 @@ to show either change. Where no `::selection` rule applies, `HtmlDocumentOptions
   element with no rule of its own takes its nearest ancestor's.
 - The `background-color` fills the whole line box behind the selected characters; `color`, `text-shadow` and `-webkit-text-stroke*` restyle the selected
   text, and a `text-decoration` the rule adds is drawn under it. `color` and `text-shadow` an ancestor's `::selection` declares are inherited by a child
-  with rules of its own. A selection never changes layout, follows a CSS transform of its element, and is not painted in vertical writing modes.
+  with rules of its own. A selection never changes layout, follows a CSS transform of its element, and is painted down the line in vertical writing modes.
 - Where a selection changes the text color, the selected word is drawn twice (once clipped to the selection), so a PDF written with a selection
   holds that word's text more than once. Selection is meant for interactive output, not for PDF.
 

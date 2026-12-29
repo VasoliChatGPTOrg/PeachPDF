@@ -2644,6 +2644,7 @@ PeachBrackets.Text.TextRange : struct
   property TextPosition Start { get; init; }
 PeachBrackets.Text.TextRun : sealed class
   property Boolean IsRtl { get; }
+  property Boolean IsVertical { get; }
   property Double Ascent { get; }
   property Double Baseline { get; }
   property Double Descent { get; }

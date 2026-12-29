@@ -1,4 +1,4 @@
-# Highlights are not painted in vertical text, and a few smaller limits
+# Limits of selections and highlights
 
 `HtmlDocument.SetSelectedRanges` and `SetHighlight` (opt-in `EnableSelectionStyling`) paint the selection and the named highlights
 (`::selection`, `::highlight(name)`, `::spelling-error`, `::grammar-error`, `::target-text`) from their rules: `background-color` fills the line box
@@ -6,10 +6,9 @@ behind the highlighted characters, `color`, `text-shadow` and `-webkit-text-stro
 is drawn under it. An inherited `color` or `text-shadow` an ancestor's highlight declared reaches a child whose own highlight rules do not.
 
 Deliberately not done:
-- **Vertical writing modes** (#1970). `TextRunCollector` yields no text runs for a `vertical-rl`/`vertical-lr` box, so there is no position to select or
-  highlight and no character edges along the column. Painting it needs the text-geometry model extended to vertical text first (runs, offsets, bounds,
-  hit-testing), then the fill and clips on the block axis; upright (CJK) words also need their own advances, not the shaped ones.
-  A highlight under a CSS transform follows it (the fill is drawn in the element's transformed space; `HighlightTests` pins that).
+- **Digits combined in one cell** (`text-combine-upright`) share the height of the cell, one part each, although they stand side by side: selecting the first of
+  two fills the upper half of the cell.
+- A highlight under a CSS transform follows it (the fill is drawn in the element's transformed space; `HighlightTests` pins that).
 - **`fill`, `stroke`, `stroke-width` and `caret-color`** on a highlight (§3.2): not read (no SVG text or caret is painted from the highlight styles).
 - **Decoration geometry of a highlight inside an inline box** is the word's own rectangle: a decoration the highlight adds is drawn per word, so
   it starts and ends at word edges and skips the space between two highlighted words.

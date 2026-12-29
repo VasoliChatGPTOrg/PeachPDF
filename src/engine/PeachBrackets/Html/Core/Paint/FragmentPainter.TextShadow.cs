@@ -6,6 +6,7 @@ using PeachBrackets.Html.Parse;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace PeachBrackets.Html.Paint
 {
@@ -35,7 +36,7 @@ namespace PeachBrackets.Html.Paint
         }
 
         /// <summary>
-        /// Paints the <c>text-shadow</c> layers of one horizontal word run, underneath the run itself
+        /// Paints the <c>text-shadow</c> layers of one word run, underneath the run itself
         /// (<see href="https://www.w3.org/TR/css-text-decor-3/#text-shadow-property">CSS Text Decoration 3 §4.1</see>: the
         /// first shadow is on top, so they are painted last to first).
         /// </summary>
@@ -45,9 +46,10 @@ namespace PeachBrackets.Html.Paint
         /// <c>box-shadow</c>) and drawn beneath the text. Only the shadow is a bitmap, so the text itself stays vector,
         /// selectable and tagged. A graphics that cannot rasterize draws a blurred shadow as nothing, which is what an
         /// unsupported <c>text-shadow</c> always did.
+        /// The offsets are the page's right and down whatever way the run is turned, so a run drawn in a <paramref name="turned"/> space has them turned back.
         /// </remarks>
         private static void PaintTextShadows(Canvas g, CssBox styleSource, Font font, string text, PaintPoint point, Size size,
-            ShapeSettings features, string? logicalText)
+            ShapeSettings features, string? logicalText, Matrix3x2? turned = null)
         {
             // Shadows are shapes, not text: nothing for an invisible-text pass to supply.
             if (g.InvisibleText)
@@ -72,6 +74,12 @@ namespace PeachBrackets.Html.Paint
                 var dx = CssValueParser.ParseLength(layer.OffsetX, 0, styleSource);
                 var dy = CssValueParser.ParseLength(layer.OffsetY, 0, styleSource);
                 var blur = Math.Max(0, CssValueParser.ParseLength(layer.Blur, 0, styleSource));
+                if (turned is { } turn)
+                {
+                    // The turn is by a right angle, so its inverse is its transpose.
+                    (dx, dy) = ((dx * turn.M11) + (dy * turn.M12), (dx * turn.M21) + (dy * turn.M22));
+                }
+
                 var shadowPoint = new PaintPoint(point.X + dx, point.Y + dy);
 
                 if (blur <= 0)
@@ -84,7 +92,7 @@ namespace PeachBrackets.Html.Paint
                 var overhang = size.Height * 0.25;
                 var margin = 1.5 * blur + overhang;
                 var run = new Rect(shadowPoint.X, shadowPoint.Y, size.Width, size.Height);
-                var bounds = Intersect(Inflate(run, margin), Inflate(ClipForCulling(g), margin));
+                var bounds = turned is null ? Intersect(Inflate(run, margin), Inflate(ClipForCulling(g), margin)) : Inflate(run, margin);
                 if (bounds.Width <= 0 || bounds.Height <= 0)
                     continue;
 

@@ -137,7 +137,6 @@ namespace PeachBrackets.Html.Paint
                     logicalText = Bidi.Reverse(rectWord.PreMirrorText);
                 var separatorEdge = PrecedingWordEdge(g, word, wordFragment.Rect);
                 if ((container.SelectionModel is not null || container.HighlightLayers.Count > 0)
-                    && !box.WritingMode.Value.IsVertical()
                     && HighlightLayersOf(word) is { } highlightLayers)
                 {
                     PaintHighlightedWord(g, box, word, wordFragment.Rect, text, logicalText, separatorEdge, highlightLayers);
@@ -413,13 +412,13 @@ namespace PeachBrackets.Html.Paint
 
                 if (word.CombineUpright)
                 {
-                    PaintCombinedUprightRun(g, text, font, styleSource, rect, baselineAdjust, wordFeatures, logicalText);
+                    PaintCombinedUprightRun(g, text, font, styleSource, effectsStyle ?? styleSource, colorOverride, rect, wordFeatures, logicalText);
                 }
                 else if (isUpright)
                 {
                     if (precededBySeparator)
                         PaintWordSeparator(g, styleSource, word, rect, baselineShift, SeparatorPlacement.Upright, null);
-                    PaintUprightVerticalRun(g, text, font, styleSource, rect, baselineAdjust, TextShapingFeatureResolver.WithVerticalAlternates(wordFeatures), logicalText);
+                    PaintUprightVerticalRun(g, text, font, styleSource, effectsStyle ?? styleSource, colorOverride, rect, baselineAdjust, TextShapingFeatureResolver.WithVerticalAlternates(wordFeatures), logicalText);
                 }
                 else
                 {
@@ -432,6 +431,7 @@ namespace PeachBrackets.Html.Paint
                     g.PushTransform(rotation);
                     if (precededBySeparator)
                         PaintWordSeparator(g, styleSource, word, new Rect(0, 0, naturalSize.Width, naturalSize.Height), baselineShift, SeparatorPlacement.Inline, null);
+                    PaintTextShadows(g, effectsStyle ?? styleSource, font, text, new PaintPoint(0, baselineAdjust), naturalSize, wordFeatures, logicalText, rotation);
                     g.DrawString(text, font, colorOverride ?? styleSource.ActualTextFillColor, new PaintPoint(0, baselineAdjust), naturalSize,
                         styleSource.ActualLetterSpacing, styleSource.ActualFontPalette, wordFeatures, logicalText);
                     PaintTextStroke(g, effectsStyle ?? styleSource, font, text, new PaintPoint(0, baselineAdjust), wordFeatures);
@@ -467,7 +467,7 @@ namespace PeachBrackets.Html.Paint
         /// Paints a <c>text-combine-upright</c> cell: the whole run drawn horizontally in the one-em square <paramref name="rect"/> reserves,
         /// squeezed in the inline direction when it is wider than the em (CSS Writing Modes 4 section 9.1) and centred across the column.
         /// </summary>
-        private static void PaintCombinedUprightRun(Canvas g, string text, Font font, CssBox styleSource, Rect rect, double baselineAdjust,
+        private static void PaintCombinedUprightRun(Canvas g, string text, Font font, CssBox styleSource, CssBox effectsStyle, PaintColor? colorOverride, Rect rect,
             ShapeSettings wordFeatures, string? logicalText)
         {
             var size = g.MeasureString(text, font, wordFeatures);
@@ -485,7 +485,8 @@ namespace PeachBrackets.Html.Paint
                 g.PushTransform(Matrix3x2.CreateScale((float)scale, 1f, new Vector2((float)x, (float)y)));
             }
 
-            g.DrawString(text, font, styleSource.ActualTextFillColor, new PaintPoint(x, y), size, styleSource.ActualLetterSpacing,
+            PaintTextShadows(g, effectsStyle, font, text, new PaintPoint(x, y), size, wordFeatures, logicalText);
+            g.DrawString(text, font, colorOverride ?? styleSource.ActualTextFillColor, new PaintPoint(x, y), size, styleSource.ActualLetterSpacing,
                 styleSource.ActualFontPalette, wordFeatures, logicalText);
 
             if (scale < 1.0)
@@ -604,7 +605,7 @@ namespace PeachBrackets.Html.Paint
         /// layer under a vertical writing mode has to build, issue #1123) so the two can never disagree
         /// about which run is upright.
         /// </summary>
-        private static bool IsUprightWordOrientation(CssBox box, CssRect word) =>
+        internal static bool IsUprightWordOrientation(CssBox box, CssRect word) =>
             box.EffectiveTextOrientation switch
             {
                 TextOrientation.Upright => true,
@@ -684,7 +685,7 @@ namespace PeachBrackets.Html.Paint
         /// margin above a glyph's cap-height, never real ink. Do not "fix" this by shifting the clip to
         /// track the anchor without re-verifying against real rendered output first.
         /// </remarks>
-        private static void PaintUprightVerticalRun(Canvas g, string text, Font font, CssBox styleSource, Rect rect, double baselineAdjust, ShapeSettings wordFeatures, string? logicalText = null)
+        private static void PaintUprightVerticalRun(Canvas g, string text, Font font, CssBox styleSource, CssBox effectsStyle, PaintColor? colorOverride, Rect rect, double baselineAdjust, ShapeSettings wordFeatures, string? logicalText = null)
         {
             var hasVerticalMetrics = font.HasVerticalMetrics;
             var hasVerticalOrigin = font.HasVerticalOrigin;
@@ -700,6 +701,12 @@ namespace PeachBrackets.Html.Paint
             var index = 0;
             var uprightPlacements = EnumerateUprightGlyphPlacements(g, text, font, rect, baselineAdjust, styleSource.ActualLetterSpacing, wordFeatures).ToList();
             PaintUprightTextEmphasis(g, styleSource, uprightPlacements);
+
+            // Under all the characters, so that the shadow of one does not cover the one before it, and not cut at its cell.
+            foreach (var placement in uprightPlacements)
+                PaintTextShadows(g, effectsStyle, font, placement.CharText, new PaintPoint(placement.X, placement.Y), placement.CharSize, wordFeatures, null);
+
+            var color = colorOverride ?? styleSource.ActualTextFillColor;
             foreach (var placement in uprightPlacements)
             {
                 var charLogicalText = hasLogicalText ? logicalText!.Substring(index, placement.CharText.Length) : null;
@@ -711,16 +718,16 @@ namespace PeachBrackets.Html.Paint
                 if (hasVerticalMetrics || hasVerticalOrigin)
                 {
                     g.PushClip(new Rect(rect.X, placement.CellTop, rect.Width, placement.Advance));
-                    g.DrawString(placement.CharText, font, styleSource.ActualTextFillColor, new PaintPoint(placement.X, placement.Y), placement.CharSize,
+                    g.DrawString(placement.CharText, font, color, new PaintPoint(placement.X, placement.Y), placement.CharSize,
                         styleSource.ActualLetterSpacing, styleSource.ActualFontPalette, wordFeatures, charLogicalText);
-                    PaintTextStroke(g, styleSource, font, placement.CharText, new PaintPoint(placement.X, placement.Y), wordFeatures);
+                    PaintTextStroke(g, effectsStyle, font, placement.CharText, new PaintPoint(placement.X, placement.Y), wordFeatures);
                     g.PopClip();
                 }
                 else
                 {
-                    g.DrawString(placement.CharText, font, styleSource.ActualTextFillColor, new PaintPoint(placement.X, placement.Y), placement.CharSize,
+                    g.DrawString(placement.CharText, font, color, new PaintPoint(placement.X, placement.Y), placement.CharSize,
                         styleSource.ActualLetterSpacing, styleSource.ActualFontPalette, wordFeatures, charLogicalText);
-                    PaintTextStroke(g, styleSource, font, placement.CharText, new PaintPoint(placement.X, placement.Y), wordFeatures);
+                    PaintTextStroke(g, effectsStyle, font, placement.CharText, new PaintPoint(placement.X, placement.Y), wordFeatures);
                 }
 
                 index += placement.CharText.Length;

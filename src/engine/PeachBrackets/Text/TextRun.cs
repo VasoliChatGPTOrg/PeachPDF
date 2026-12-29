@@ -5,11 +5,12 @@ using System.Collections.Generic;
 namespace PeachBrackets.Text;
 
 /// <summary>
-/// One line's worth of drawn text, positioned on its page, with where each character sits across it: what a consumer needs to draw a
+/// One line's worth of drawn text, positioned on its page, with where each character sits along it: what a consumer needs to draw a
 /// selection, map a pointer to a character, or copy text out of a laid-out document. See <see cref="HtmlDocument.TextRuns"/>.
 /// </summary>
 /// <remarks>
-/// Everything is in points, from the top-left of the sheet, the same space as <see cref="Annotations.PageLink.Bounds"/>.
+/// Everything is in points, from the top-left of the sheet, the same space as <see cref="Annotations.PageLink.Bounds"/>. The line of a vertical writing mode runs along y and not
+/// along x (<see cref="IsVertical"/>), so there <see cref="CharacterOffsets"/> are y coordinates and <see cref="Baseline"/> is an x coordinate.
 /// </remarks>
 public sealed class TextRun
 {
@@ -44,18 +45,25 @@ public sealed class TextRun
     /// <summary>The rectangle the run's words cover, in points.</summary>
     public Rect Bounds { get; }
 
-    /// <summary>The y coordinate of the baseline, in points.</summary>
+    /// <summary>
+    /// Whether the line runs down (or up) the page, as in the vertical writing modes of CSS, and not across it. Its characters are then placed by their y coordinate, whether they
+    /// stand upright or on their side.
+    /// </summary>
+    public bool IsVertical { get; internal init; }
+
+    /// <summary>The y coordinate of the baseline, in points. For a vertical line (<see cref="IsVertical"/>), the x coordinate of the middle of its text.</summary>
     public double Baseline { get; }
 
-    /// <summary>How far the tallest font in the run rises above <see cref="Baseline"/>, in points.</summary>
+    /// <summary>How far the tallest font in the run rises above <see cref="Baseline"/>, in points. For a vertical line, how far the text reaches to the right of it.</summary>
     public double Ascent { get; }
 
-    /// <summary>How far the deepest font in the run falls below <see cref="Baseline"/>, in points.</summary>
+    /// <summary>How far the deepest font in the run falls below <see cref="Baseline"/>, in points. For a vertical line, how far the text reaches to the left of it.</summary>
     public double Descent { get; }
 
     /// <summary>
-    /// The x coordinate, in points, of the edge before each UTF-16 index of <see cref="Text"/> and after the last one, so it holds
-    /// <c>Text.Length + 1</c> values. The values follow the logical order of the text, so in a right-to-left run they decrease. An index inside
+    /// The x coordinate (the y coordinate for a vertical line), in points, of the edge before each UTF-16 index of <see cref="Text"/> and after the last one, so it holds
+    /// <c>Text.Length + 1</c> values. The values follow the logical order of the text, so in a right-to-left run they decrease, and so they do where a line reads from the bottom to
+    /// the top (<c>writing-mode: sideways-lr</c>). An index inside
     /// a grapheme cluster (or a surrogate pair) has the offset of the boundary before the cluster; use <see cref="CharacterBoundaries"/> to
     /// know which indices are real positions.
     /// </summary>
@@ -91,7 +99,27 @@ public sealed class TextRun
 
     internal bool FollowsForcedBreak { get; }
 
-    internal double Left => Math.Min(CharacterOffsets[0], CharacterOffsets[CharacterOffsets.Count - 1]);
+    /// <summary>For a vertical line, whether the line after it is to the left of it (<c>vertical-rl</c>) and not to the right.</summary>
+    internal bool NextLineIsLeft { get; init; }
+
+    /// <summary>The first edge of the line along its text: left, or top for a vertical line.</summary>
+    internal double LineStart => IsVertical ? Bounds.Top : Bounds.Left;
+
+    /// <summary>The last edge of the line along its text: right, or bottom for a vertical line.</summary>
+    internal double LineEnd => IsVertical ? Bounds.Bottom : Bounds.Right;
+
+    /// <summary>The first edge of the text across the line: top, or left for a vertical line.</summary>
+    internal double CrossStart => IsVertical ? Baseline - Descent : Baseline - Ascent;
+
+    /// <summary>The last edge of the text across the line: bottom, or right for a vertical line.</summary>
+    internal double CrossEnd => IsVertical ? Baseline + Ascent : Baseline + Descent;
+
+    /// <summary>The rectangle of the stretch of the line between two places along it, as high (or, for a vertical line, as wide) as the text.</summary>
+    internal Rect StretchOf(double from, double to) => RectOf(from, to, CrossStart, CrossEnd);
+
+    /// <summary>The rectangle between two places along the line and two across it.</summary>
+    internal Rect RectOf(double from, double to, double crossFrom, double crossTo) =>
+        IsVertical ? new Rect(crossFrom, from, crossTo - crossFrom, to - from) : new Rect(from, crossFrom, to - from, crossTo - crossFrom);
 }
 
 /// <summary>

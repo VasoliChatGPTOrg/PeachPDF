@@ -1323,9 +1323,9 @@ public sealed partial class HtmlDocument : IDisposable
 
     /// <summary>
     /// The text of the document as it was laid out, one run per line of a block, in reading order, positioned on its page in points (the space
-    /// <see cref="Annotations"/> uses) with the x position of every character: what a consumer needs to build text selection, copy and find.
-    /// Needs <see cref="HtmlDocumentOptions.RecordTextRuns"/>. A page's footnotes follow its content. Text drawn vertically or in a margin box is not included, and
-    /// text moved by a transform is reported where layout put it.
+    /// <see cref="Annotations"/> uses) with the position of every character along its line: what a consumer needs to build text selection, copy and find.
+    /// Needs <see cref="HtmlDocumentOptions.RecordTextRuns"/>. A page's footnotes follow its content. Lines of vertical text are included (<see cref="TextRun.IsVertical"/>);
+    /// text drawn in a margin box is not, and text moved by a transform is reported where layout put it.
     /// </summary>
     /// <exception cref="InvalidOperationException">the document has not been laid out, or <see cref="HtmlDocumentOptions.RecordTextRuns"/> was not set</exception>
     public IReadOnlyList<TextRun> TextRuns
@@ -1386,7 +1386,7 @@ public sealed partial class HtmlDocument : IDisposable
     /// <summary>The rectangles, one per line and in points, that cover the text between two positions: what to fill to show a selection.</summary>
     /// <param name="from">where the selection starts (either end may come first)</param>
     /// <param name="to">where it ends, not included</param>
-    /// <returns>the rectangles, each as tall as its line's font</returns>
+    /// <returns>the rectangles, each as tall as its line's font (as wide as its text, for a vertical line)</returns>
     /// <exception cref="InvalidOperationException">the document has not been laid out, or <see cref="HtmlDocumentOptions.RecordTextRuns"/> was not set</exception>
     public IReadOnlyList<Rect> GetSelectionRects(TextPosition from, TextPosition to) => TextRunQueries.SelectionRects(TextRuns, from, to);
 
@@ -2616,7 +2616,7 @@ public sealed partial class HtmlDocument : IDisposable
         foreach (var run in runs)
         {
             if (run.PageIndex < pages)
-                signature[run.PageIndex].Add((run.Text, Math.Round(run.Bounds.X, 2), Math.Round(run.Bounds.Y, 2), Math.Round(run.Bounds.Width, 2)));
+                signature[run.PageIndex].Add((run.Text, Math.Round(run.Bounds.X, 2), Math.Round(run.Bounds.Y, 2), Math.Round(run.LineEnd - run.LineStart, 2)));
         }
 
         return signature;

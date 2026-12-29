@@ -2,19 +2,22 @@ using PeachBrackets.Css;
 using PeachBrackets.Html.Annotations;
 using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Fragments;
+using PeachBrackets.Html.Paint;
+using PeachBrackets.Html.Utils;
 using PeachBrackets.Text;
 using PeachDrawing.Core;
 using PeachDrawing.Text.Shaping;
 using PeachDrawing.Text.Unicode;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace PeachBrackets.Html.TextGeometry
 {
     /// <summary>
     /// Works out where the laid-out text of a document is, from its fragment tree: one <see cref="TextRun"/> per line of a block, positioned on
-    /// its page in points, with the x position of every character. It reads the same words, rectangles and fonts the painter draws from and
+    /// its page in points, with the position of every character along the line. It reads the same words, rectangles and fonts the painter draws from and
     /// draws nothing, so what it reports is where the text lands and costs nothing unless it is asked for.
     /// </summary>
     internal static class TextRunCollector
@@ -113,17 +116,16 @@ namespace PeachBrackets.Html.TextGeometry
             if (string.IsNullOrEmpty(word.FirstLineText ?? word.Text))
                 return false;
 
-            // Vertical text has its own geometry, which the horizontal model here does not describe.
-            if (box.WritingMode.Value.IsVertical())
-                return false;
-
             return word.OwnerBox.Visibility.Value == Visibility.Visible;
         }
 
+        /// <param name="Starts">where along the line each character begins: x, or y in a vertical line</param>
+        /// <param name="End">where the last one ends</param>
+        /// <param name="LineStart">the word's edge the places of its characters are measured from: left, or top in a vertical line</param>
         private readonly record struct WordGeometry(
-            string Text, double[] Starts, double End, int[] Boundaries, Rect Bounds, double Baseline, double Ascent, double Descent, bool Rtl, CssRect Word);
+            string Text, double[] Starts, double End, int[] Boundaries, Rect Bounds, double LineStart, double Baseline, double Ascent, double Descent, bool Rtl, CssRect Word);
 
-        private sealed class RunBuilder
+        private sealed class RunBuilder(bool vertical)
         {
             public readonly StringBuilder Text = new();
             public readonly List<double> Offsets = [];
@@ -146,13 +148,13 @@ namespace PeachBrackets.Html.TextGeometry
 
                 var edges = new double[word.Starts.Length + 1];
                 for (var i = 0; i < word.Starts.Length; i++)
-                    edges[i] = word.Starts[i] - word.Bounds.Left;
-                edges[^1] = word.End - word.Bounds.Left;
+                    edges[i] = word.Starts[i] - word.LineStart;
+                edges[^1] = word.End - word.LineStart;
 
                 // A separator space was just appended: it ends where this word's text begins.
                 var hasGap = _gapEnd > _gapStart;
                 Slices.Add(new TextWordSlice(word.Word, start, word.Text.Length, edges,
-                    hasGap ? _gapStart - word.Bounds.Left : 0, hasGap ? _gapEnd - word.Bounds.Left : 0));
+                    hasGap ? _gapStart - word.LineStart : 0, hasGap ? _gapEnd - word.LineStart : 0));
                 _gapStart = _gapEnd = 0;
                 Offsets.AddRange(word.Starts);
                 foreach (var boundary in word.Boundaries)
@@ -184,10 +186,19 @@ namespace PeachBrackets.Html.TextGeometry
                 Text.Append(' ');
 
                 // The run covers the gap the space stands for.
-                Left = Math.Min(Left, Math.Min(End, nextStart));
-                Right = Math.Max(Right, Math.Max(End, nextStart));
                 _gapStart = Math.Min(End, nextStart);
                 _gapEnd = Math.Max(End, nextStart);
+                if (vertical)
+                {
+                    Top = Math.Min(Top, _gapStart);
+                    Bottom = Math.Max(Bottom, _gapEnd);
+                }
+                else
+                {
+                    Left = Math.Min(Left, _gapStart);
+                    Right = Math.Max(Right, _gapEnd);
+                }
+
                 End = nextStart;
             }
         }
@@ -201,8 +212,11 @@ namespace PeachBrackets.Html.TextGeometry
 
             var lineId = lineIds++;
             var followsForcedBreak = group.Line?.FollowsForcedBreak ?? false;
-            var lineRtl = (group.Line?.OwnerBox ?? group.Entries[group.Order[0]].Box.ContainingBlock).Direction.Value == DirectionMode.Rtl;
-            var current = new RunBuilder { Rtl = lineRtl };
+            var lineOwner = group.Line?.OwnerBox ?? group.Entries[group.Order[0]].Box.ContainingBlock;
+            var lineRtl = lineOwner.Direction.Value == DirectionMode.Rtl;
+            var vertical = group.Entries[group.Order[0]].Box.WritingMode.Value.IsVertical();
+            var nextLineIsLeft = vertical && LogicalPropertyResolver.BlockStart(lineOwner.WritingMode.Value) == PhysicalSide.Right;
+            var current = new RunBuilder(vertical) { Rtl = lineRtl };
             var firstOfLine = true;
 
             void Flush()
@@ -221,16 +235,22 @@ namespace PeachBrackets.Html.TextGeometry
                 current.Offsets.Add(current.End);
 
                 var bounds = new Rect(current.Left, current.Top, current.Right - current.Left, current.Bottom - current.Top);
+
+                // The words of a vertical line lie with their middles on one line as a rule, but a word in another font can lie beside it.
+                var ascent = vertical ? bounds.Right - current.Baseline : current.Ascent;
+                var descent = vertical ? current.Baseline - bounds.Left : current.Descent;
                 runs.Add(new TextRun(
-                    pageIndex, current.Text.ToString(), bounds, current.Baseline, current.Ascent, current.Descent,
+                    pageIndex, current.Text.ToString(), bounds, current.Baseline, ascent, descent,
                     [.. current.Offsets], [.. current.Boundaries], current.Rtl, blockId,
                     ElementIdOf(block), current.Link,
                     lineId, followsForcedBreak && firstOfLine, [.. current.Slices])
                 {
                     Owner = block,
+                    IsVertical = vertical,
+                    NextLineIsLeft = nextLineIsLeft,
                 });
                 firstOfLine = false;
-                current = new RunBuilder { Rtl = lineRtl };
+                current = new RunBuilder(vertical) { Rtl = lineRtl };
             }
 
             foreach (var word in ordered)
@@ -312,7 +332,7 @@ namespace PeachBrackets.Html.TextGeometry
         }
 
         /// <summary>
-        /// Lays one word's characters across its rectangle: where each begins, in logical order, from how the font advances the glyphs the
+        /// Lays one word's characters along its rectangle: where each begins, in logical order, from how the font advances the glyphs the
         /// word was drawn with.
         /// </summary>
         private static WordGeometry Measure(CssRect word, CssBox box, Rect rect, Frame frame)
@@ -331,7 +351,13 @@ namespace PeachBrackets.Html.TextGeometry
             var left = frame.X(rect.Left);
             var width = rect.Width / frame.Ppp;
             var spacing = styleSource.ActualLetterSpacing / frame.Ppp;
-            var xs = Place(visual, logical, rtl, isInReadingOrder, font, styleSource.ResolveWordShapingFeatures(word), left, width, spacing, out var boundaries);
+            var features = styleSource.ResolveWordShapingFeatures(word);
+
+            if (box.WritingMode.Value.IsVertical())
+                return MeasureVertical(word, box, new Rect(left, frame.Y(rect.Top), width, rect.Height / frame.Ppp), visual, logical, rtl, isInReadingOrder, font, features, styleSource, frame.Ppp);
+
+            var widths = visual.Length == logical.Length ? ShapedAdvances(visual, font, features, spacing) : new double[visual.Length];
+            var xs = Place(widths, logical, rtl, isInReadingOrder, left, width, out var boundaries);
 
             // DrawString anchors at the top of the font and the baseline lies the font's ascent below it, shifted by what lines a differently
             // sized fragment up with its neighbours and by a synthesized sub- or superscript.
@@ -343,26 +369,52 @@ namespace PeachBrackets.Html.TextGeometry
             var bounds = new Rect(left, frame.Y(rect.Top), width, rect.Height / frame.Ppp);
 
             return new WordGeometry(
-                logical, xs[..^1], xs[^1], boundaries, bounds, baseline,
+                logical, xs[..^1], xs[^1], boundaries, bounds, left, baseline,
                 font.TextBaselineOffset / frame.Ppp, Math.Max(0, font.Height - font.TextBaselineOffset) / frame.Ppp, rtl, word);
         }
 
         /// <summary>
-        /// The x of the edge before each UTF-16 index of <paramref name="logical"/> and after its last (<c>length + 1</c> values), with the indices
-        /// that are grapheme boundaries. The glyphs of <paramref name="visual"/> are shaped for their advances, which are scaled to fill
-        /// <paramref name="width"/> exactly (absorbing what shaping alone does not know: justification, rounding). A right-to-left word whose
-        /// <paramref name="visual"/> text is in reading order (<paramref name="isInReadingOrder"/>) begins at the right edge.
+        /// <see cref="Measure"/> for a word of a vertical line, whose characters lie along its height: one under the other where they stand upright, and along the turned line
+        /// otherwise, which reads from the bottom to the top in <c>sideways-lr</c>. The digits <c>text-combine-upright</c> sets side by side in one cell share its height, so that each
+        /// has a place of its own.
         /// </summary>
-        private static double[] Place(
-            string visual, string logical, bool rtl, bool isInReadingOrder, Font font, ShapeSettings features, double left, double width, double spacing, out int[] boundaries)
+        private static WordGeometry MeasureVertical(
+            CssRect word, CssBox box, Rect bounds, string visual, string logical, bool rtl, bool isInReadingOrder, Font font, ShapeSettings features, CssBox styleSource, double unitsPerPoint)
         {
-            var length = logical.Length;
-            boundaries = Segmenter.FindGraphemeBoundaries(logical);
+            var isUpright = word.CombineUpright || FragmentPainter.IsUprightWordOrientation(box, word);
+            var heights = visual.Length != logical.Length || word.CombineUpright
+                ? new double[visual.Length]
+                : isUpright ? UprightAdvances(visual, font, styleSource.ActualLetterSpacing) : ShapedAdvances(visual, font, features, styleSource.ActualLetterSpacing / unitsPerPoint);
+            var ys = Place(heights, logical, rtl, isInReadingOrder, bounds.Top, bounds.Height, out var boundaries);
 
-            // The width of every UTF-16 unit of the visual text; a glyph's advance is shared out over the units of its cluster.
+            if (!isUpright && box.WritingMode.Value == WritingMode.SidewaysLr)
+            {
+                for (var i = 0; i < ys.Length; i++)
+                    ys[i] = bounds.Bottom - (ys[i] - bounds.Top);
+            }
+
+            var half = bounds.Width / 2;
+            return new WordGeometry(logical, ys[..^1], ys[^1], boundaries, bounds, bounds.Top, bounds.Left + half, half, half, rtl, word);
+        }
+
+        /// <summary>How far down the line each UTF-16 unit of upright text goes, as <see cref="FragmentPainter"/> stacks its characters.</summary>
+        private static double[] UprightAdvances(string text, Font font, double spacing)
+        {
+            var heights = new double[text.Length];
+            for (int index = 0, length; index < text.Length; index += length)
+            {
+                length = StringInfo.GetNextTextElementLength(text, index);
+                heights[index] = (font.HasVerticalMetrics ? font.GetVerticalAdvance(Rune.GetRuneAt(text, index)) : font.Height) + spacing;
+            }
+
+            return heights;
+        }
+
+        /// <summary>The width of every UTF-16 unit of a word as it is drawn: the glyphs are shaped, and a glyph's advance is shared out over the units of its cluster.</summary>
+        private static double[] ShapedAdvances(string visual, Font font, ShapeSettings features, double spacing)
+        {
             var widths = new double[visual.Length];
-            var typeface = font.Typeface;
-            if (typeface is { } face && face.Metrics.UnitsPerEm > 0 && visual.Length == length)
+            if (font.Typeface is { } face && face.Metrics.UnitsPerEm > 0)
             {
                 var scale = font.Size / face.Metrics.UnitsPerEm;
                 var glyphs = Shaper.Shape(face, visual, features).Glyphs;
@@ -388,6 +440,20 @@ namespace PeachBrackets.Html.TextGeometry
                         widths[i] += advance / count;
                 }
             }
+
+            return widths;
+        }
+
+        /// <summary>
+        /// Where along the line the edge before each UTF-16 index of <paramref name="logical"/> is, and the one after its last (<c>length + 1</c> values), with the indices
+        /// that are grapheme boundaries. The <paramref name="widths"/> of the units of the text as it is drawn are scaled to fill
+        /// <paramref name="width"/> exactly (absorbing what shaping alone does not know: justification, rounding). A right-to-left word whose
+        /// drawn text is in reading order (<paramref name="isInReadingOrder"/>) begins at the right edge.
+        /// </summary>
+        private static double[] Place(double[] widths, string logical, bool rtl, bool isInReadingOrder, double left, double width, out int[] boundaries)
+        {
+            var length = logical.Length;
+            boundaries = Segmenter.FindGraphemeBoundaries(logical);
 
             var total = 0d;
             foreach (var unit in widths)

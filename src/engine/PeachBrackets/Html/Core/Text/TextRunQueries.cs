@@ -16,44 +16,52 @@ namespace PeachBrackets.Html.TextGeometry
         /// <summary>
         /// The position at a point on a page. With <paramref name="caret"/> false it is the start of the character the point is over; with it
         /// true, the boundary between characters nearest the point, which is where a text cursor goes. A point in a gap or margin is taken to the
-        /// nearest line, and beyond a line's end to its nearest character.
+        /// nearest line, and beyond a line's end to its nearest character. Where a page has lines of both directions, each kind is asked for its nearest
+        /// line in its own terms, and the point goes to the closer of the two.
         /// </summary>
         public static TextPosition? HitTest(IReadOnlyList<TextRun> runs, int pageIndex, double x, double y, bool caret)
         {
-            var best = -1;
-            var bestDy = double.MaxValue;
-            var bestDx = double.MaxValue;
-
-            for (var i = 0; i < runs.Count; i++)
-            {
-                var run = runs[i];
-                if (run.PageIndex != pageIndex)
-                    continue;
-
-                var top = run.Baseline - run.Ascent;
-                var bottom = run.Baseline + run.Descent;
-                var dy = y < top ? top - y : y > bottom ? y - bottom : 0;
-                var dx = x < run.Bounds.Left ? run.Bounds.Left - x : x > run.Bounds.Right ? x - run.Bounds.Right : 0;
-
-                if (dy < bestDy || (dy == bestDy && dx < bestDx))
-                {
-                    best = i;
-                    bestDy = dy;
-                    bestDx = dx;
-                }
-            }
-
+            var across = NearestLine(runs, pageIndex, x, y, vertical: false);
+            var down = NearestLine(runs, pageIndex, y, x, vertical: true);
+            var (best, _, _) = down.Run < 0 || (across.Run >= 0 && Math.Max(across.Cross, across.Along) <= Math.Max(down.Cross, down.Along)) ? across : down;
             if (best < 0)
                 return null;
 
             var found = runs[best];
+            return new TextPosition(best, CharacterAt(found, found.IsVertical ? y : x, caret));
+        }
+
+        // The run nearest a point among those of one direction: the line whose text the point is level with (or nearest to being level with), and on that line the nearest run.
+        private static (int Run, double Cross, double Along) NearestLine(IReadOnlyList<TextRun> runs, int pageIndex, double along, double cross, bool vertical)
+        {
+            var best = (Run: -1, Cross: double.MaxValue, Along: double.MaxValue);
+            for (var i = 0; i < runs.Count; i++)
+            {
+                var run = runs[i];
+                if (run.PageIndex != pageIndex || run.IsVertical != vertical)
+                    continue;
+
+                var toCross = Distance(cross, run.CrossStart, run.CrossEnd);
+                var toAlong = Distance(along, run.LineStart, run.LineEnd);
+                if (toCross < best.Cross || (toCross == best.Cross && toAlong < best.Along))
+                    best = (i, toCross, toAlong);
+            }
+
+            return best;
+        }
+
+        private static double Distance(double value, double from, double to) => value < from ? from - value : value > to ? value - to : 0;
+
+        // The character of a run a place along its line is over, or the boundary between characters nearest the place.
+        private static int CharacterAt(TextRun found, double x, bool caret)
+        {
             var offsets = found.CharacterOffsets;
             var boundaries = found.CharacterBoundaries;
             var chosen = 0;
             var chosenDistance = double.MaxValue;
 
             if (caret && NearestInWordUnder(found, x) is { } inWord)
-                return new TextPosition(best, inWord);
+                return inWord;
 
             if (caret)
             {
@@ -86,10 +94,10 @@ namespace PeachBrackets.Html.TextGeometry
                 }
             }
 
-            return new TextPosition(best, chosen);
+            return chosen;
         }
 
-        // The boundary nearest a point that is over a word of the run, among that word's own edges. A run keeps one x for each index, which is not enough where words of
+        // The boundary nearest a place along the line that is over a word of the run, among that word's own edges. A run keeps one place for each index, which is not enough where words of
         // different direction meet (the end of one and the start of the next are one index and two places), so the word the point is over decides.
         private static int? NearestInWordUnder(TextRun run, double x)
         {
@@ -151,8 +159,7 @@ namespace PeachBrackets.Html.TextGeometry
             if (!Normalize(runs, ref from, ref to))
                 return rects;
 
-            var lineId = -1;
-            var page = 0;
+            TextRun? line = null;
             var left = 0d;
             var right = 0d;
             var top = 0d;
@@ -160,8 +167,8 @@ namespace PeachBrackets.Html.TextGeometry
 
             void Flush()
             {
-                if (lineId >= 0)
-                    rects.Add((page, new Rect(left, top, right - left, bottom - top)));
+                if (line is not null)
+                    rects.Add((line.PageIndex, line.RectOf(left, right, top, bottom)));
             }
 
             for (var i = from.RunIndex; i <= to.RunIndex; i++)
@@ -176,11 +183,11 @@ namespace PeachBrackets.Html.TextGeometry
                 var b = run.CharacterOffsets[end];
                 var runLeft = Math.Min(a, b);
                 var runRight = Math.Max(a, b);
-                var runTop = run.Baseline - run.Ascent;
-                var runBottom = run.Baseline + run.Descent;
+                var runTop = run.CrossStart;
+                var runBottom = run.CrossEnd;
 
                 // The pieces a line was split into (at a link, say) are one rectangle.
-                if (lineId == run.LineId && i > 0 && runs[i - 1].PageIndex == run.PageIndex)
+                if (line?.LineId == run.LineId && i > 0 && runs[i - 1].PageIndex == run.PageIndex)
                 {
                     left = Math.Min(left, runLeft);
                     right = Math.Max(right, runRight);
@@ -190,8 +197,7 @@ namespace PeachBrackets.Html.TextGeometry
                 }
 
                 Flush();
-                lineId = run.LineId;
-                page = run.PageIndex;
+                line = run;
                 left = runLeft;
                 right = runRight;
                 top = runTop;

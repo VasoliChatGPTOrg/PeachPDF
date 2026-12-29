@@ -432,18 +432,15 @@ public sealed partial class HtmlDocument
                 if (end <= start)
                     continue;
 
-                // The word's left edge is the run's first offset of the word less where that edge is from the word's left.
+                // The word's left (or top) edge is the run's first offset of the word less where that edge is from the word's own.
                 var first = XAt(run, slice.TextStart);
                 var wordLeft = first - slice.Edges[0];
                 var (a, b) = (wordLeft + slice.Edges[start - source], wordLeft + slice.Edges[end - source]);
-                var (left, right) = (Math.Min(a, b), Math.Max(a, b));
-                var (top, bottom) = (run.Bounds.Y, run.Bounds.Y + run.Bounds.Height);
-
-                rects.Add((left, top, right, bottom));
+                rects.Add(EdgesOf(run, Math.Min(a, b), Math.Max(a, b)));
 
                 // The space before the word is covered when the range includes it.
                 if (slice.HasGap && from <= source - 1 && source - 1 < to)
-                    rects.Add((Math.Min(wordLeft + slice.GapStart, wordLeft + slice.GapEnd), top, Math.Max(wordLeft + slice.GapStart, wordLeft + slice.GapEnd), bottom));
+                    rects.Add(EdgesOf(run, Math.Min(wordLeft + slice.GapStart, wordLeft + slice.GapEnd), Math.Max(wordLeft + slice.GapStart, wordLeft + slice.GapEnd)));
             }
         }
 
@@ -459,7 +456,7 @@ public sealed partial class HtmlDocument
                         continue;
 
                     var x = XAt(run, slice.TextStart) - slice.Edges[0] + slice.Edges[to - source];
-                    rects.Add((x, run.Bounds.Y, x, run.Bounds.Y + run.Bounds.Height));
+                    rects.Add(EdgesOf(run, x, x));
                     break;
                 }
 
@@ -468,12 +465,26 @@ public sealed partial class HtmlDocument
             }
         }
 
-        // The stretches that touch on one line are one rectangle, left to right.
-        rects.Sort((p, q) => Math.Abs(p.Y - q.Y) < 0.5 ? p.X.CompareTo(q.X) : p.Y.CompareTo(q.Y));
+        // The stretches that touch on one line are one rectangle, left to right; those of a vertical line, top to bottom.
+        var verticalLine = RunsIn(element).FirstOrDefault(run => run.IsVertical);
+        var vertical = verticalLine is not null;
+        rects.Sort((p, q) =>
+        {
+            if (!vertical)
+                return Math.Abs(p.Y - q.Y) < 0.5 ? p.X.CompareTo(q.X) : p.Y.CompareTo(q.Y);
+
+            if (Math.Abs(p.X - q.X) < 0.5)
+                return p.Y.CompareTo(q.Y);
+
+            return verticalLine!.NextLineIsLeft ? q.X.CompareTo(p.X) : p.X.CompareTo(q.X);
+        });
+
         var merged = new List<(double X, double Y, double Right, double Bottom)>();
         foreach (var rect in rects)
         {
-            if (merged.Count > 0 && Math.Abs(merged[^1].Y - rect.Y) < 0.5 && rect.X <= merged[^1].Right + 0.5)
+            if (vertical && merged.Count > 0 && Math.Abs(merged[^1].X - rect.X) < 0.5 && Math.Abs(merged[^1].Right - rect.Right) < 0.5 && Math.Abs(merged[^1].Bottom - rect.Y) < 0.5)
+                merged[^1] = merged[^1] with { Bottom = rect.Bottom };
+            else if (!vertical && merged.Count > 0 && Math.Abs(merged[^1].Y - rect.Y) < 0.5 && rect.X <= merged[^1].Right + 0.5)
                 merged[^1] = (merged[^1].X, merged[^1].Y, Math.Max(merged[^1].Right, rect.Right), Math.Max(merged[^1].Bottom, rect.Bottom));
             else
                 merged.Add(rect);
@@ -483,6 +494,13 @@ public sealed partial class HtmlDocument
 
         const double pointsPerPixel = 0.75;
         return [.. rects.Select(r => (r.X / pointsPerPixel, r.Y / pointsPerPixel, (r.Right - r.X) / pointsPerPixel, (r.Bottom - r.Y) / pointsPerPixel))];
+    }
+
+    // The edges of a stretch of a line, as high as the line's words (as wide, where it is vertical).
+    private static (double X, double Y, double Right, double Bottom) EdgesOf(TextRun run, double from, double to)
+    {
+        var rect = run.IsVertical ? run.RectOf(from, to, run.Bounds.Left, run.Bounds.Right) : run.RectOf(from, to, run.Bounds.Top, run.Bounds.Bottom);
+        return (rect.Left, rect.Top, rect.Right, rect.Bottom);
     }
 
     /// <summary>The place between two characters nearest a point (in CSS pixels): the element that holds the text, and how many characters of that text come before the place.</summary>

@@ -318,7 +318,7 @@ public sealed class DocumentSelection
 
         var run = runs[focus.RunIndex];
         var x = run.CharacterOffsets[Math.Min(focus.CharIndex, run.CharacterOffsets.Count - 1)];
-        return new DirtyRegion(run.PageIndex, new Rect(x - (width / 2), run.Baseline - run.Ascent, width, run.Ascent + run.Descent));
+        return new DirtyRegion(run.PageIndex, run.StretchOf(x - (width / 2), x + (width / 2)));
     }
 
     private static Rect Inflate(Rect rect, double by) => new(rect.X - by, rect.Y - by, rect.Width + (by * 2), rect.Height + (by * 2));

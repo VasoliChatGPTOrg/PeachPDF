@@ -19,7 +19,7 @@ namespace PeachBrackets.Html.TextGeometry
         /// <param name="from">where the caret is</param>
         /// <param name="direction">backward is towards the start of the document, forward towards its end (down, for a line)</param>
         /// <param name="granularity">how far to move</param>
-        /// <param name="goalX">for a line move, the x to keep across lines; null to use the caret's own</param>
+        /// <param name="goalX">for a line move, the place along the line to keep across lines (x, or y where the lines are vertical); null to use the caret's own</param>
         public static TextPosition? Move(IReadOnlyList<TextRun> runs, TextPosition from, SelectionDirection direction, SelectionGranularity granularity, ref double? goalX)
         {
             if (runs.Count == 0)
@@ -179,17 +179,20 @@ namespace PeachBrackets.Html.TextGeometry
             return previous >= 0 && TextRunQueries.BlockAt(runs, new TextPosition(previous, 0)) is { } preceding ? preceding.Start : null;
         }
 
-        // The caret one line up or down, as near the same x as it started at as the line allows; at the first or last line, to the line's edge.
+        // The caret one line on or back (down or up, or to the side where the lines are vertical), as near the same place along the line as it started at as the line allows; at the
+        // first or last line, to the line's edge.
         private static TextPosition? Line(IReadOnlyList<TextRun> runs, TextPosition from, bool down, ref double? goalX)
         {
             var current = runs[from.RunIndex];
             goalX ??= current.CharacterOffsets[Math.Min(from.CharIndex, current.CharacterOffsets.Count - 1)];
 
+            // Lines are only level with one another among lines that run the same way, so the text is taken in stretches of such lines.
+            var (first, last) = StretchOfLines(runs, from.RunIndex);
             TextRun? target = null;
-            foreach (var run in runs)
+            for (var i = first; i <= last; i++)
             {
-                var isAfter = run.PageIndex > current.PageIndex
-                    || (run.PageIndex == current.PageIndex && run.Baseline > current.Baseline + SameLineTolerance);
+                var run = runs[i];
+                var isAfter = run.PageIndex > current.PageIndex || (run.PageIndex == current.PageIndex && LineOrder(run) > LineOrder(current) + SameLineTolerance);
                 if (down ? !isAfter : !IsBefore(run, current))
                     continue;
 
@@ -197,16 +200,45 @@ namespace PeachBrackets.Html.TextGeometry
                     target = run;
             }
 
-            if (target is null)
+            if (target is not null)
+            {
+                var level = target.IsVertical ? target.Baseline : target.Baseline - (target.Ascent / 2);
+                return target.IsVertical
+                    ? TextRunQueries.HitTest(runs, target.PageIndex, level, goalX.Value, caret: true)
+                    : TextRunQueries.HitTest(runs, target.PageIndex, goalX.Value, level, caret: true);
+            }
+
+            var next = down ? last + 1 : first - 1;
+            if (next < 0 || next >= runs.Count)
                 return LineBoundary(runs, from, down);
 
-            var y = target.Baseline - (target.Ascent / 2);
-            return TextRunQueries.HitTest(runs, target.PageIndex, goalX.Value, y, caret: true);
+            // The start of the first line that runs the other way, or of the last one before.
+            goalX = null;
+            return LineBoundary(runs, new TextPosition(next, 0), forward: false);
         }
 
-        // On an earlier page, or above on this one.
+        // The runs around one whose lines run the same way: across, or down with the next line on the same side.
+        private static (int First, int Last) StretchOfLines(IReadOnlyList<TextRun> runs, int index)
+        {
+            var first = index;
+            var last = index;
+            while (first > 0 && RunsTheSameWay(runs[first - 1], runs[index]))
+                first--;
+
+            while (last + 1 < runs.Count && RunsTheSameWay(runs[last + 1], runs[index]))
+                last++;
+
+            return (first, last);
+        }
+
+        private static bool RunsTheSameWay(TextRun a, TextRun b) => a.IsVertical == b.IsVertical && a.NextLineIsLeft == b.NextLineIsLeft;
+
+        // A number that grows from a line of a page to the next one: how far down it is, or how far to the side the lines follow one another on.
+        private static double LineOrder(TextRun run) => run.NextLineIsLeft ? -run.Baseline : run.Baseline;
+
+        // On an earlier page, or before on this one.
         private static bool IsBefore(TextRun run, TextRun current) =>
-            run.PageIndex < current.PageIndex || (run.PageIndex == current.PageIndex && run.Baseline < current.Baseline - SameLineTolerance);
+            run.PageIndex < current.PageIndex || (run.PageIndex == current.PageIndex && LineOrder(run) < LineOrder(current) - SameLineTolerance);
 
         // Whether a is nearer to the current line than b in the direction of travel: the first line after it (or the last one before it).
         private static bool IsCloser(TextRun a, TextRun b, bool down)
@@ -214,7 +246,7 @@ namespace PeachBrackets.Html.TextGeometry
             if (a.PageIndex != b.PageIndex)
                 return down ? a.PageIndex < b.PageIndex : a.PageIndex > b.PageIndex;
 
-            return down ? a.Baseline < b.Baseline - SameLineTolerance : a.Baseline > b.Baseline + SameLineTolerance;
+            return down ? LineOrder(a) < LineOrder(b) - SameLineTolerance : LineOrder(a) > LineOrder(b) + SameLineTolerance;
         }
     }
 }

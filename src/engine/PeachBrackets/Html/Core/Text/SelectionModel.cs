@@ -14,7 +14,7 @@ namespace PeachBrackets.Html.TextGeometry
         /// <summary>The selected part of one word.</summary>
         /// <param name="Start">the first selected UTF-16 index of the word's text</param>
         /// <param name="End">the index after the last selected one (equal to <paramref name="Start"/> when only the space before the word is selected)</param>
-        /// <param name="Lo">the left edge of the selected characters, in points from the word's left edge</param>
+        /// <param name="Lo">the left edge of the selected characters, in points from the word's left edge (the top edges, in a vertical line)</param>
         /// <param name="Hi">their right edge</param>
         /// <param name="GapSelected">whether the separator space before the word is selected too</param>
         /// <param name="GapLo">the left edge of that space, in points from the word's left edge</param>

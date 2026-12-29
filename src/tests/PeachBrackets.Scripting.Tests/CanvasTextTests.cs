@@ -124,6 +124,27 @@ public class CanvasTextTests
     }
 
     [Fact]
+    public async Task ARangeOfVerticalText_HasTheRectanglesOfItsCharactersDownTheLine_AndAPointFindsTheCharacterUnderIt()
+    {
+        var log = await LogAsync("""
+            var el = document.createElement('p'); el.style.cssText = 'position: absolute; left: 0; top: 0; margin: 0; writing-mode: vertical-rl; font: 20px TestSans'; el.textContent = 'Hello World'; document.body.appendChild(el);
+            var text = el.firstChild, range = document.createRange();
+            range.setStart(text, 0); range.setEnd(text, 5);
+            var first = range.getClientRects(), whole = el.getBoundingClientRect();
+            range.setStart(text, 3); range.setEnd(text, 8);
+            var across = range.getClientRects();
+            range.setStart(text, 2); range.setEnd(text, 2);
+            var collapsed = range.getClientRects()[0];
+            var at = document.caretPositionFromPoint(whole.x + whole.width / 2, 1), far = document.caretPositionFromPoint(whole.x + whole.width / 2, whole.height + 50);
+            Log.info([first.length, Math.abs(first[0].y - whole.y) < 0.5, first[0].height > 40 && first[0].height < whole.height, first[0].width > 15 && first[0].width <= whole.width + 1,
+                across.length, across[0].y > first[0].y && across[0].y < first[0].bottom && across[0].bottom > first[0].bottom,
+                collapsed.height, collapsed.width > 15, at.offsetNode === text, at.offset, far.offset].join(' '));
+            """);
+
+        Assert.Equal(["1 true true true 1 true 0 true true 0 11"], log);
+    }
+
+    [Fact]
     public async Task SmallCaps_AreDrawnAndMeasuredAsSmallerCapitals_WhateverTheFontHas()
     {
         var log = await LogAsync("""

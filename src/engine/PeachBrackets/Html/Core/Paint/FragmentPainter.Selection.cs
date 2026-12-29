@@ -2,6 +2,7 @@ using PeachBrackets.Css;
 using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Parse;
 using PeachBrackets.Html.TextGeometry;
+using PeachBrackets.Html.Utils;
 using PeachDrawing.Core;
 using System;
 using System.Collections.Generic;
@@ -87,12 +88,18 @@ namespace PeachBrackets.Html.Paint
         }
 
         /// <summary>
-        /// The top and height a highlight fills for a word: its whole line box, as browsers fill a selection, not only the word's own rectangle.
-        /// Falls back to the word's rectangle for a word on no line.
+        /// The top and height a highlight fills for a word (in a vertical line, the left edge and the width): its whole line box, as browsers fill a selection, not only the word's own
+        /// rectangle. Falls back to the word's rectangle for a word on no line.
         /// </summary>
-        private static (double Top, double Height) FillBand(CssRect word, Rect rect)
+        private static (double Start, double Size) FillBand(CssRect word, Rect rect, bool vertical)
         {
-            if (word.Line is not { } line) return (rect.Y, rect.Height);
+            if (word.Line is not { } line) return vertical ? (rect.X, rect.Width) : (rect.Y, rect.Height);
+
+            if (vertical)
+            {
+                var (left, right) = line.VerticalLineEdges(LogicalPropertyResolver.BlockStart(line.OwnerBox.WritingMode.Value) == PhysicalSide.Right);
+                return (rect.X + (left - word.Left), right - left);
+            }
 
             var height = line.LineBottom - line.LineTop;
             return height > 0 ? (rect.Y + (line.LineTop - word.Top), height) : (rect.Y, rect.Height);
@@ -106,17 +113,17 @@ namespace PeachBrackets.Html.Paint
             part.HasCharacters && part.GapSelected && Math.Abs(part.GapHi - part.Lo) < JoinTolerance;
 
         /// <summary>
-        /// The left and right edge of the fill over a word's characters (merged with the space before it when they touch). A fill that reaches the
+        /// The left and right edge (top and bottom, in a vertical line) of the fill over a word's characters (merged with the space before it when they touch). A fill that reaches the
         /// word's end runs a little past it when opaque, into the space or word that follows, whose own fill and text are drawn after this one,
         /// so a selection across words has no seam where two fills would meet.
         /// </summary>
-        private static (double Left, double Right) HighlightSpanOf(SelectionModel.Part part, Rect rect, double ppp, bool opaque)
+        private static (double Start, double End) HighlightSpanOf(SelectionModel.Part part, double wordStart, double wordEnd, double ppp, bool opaque)
         {
             if (!part.HasCharacters) return (0, 0);
 
-            var left = rect.X + ((JoinsGap(part) ? part.GapLo : part.Lo) * ppp);
-            var right = rect.X + (part.Hi * ppp);
-            if (opaque && right >= rect.Right - (JoinTolerance * ppp))
+            var left = wordStart + ((JoinsGap(part) ? part.GapLo : part.Lo) * ppp);
+            var right = wordStart + (part.Hi * ppp);
+            if (opaque && right >= wordEnd - (JoinTolerance * ppp))
                 right += SeamOverlap;
 
             return (left, right);
@@ -135,21 +142,35 @@ namespace PeachBrackets.Html.Paint
         {
             var ppp = container.RenderContext.LayoutUnitsPerPoint;
 
+            // Everything a highlight covers is a stretch along the word's line, which runs down the page in a vertical writing mode.
+            var vertical = box.WritingMode.Value.IsVertical();
+            var wordStart = vertical ? rect.Y : rect.X;
+            var wordEnd = vertical ? rect.Bottom : rect.Right;
+            Rect Along(double from, double to, double crossStart, double crossSize) =>
+                vertical ? new Rect(crossStart, from, crossSize, to - from) : new Rect(from, crossStart, to - from, crossSize);
+
             if (!_textOnly)
             {
-                var (top, height) = FillBand(word, rect);
+                var (bandStart, bandSize) = FillBand(word, rect, vertical);
+
+                void Fill(Brush brush, double from, double to)
+                {
+                    var filled = Along(from, to, bandStart, bandSize);
+                    g.DrawRectangle(brush, filled.X, filled.Y, filled.Width, filled.Height);
+                }
+
                 foreach (var layer in layers)
                 {
                     if (layer.Background is not { A: > 0 } fill) continue;
 
                     using var brush = g.GetSolidBrush(fill);
-                    var (left, right) = HighlightSpanOf(layer.Part, rect, ppp, fill.A == 255);
-                    if (right > left)
-                        g.DrawRectangle(brush, left, top, right - left, height);
+                    var (start, end) = HighlightSpanOf(layer.Part, wordStart, wordEnd, ppp, fill.A == 255);
+                    if (end > start)
+                        Fill(brush, start, end);
 
                     // The separator space before the word is a different span unless it joins the characters (merged above).
                     if (layer.Part.GapSelected && !JoinsGap(layer.Part))
-                        g.DrawRectangle(brush, rect.X + (layer.Part.GapLo * ppp), top, (layer.Part.GapHi - layer.Part.GapLo) * ppp, height);
+                        Fill(brush, wordStart + (layer.Part.GapLo * ppp), wordStart + (layer.Part.GapHi * ppp));
                 }
             }
 
@@ -164,12 +185,13 @@ namespace PeachBrackets.Html.Paint
             {
                 // The stretches the word divides into at every edge of a highlight that changes how it is drawn. The clips reach well past the word's
                 // rectangle on every side no highlight ends at, so glyph overhang is not cut.
-                var reach = rect.Height * 2;
-                var edges = new SortedSet<double> { rect.X, rect.Right };
+                var thickness = vertical ? rect.Width : rect.Height;
+                var reach = thickness * 2;
+                var edges = new SortedSet<double> { wordStart, wordEnd };
                 foreach (var layer in changing)
                 {
-                    edges.Add(Math.Clamp(rect.X + (layer.Part.Lo * ppp), rect.X, rect.Right));
-                    edges.Add(Math.Clamp(rect.X + (layer.Part.Hi * ppp), rect.X, rect.Right));
+                    edges.Add(Math.Clamp(wordStart + (layer.Part.Lo * ppp), wordStart, wordEnd));
+                    edges.Add(Math.Clamp(wordStart + (layer.Part.Hi * ppp), wordStart, wordEnd));
                 }
 
                 var points = edges.ToList();
@@ -184,7 +206,7 @@ namespace PeachBrackets.Html.Paint
                     CssBox? effects = null;
                     foreach (var layer in changing)
                     {
-                        if (middle < rect.X + (layer.Part.Lo * ppp) || middle >= rect.X + (layer.Part.Hi * ppp)) continue;
+                        if (middle < wordStart + (layer.Part.Lo * ppp) || middle >= wordStart + (layer.Part.Hi * ppp)) continue;
 
                         if (layer.Foreground is not null) color = layer.Foreground;
                         if (layer.ChangesEffects) effects = layer.Style;
@@ -193,7 +215,7 @@ namespace PeachBrackets.Html.Paint
                     var clipLeft = i == 0 ? left - reach : left;
                     var clipRight = i + 2 == points.Count ? right + reach : right;
                     DrawClipped(g, box, word, rect, text, size, logicalText, separatorEdge, color,
-                        new Rect(clipLeft, rect.Y - reach, clipRight - clipLeft, rect.Height + (reach * 2)), effects);
+                        Along(clipLeft, clipRight, (vertical ? rect.X : rect.Y) - reach, thickness + (reach * 2)), effects);
                 }
             }
 
@@ -204,7 +226,7 @@ namespace PeachBrackets.Html.Paint
             {
                 if (!layer.AddsDecoration || !layer.Part.HasCharacters) continue;
 
-                var span = new Rect(rect.X + (layer.Part.Lo * ppp), rect.Y, (layer.Part.Hi - layer.Part.Lo) * ppp, rect.Height);
+                var span = Along(wordStart + (layer.Part.Lo * ppp), wordStart + (layer.Part.Hi * ppp), vertical ? rect.X : rect.Y, vertical ? rect.Width : rect.Height);
                 PaintDecoration(g, box, span, hasLeftEdge: false, hasRightEdge: false, firstLineStyle: layer.Style, ownDecorationArea: false);
             }
         }
