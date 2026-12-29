@@ -305,6 +305,10 @@ public class FootnoteContinuationIntegrationTests
         {
             var bottoms = Under(page.Root).SelectMany(part => part.Words).Select(word => word.Rect.Bottom).ToList();
 
+            // The underline or background of an inline belongs to a line that is there.
+            foreach (var line in Under(page.Root).Concat((page.FootnoteAreas ?? []).SelectMany(area => area.Bodies).SelectMany(Under)).SelectMany(part => part.Lines))
+                Assert.True(line.Line is null || line.Line.OwnerBox.LineBoxes.Contains(line.Line), $"page {page.SlotIndex + 1}: a part of an inline at {line.Rect} is of a line that is gone");
+
             foreach (var area in page.FootnoteAreas ?? [])
             {
                 var notes = area.Bodies.SelectMany(Under).SelectMany(part => part.Words).ToList();

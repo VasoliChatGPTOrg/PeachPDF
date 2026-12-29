@@ -31,3 +31,6 @@ Books made at random, of paragraphs, lists, tables and boxes in one piece with n
 - A request for fewer lines above a break (`widows`) is void once a box around the paragraph has moved to the next page in the same pass.
 
 Each of the corrections was switched off by itself against `EveryLineOfAMixedBookIsPrintedOnce`, which fails without any one of them.
+
+A paragraph laid out again from the start dropped its lines, but not the parts of its inlines on them where the flow stopped before those inlines. The pass
+that went on added new ones, and the underline of a link stayed where its line had been. `CreateLineBoxesPass` resets them together with the lines now.

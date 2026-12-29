@@ -532,6 +532,14 @@ namespace PeachBrackets.Html.Dom
             {
                 RestoreOverflowWrapSplits(blockBox);
                 RestoreLineClampMutations(blockBox);
+
+                // The flow resets the inlines it reaches. Those behind a break it stops at are reached by a resumed pass, which resets nothing:
+                // it would add their parts to those of an abandoned layout, and an underline would be painted where the line no longer is.
+                foreach (var line in blockBox.LineBoxes)
+                {
+                    foreach (var hosted in line.Rectangles.Keys) hosted.RectanglesReset();
+                }
+
                 blockBox.LineBoxes.Clear();
 
                 // A word carries no position of its own until the flow reaches it, and the position it
