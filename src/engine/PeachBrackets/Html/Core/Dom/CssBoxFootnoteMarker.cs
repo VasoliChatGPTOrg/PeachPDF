@@ -6,13 +6,14 @@ namespace PeachBrackets.Html.Dom
     /// <summary>
     /// CSS box for a synthesized <c>::footnote-marker</c> pseudo-element (css-gcpm-3) - the leading
     /// number a footnote's own body carries once it is rendered in a page's footnote area. Inserted as
-    /// the detached footnote body's first child by <c>DomParser.DetachFootnoteBodies</c>, so it flows
+    /// the detached footnote body's first child by <c>DomParser.DetachFootnoteBodies</c> (inside an anonymous
+    /// block where the body holds paragraphs), so it flows
     /// ahead of the body's own content the same way an <c>inside</c> list marker (see
     /// <see cref="CssBoxMarker"/>) flows ahead of its list item's content - no layout override needed.
     /// </summary>
     internal sealed class CssBoxFootnoteMarker : CssBox
     {
-        public CssBoxFootnoteMarker(CssBox body, CssBoxFootnoteCall call) : base(body, null)
+        public CssBoxFootnoteMarker(CssBox parent, CssBoxFootnoteCall call) : base(parent, null)
         {
             FootnoteSourceBox = call.Body;
             IsFootnoteMarkerPseudoElement = true;

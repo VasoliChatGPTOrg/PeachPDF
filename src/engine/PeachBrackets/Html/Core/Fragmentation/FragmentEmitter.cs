@@ -2029,7 +2029,8 @@ namespace PeachBrackets.Html.Fragmentation
         /// </remarks>
         internal void EmitReservedBlankSlots()
         {
-            if (container.MaxReservedBlankSlot is not { } reserved) return;
+            // Notes that go on behind the end of the text have pages of their own there.
+            var reserved = Math.Max(container.MaxReservedBlankSlot ?? -1, container.LastSlotOfContinuedFootnotes ?? -1);
 
             for (var slot = _lastEmittedSlot + 1; slot <= reserved && slot < MaxSlots; slot++)
             {
@@ -2306,7 +2307,8 @@ namespace PeachBrackets.Html.Fragmentation
                 // a content-empty fragmentainer. It is an ordinary page in every other respect: it takes
                 // its @page context's canvas background and margin boxes, and it counts toward
                 // counter(page)/counter(pages).
-                if (hasPrintableContent || container.IsReservedBlankSlot(slot.Index))
+                // A page that holds nothing but notes that go on from the one before is a page as well.
+                if (hasPrintableContent || container.IsReservedBlankSlot(slot.Index) || container.HoldsFootnotes(slot.Index))
                     fragmentainers.Add(fragmentainer);
             }
 

@@ -3,6 +3,7 @@ using PeachBrackets.Html.Fragmentation;
 using PeachDrawing.Core;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace PeachBrackets.Html
@@ -28,13 +29,13 @@ namespace PeachBrackets.Html
         /// <summary>
         /// A call the layout in progress has placed: the page it is on and the top and bottom of its line. <see cref="LineBottom"/> is null in a column,
         /// where the lines above the call on the page are not the lines before it. <see cref="NotesInColumn"/> says that the note goes to the foot of the
-        /// column and not of the page.
+        /// column and not of the page. <see cref="Line"/> is the line itself: a call that is numbered again gets new words, which are in none.
         /// </summary>
         private readonly record struct PlacedFootnoteCall(
-            CssBoxFootnoteCall Call, int Slot, double LineTop, double? LineBottom, bool NotesInColumn = false);
+            CssBoxFootnoteCall Call, int Slot, double LineTop, double? LineBottom, bool NotesInColumn = false, CssLineBox? Line = null);
 
-        /// <summary>The height the note area of a page needs for its first call, its first two, and so on.</summary>
-        private readonly record struct MeasuredFootnotes(CssBoxFootnoteCall[] Calls, int FirstNumber, double[] AreaHeights);
+        /// <summary>The notes of the calls of a page, as they were laid out to learn their heights.</summary>
+        private readonly record struct MeasuredFootnotes(CssBoxFootnoteCall[] Calls, int FirstNumber, FootnoteStack Stack);
 
         /// <summary>The slots whose room this layout has decided. From then on the room of a slot only grows.</summary>
         private readonly HashSet<int> _footnoteSlotsDecided = [];
@@ -46,6 +47,9 @@ namespace PeachBrackets.Html
         private readonly Dictionary<int, int> _footnoteReruns = [];
 
         private readonly Dictionary<int, MeasuredFootnotes> _measuredFootnotes = [];
+
+        /// <summary>The calls each decided page had when its room was decided.</summary>
+        private readonly Dictionary<int, List<PlacedFootnoteCall>> _callsOfDecidedPages = [];
 
         /// <summary>The number each call and its marker show, as last applied.</summary>
         private readonly Dictionary<CssBoxFootnoteCall, int> _footnoteNumbers = [];
@@ -68,7 +72,10 @@ namespace PeachBrackets.Html
             _footnoteCallMoves.Clear();
             _footnoteReruns.Clear();
             _measuredFootnotes.Clear();
+            _callsOfDecidedPages.Clear();
             _lastFootnoteNumbers.Clear();
+            _continuedFootnotes.Clear();
+            _slotsLeftToFootnotes.Clear();
             _footnotesSettled = 0;
             _footnotesSettledBefore = 0;
             FootnotePassReruns = 0;
@@ -81,9 +88,11 @@ namespace PeachBrackets.Html
             _footnoteNumbers.Clear();
         }
 
-        /// <summary>Drops the room an earlier layout kept on pages this layout has not decided about.</summary>
+        /// <summary>Gives the notes that are left pages behind the text, and drops the room an earlier layout kept on pages this one has not decided about.</summary>
         private void EndFootnotePages()
         {
+            PlaceFootnotesBehindTheText();
+
             foreach (var slot in new List<int>(FootnoteAreaHeightsBySlot.Keys))
             {
                 if (!_footnoteSlotsDecided.Contains(slot)) FootnoteAreaHeightsBySlot.Remove(slot);
@@ -106,8 +115,9 @@ namespace PeachBrackets.Html
         /// the call back.
         /// </para>
         /// </remarks>
-        private async ValueTask<bool> FootnotesNeedAnotherPass(Canvas g, int passSlot, int lastSlot)
+        private async ValueTask<bool> FootnotesNeedAnotherPass(Canvas g, int passSlot, int lastSlot, BreakToken? next)
         {
+            _boxLeftForTheNextPage = BoxBrokenBefore(next);
             var bySlot = CallsFrom(passSlot);
 
             foreach (var slot in new List<int>(_lastFootnoteNumbers.Keys))
@@ -121,14 +131,29 @@ namespace PeachBrackets.Html
                 if (slot >= passSlot && slot <= lastSlot && !_footnoteSlotsDecided.Contains(slot)) bySlot.TryAdd(slot, []);
             }
 
+            ForgetFootnotesContinuedBehind(lastSlot + 1);
+
             // The areas are laid out beside the flow: no page is being filled while they are.
             var live = DetachFragmentainer();
 
             try
             {
-                foreach (var (slot, calls) in bySlot)
+                if (await PagesBeforeLostCalls(g, passSlot, bySlot))
                 {
-                    if (!await RoomForFootnotesChanges(g, slot, calls)) continue;
+                    FootnotePassReruns++;
+                    return true;
+                }
+
+                var last = Math.Max(lastSlot, bySlot.Keys.LastOrDefault(-1));
+
+                for (var slot = passSlot; slot <= last; slot++)
+                {
+                    // Nothing goes on behind a page that has no notes.
+                    var changes = bySlot.TryGetValue(slot, out var calls) || _continuedFootnotes.ContainsKey(slot)
+                        ? await RoomForFootnotesChanges(g, slot, lastSlot, calls ?? [])
+                        : ContinueFootnotesAt(slot + 1, []) && slot < lastSlot;
+
+                    if (!changes) continue;
 
                     var reruns = _footnoteReruns.GetValueOrDefault(slot) + 1;
                     _footnoteReruns[slot] = reruns;
@@ -145,6 +170,37 @@ namespace PeachBrackets.Html
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Settles the pages before <paramref name="passSlot"/> again that have lost a call to the pages of the pass which has just ended: the pass has
+        /// taken a whole paragraph over, because too few of its lines were left for it. The note of such a call goes with it. The pages before keep their room.
+        /// </summary>
+        /// <returns>true when something else goes on at the foot of <paramref name="passSlot"/> than the pass was run with</returns>
+        private async ValueTask<bool> PagesBeforeLostCalls(Canvas g, int passSlot, SortedDictionary<int, List<PlacedFootnoteCall>> bySlot)
+        {
+            var taken = bySlot.Values.SelectMany(calls => calls).Select(placed => placed.Call).ToHashSet();
+            var slot = taken.Select(call => _footnoteCallMoves.TryGetValue(call, out var before) ? before.Slot : passSlot).DefaultIfEmpty(passSlot).Min();
+
+            var changes = false;
+
+            for (; slot < passSlot; slot++)
+            {
+                if (_callsOfDecidedPages.TryGetValue(slot, out var calls))
+                {
+                    if (calls.RemoveAll(placed => taken.Contains(placed.Call)) > 0 && calls.Count == 0) _lastFootnoteNumbers.Remove(slot);
+                    NumberFootnotesOf(slot, calls);
+                }
+
+                var rule = ResolveFootnoteAreaRule(slot, FootnoteAreaWidthOf(slot));
+                var continued = _continuedFootnotes.GetValueOrDefault(slot) ?? [];
+                if (rule.Height is not null && continued.Count == 0) continue;
+
+                var own = calls is { Count: > 0 } ? await MeasureFootnotesOf(g, slot, calls) : null;
+                changes = ContinueFootnotesAt(slot + 1, ShareOfFootnotes(rule, continued, own, FootnoteAreaHeightsBySlot.GetValueOrDefault(slot)).Rest);
+            }
+
+            return changes;
         }
 
         /// <summary>The calls this layout has placed on <paramref name="passSlot"/> and after, page by page, each page's in document order.</summary>
@@ -175,65 +231,120 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>Decides the room for the notes of <paramref name="calls"/> on <paramref name="slot"/>, and whether that is something new.</summary>
-        private async ValueTask<bool> RoomForFootnotesChanges(Canvas g, int slot, List<PlacedFootnoteCall> calls)
+        private async ValueTask<bool> RoomForFootnotesChanges(Canvas g, int slot, int lastSlot, List<PlacedFootnoteCall> calls)
         {
             var inForce = FootnoteAreaHeightsBySlot.GetValueOrDefault(slot);
             var first = _footnoteSlotsDecided.Add(slot);
             var renumbered = NumberFootnotesOf(slot, calls);
 
             calls.RemoveAll(placed => placed.NotesInColumn);
+            _callsOfDecidedPages[slot] = [.. calls];
 
-            var needed = 0d;
-            var room = 0d;
+            var rule = ResolveFootnoteAreaRule(slot, FootnoteAreaWidthOf(slot));
+            var continued = _continuedFootnotes.GetValueOrDefault(slot) ?? [];
+            var needed = RoomForContinuedFootnotes(slot, rule, continued);
+            var room = needed;
+            var cut = continued.Count > 0;
+            FootnoteStack? own = null;
 
             if (calls.Count > 0)
             {
-                var heights = await MeasureFootnotesOf(g, slot, calls);
+                own = await MeasureFootnotesOf(g, slot, calls);
 
+                // The notes stay behind one another on the page also where a call is not to move any more.
                 calls.RemoveAll(placed => MovesTo(slot, placed.Call) > MaxFootnoteCallMoves);
 
                 if (calls.Count > 0)
                 {
-                    needed = heights[calls.Count - 1];
-                    room = RoomThatKeepsCalls(slot, calls, heights);
+                    (room, needed, var cutHere) = RoomThatKeepsCalls(slot, calls, own, continued, rule);
+                    cut |= cutHere;
                 }
             }
 
             // Nothing that was placed runs into the notes, and this layout has decided this room before: what is blank above them stays blank.
-            if (!first && needed <= inForce + 0.01) return renumbered;
-
-            if (!first)
+            if (!first && !(calls.Count == 0 && _slotsLeftToFootnotes.Contains(slot)))
             {
-                room = Math.Max(room, inForce);
-                if (room <= inForce + 0.01) room = needed;
+                if (needed <= inForce + 0.01)
+                {
+                    room = inForce;
+                }
+                else
+                {
+                    room = Math.Max(room, inForce);
+                    if (room <= inForce + 0.01 && !cut) room = needed;
+                }
             }
 
-            if (Math.Abs(room - inForce) <= 0.01) return renumbered;
+            var changes = Math.Abs(room - inForce) > 0.01;
 
-            if (room > 0) FootnoteAreaHeightsBySlot[slot] = room;
-            else FootnoteAreaHeightsBySlot.Remove(slot);
+            if (changes)
+            {
+                if (room > 0) FootnoteAreaHeightsBySlot[slot] = room;
+                else FootnoteAreaHeightsBySlot.Remove(slot);
+            }
 
-            return true;
+            // An area of a declared height holds what lands on its page, however tall: only notes that go on there already are cut.
+            var rest = rule.Height is not null && continued.Count == 0
+                ? []
+                : ShareOfFootnotes(rule, continued, own, room).Rest;
+            var goesOn = ContinueFootnotesAt(slot + 1, rest);
+
+            // A page of this pass behind this one was filled without knowing whether notes go on there.
+            return renumbered || changes || goesOn && slot < lastSlot;
         }
 
         /// <summary>The room at the foot of <paramref name="slot"/> that keeps the calls whose notes fit and moves the line of the first that does not.</summary>
-        private double RoomThatKeepsCalls(int slot, List<PlacedFootnoteCall> calls, double[] heights)
+        /// <remarks>
+        /// A line is not moved where that would leave much of the page blank, or where its note would not fit beside it on any page. The note is then cut,
+        /// and goes on at the foot of the next page.
+        /// </remarks>
+        /// <returns>the room, how much all of the notes would need, and whether one of them is cut</returns>
+        private (double Room, double Needed, bool Cut) RoomThatKeepsCalls(
+            int slot, List<PlacedFootnoteCall> calls, FootnoteStack own, IReadOnlyList<FootnoteRest> continued, FootnoteAreaRule rule)
         {
+            var before = FootnoteStack.HeightOf(continued, FootnoteBodySpacing) + (continued.Count > 0 ? FootnoteBodySpacing : 0);
+            var heights = new double[calls.Count];
+            for (var i = 0; i < heights.Length; i++) heights[i] = rule.TotalHeight(before + own.HeightOf(i + 1));
+
+            var needed = heights[^1];
+            var noRoomForText = PageBandHeightOf(slot) * MaxContinuedFootnoteShare;
             var bottom = PageBottomOf(slot) - BottomFloatAreaHeightsBySlot.GetValueOrDefault(slot);
 
             for (var i = 0; i < calls.Count; i++)
             {
-                if (calls[i].LineBottom is not { } lineBottom || lineBottom + heights[i] <= bottom + 0.01) continue;
+                if (calls[i].LineBottom is not { } lineBottom || EndOfTextWith(slot, calls[i]) + heights[i] <= bottom + 0.01) continue;
 
-                var before = i > 0 ? heights[i - 1] : 0;
+                var roomBefore = i > 0 ? heights[i - 1] : RoomForContinuedFootnotes(slot, rule, continued);
+                var fitsAfterMoving = GetsRoomByMoving(slot, calls[i], heights[i] - roomBefore);
 
-                if (!GetsRoomByMoving(slot, calls[i], heights[i] - before)) break;
+                if (rule.Height is null)
+                {
+                    // What the page loses with the line: its other notes go with it.
+                    var firstOfLine = i;
+                    while (firstOfLine > 0 && calls[firstOfLine - 1].LineTop == calls[i].LineTop) firstOfLine--;
+                    var blank = bottom - calls[i].LineTop - (firstOfLine > 0 ? heights[firstOfLine - 1] : RoomForContinuedFootnotes(slot, rule, continued));
+                    var betterMoved = fitsAfterMoving && blank <= PageBandHeightOf(slot) * MaxBlankToKeepAFootnoteWhole;
+
+                    if (!betterMoved && RoomForPartOfAFootnote(slot, calls[i], i, own, continued, rule, bottom, roomBefore) is { } part)
+                        return (part, needed, true);
+                }
+                else if (!fitsAfterMoving)
+                {
+                    break;
+                }
 
                 // Past the tolerance with which a line still counts as inside the page.
-                return Math.Max(before, bottom - lineBottom + 2 * PageBoundaryEpsilon);
+                return (Math.Max(roomBefore, bottom - lineBottom + 2 * PageBoundaryEpsilon), needed, false);
             }
 
-            return heights[calls.Count - 1];
+            // In columns, the lines above a call are not all before it: the notes take what leaves room for some.
+            if (rule.Height is null && needed > noRoomForText && calls.Exists(placed => placed.LineBottom is null))
+            {
+                var share = ShareOfFootnotes(rule, continued, own, noRoomForText);
+                return (share.Pieces.Count == 0 ? 0 : rule.TotalHeight(share.Height), needed, true);
+            }
+
+            return (needed, needed, false);
         }
 
         /// <summary>Notes that <paramref name="call"/> is on <paramref name="slot"/> now, and returns how often it has moved to a later page.</summary>
@@ -245,13 +356,17 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>
-        /// Whether <paramref name="placed"/>'s line and its note, <paramref name="noteHeight"/> deep, fit on a page of their own. The first line of a page
-        /// has nothing to gain from the next one.
+        /// Whether <paramref name="placed"/>'s line can move to the next page. The first line of a page has nothing to gain from that.
+        /// </summary>
+        private bool CanMove(int slot, PlacedFootnoteCall placed) =>
+            placed.LineTop > PageTopOf(slot) + TopFloatAreaHeightsBySlot.GetValueOrDefault(slot) + 2 * PageBoundaryEpsilon
+            && _footnoteCallMoves.GetValueOrDefault(placed.Call).Moves < MaxFootnoteCallMoves;
+
+        /// <summary>
+        /// Whether <paramref name="placed"/>'s line can move and fits on a page of its own with its whole note, <paramref name="noteHeight"/> deep.
         /// </summary>
         private bool GetsRoomByMoving(int slot, PlacedFootnoteCall placed, double noteHeight) =>
-            placed.LineTop > PageTopOf(slot) + TopFloatAreaHeightsBySlot.GetValueOrDefault(slot) + 2 * PageBoundaryEpsilon
-            && placed.LineBottom - placed.LineTop + noteHeight <= PageBandHeightOf(slot + 1)
-            && _footnoteCallMoves.GetValueOrDefault(placed.Call).Moves < MaxFootnoteCallMoves;
+            CanMove(slot, placed) && placed.LineBottom - placed.LineTop + noteHeight <= PageBandHeightOf(slot + 1);
 
         /// <summary>Numbers the calls of <paramref name="slot"/> in document order, continuing from the page before where the page resets nothing.</summary>
         /// <returns>true when a call shows another number than it was laid out with</returns>
@@ -286,13 +401,14 @@ namespace PeachBrackets.Html
 
         private double FootnoteAreaWidthOf(int slot) => PageContentRightOf(PageTopOf(slot)) - MarginLeft;
 
-        private async ValueTask<double[]> MeasureFootnotesOf(Canvas g, int slot, List<PlacedFootnoteCall> calls)
+        /// <summary>The notes of <paramref name="calls"/> under one another, as they are when nothing cuts them.</summary>
+        private async ValueTask<FootnoteStack> MeasureFootnotesOf(Canvas g, int slot, List<PlacedFootnoteCall> calls)
         {
             // The calls that stay are usually the first of those measured for the run before.
             if (_measuredFootnotes.TryGetValue(slot, out var known) && known.FirstNumber == _footnoteNumbers.GetValueOrDefault(calls[0].Call)
                 && StartsWith(known.Calls, calls))
             {
-                return known.AreaHeights;
+                return known.Stack.First(calls.Count);
             }
 
             var width = FootnoteAreaWidthOf(slot);
@@ -303,17 +419,10 @@ namespace PeachBrackets.Html
 
             await StackFootnoteBodies(g, area, rule);
 
-            var heights = new double[calls.Count];
-            var content = 0d;
+            var stack = FootnoteStack.Of(area.Calls);
 
-            for (var i = 0; i < heights.Length; i++)
-            {
-                content = Math.Max(content, area.Calls[i].Body.ActualBottom);
-                heights[i] = rule.TotalHeight(content);
-            }
-
-            _measuredFootnotes[slot] = new MeasuredFootnotes([.. area.Calls], _footnoteNumbers.GetValueOrDefault(calls[0].Call), heights);
-            return heights;
+            _measuredFootnotes[slot] = new MeasuredFootnotes([.. area.Calls], _footnoteNumbers.GetValueOrDefault(calls[0].Call), stack);
+            return stack;
 
             static bool StartsWith(CssBoxFootnoteCall[] measured, List<PlacedFootnoteCall> calls)
             {
@@ -328,6 +437,31 @@ namespace PeachBrackets.Html
             }
         }
 
+        /// <summary>The box that the pass which has just ended leaves to the next one, whole, although it has laid it out: too few of its lines had room.</summary>
+        private CssBox? _boxLeftForTheNextPage;
+
+        private static CssBox? BoxBrokenBefore(BreakToken? token)
+        {
+            for (var link = token as BlockBreakToken; link is not null; link = link.ChildToken as BlockBreakToken)
+            {
+                if (link is { IsBreakBefore: true, ChildToken: null } && link.ResumeChildIndex < link.Box.Boxes.Count) return link.Box.Boxes[link.ResumeChildIndex];
+            }
+
+            return null;
+        }
+
+        private bool IsLeftForTheNextPage(CssBox box)
+        {
+            if (_boxLeftForTheNextPage is null) return false;
+
+            for (CssBox? ancestor = box; ancestor is not null; ancestor = ancestor.ParentBox)
+            {
+                if (ReferenceEquals(ancestor, _boxLeftForTheNextPage)) return true;
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// Where the layout in progress has placed <paramref name="call"/>, or null when it has not come to it yet (its place is that of the layout before,
         /// or of a run that was discarded).
@@ -335,7 +469,7 @@ namespace PeachBrackets.Html
         private PlacedFootnoteCall? PlacedCallOf(CssBoxFootnoteCall call)
         {
             if (call.Words.Count == 0 && call.RectangleCount == 0) return null;
-            if (FootnotePolicyContainingBlockOf(call).AwaitsThisLayout) return null;
+            if (FootnotePolicyContainingBlockOf(call).AwaitsThisLayout || IsLeftForTheNextPage(call)) return null;
 
             CssLineBox? line = null;
 
@@ -361,7 +495,7 @@ namespace PeachBrackets.Html
             var bottom = top;
             foreach (var word in line.Words) bottom = Math.Max(bottom, word.Bottom);
 
-            return new PlacedFootnoteCall(call, slot, line.FlowTop ?? top, bottom);
+            return new PlacedFootnoteCall(call, slot, line.FlowTop ?? top, bottom, Line: line);
         }
 
         /// <summary>
@@ -433,6 +567,8 @@ namespace PeachBrackets.Html
 
             token = WithMovedBoxesFromTheirStart(token, continued);
 
+            // Which pages a forced break leaves to notes is found again.
+            _slotsLeftToFootnotes.RemoveWhere(left => left >= own);
             _emitter?.ForgetRecordedFrom(own);
             ColumnFragmentainers.RemoveAll(record => record.Slot >= own);
             PassRewind.RollBackTo(token, Root!.Boxes, rearm: true);

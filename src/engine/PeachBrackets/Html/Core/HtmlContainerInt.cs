@@ -3629,11 +3629,15 @@ namespace PeachBrackets.Html
 
                 foreach (var area in areas)
                 {
-                    if (area.TotalHeight <= 0 || area.Calls.Count == 0) continue;
+                    if (area.TotalHeight <= 0 || area.Calls.Count == 0 && area.Pieces is null) continue;
 
-                    foreach (var call in area.Calls)
+                    // What is cut into parts stays where it was laid out, because each of its parts is moved by another distance.
+                    if (area.Pieces is null)
                     {
-                        call.Body.OffsetTop(-localOriginY);
+                        foreach (var call in area.Calls)
+                        {
+                            call.Body.OffsetTop(-localOriginY);
+                        }
                     }
 
                     // Every coordinate here was stated by the resolve pass rather than recomputed, so the
@@ -3642,7 +3646,9 @@ namespace PeachBrackets.Html
                     var dividerRect = new Rect(
                         area.AreaLeft, area.DividerTop - localOriginY, area.AreaWidth, area.DividerThickness);
 
-                    var bodies = area.Calls.Select(call => MarginBoxContentFragmentBuilder.Build(call.Body)).ToList();
+                    var bodies = area.Pieces is null
+                        ? area.Calls.Select(call => MarginBoxContentFragmentBuilder.Build(call.Body)).ToList()
+                        : FragmentsOfPieces(area, ResolveFootnoteAreaRule(fragmentainer.SlotIndex, area.AreaWidth), localOriginY);
 
                     fragments.Add(new FootnoteAreaFragment(
                         dividerRect, bodies, area.DividerColor,
@@ -3691,7 +3697,7 @@ namespace PeachBrackets.Html
             if (side is PageSide.Any)
                 return;
 
-            var lastSlot = SlotEndingAt(MarginTop + ActualSize.Height);
+            var lastSlot = Math.Max(SlotEndingAt(MarginTop + ActualSize.Height), LastSlotOfContinuedFootnotes ?? 0);
 
             if (!BreakValues.SlotIsOn(lastSlot + 1, side))
                 _trailingBlankSlot = lastSlot + 1;
@@ -3897,7 +3903,7 @@ namespace PeachBrackets.Html
                         ? LastSlotAnyGeometryTouches(context.SlotIndex)
                         : Math.Max(context.SlotIndex, next.ResumeSlotIndex - 1);
 
-                    if (HasFootnotes && HasRealPageGrid && await FootnotesNeedAnotherPass(g, slot, lastSlot))
+                    if (HasFootnotes && HasRealPageGrid && await FootnotesNeedAnotherPass(g, slot, lastSlot, next))
                     {
                         DiscardPass(slot, ref token, continued!);
                         // Same reasoning as the widows rewind above.
@@ -5273,7 +5279,7 @@ namespace PeachBrackets.Html
 
             _footnoteNumbers[call] = number;
 
-            var marker = (CssBoxFootnoteMarker)call.Body.Boxes[0];
+            var marker = call.Marker!;
 
             var previous = FootnoteNumberContext;
             FootnoteNumberContext = number;
@@ -5360,9 +5366,8 @@ namespace PeachBrackets.Html
 
                     // Unconstrained height (a large finite sentinel, not double.MaxValue - the running-
                     // element layout path does incidental arithmetic on this rect that a true MaxValue
-                    // could push to Infinity): a footnote body never fragments in this codebase (an
-                    // accepted gap - see docs), so its natural, single-pass content height is exactly
-                    // what's reserved, however tall that turns out to be.
+                    // could push to Infinity): a footnote body is always laid out whole. Where it does not
+                    // fit its page, that one layout is cut between two lines (FootnoteStack).
                     var bodyRect = new Rect(area.AreaLeft + rowX, y, bodyWidth, 100_000);
                     await FootnoteBodyLayout.LayoutFootnoteBodyFor(g, call.Body, bodyRect, this);
 
@@ -5585,12 +5590,17 @@ namespace PeachBrackets.Html
                 // such a page still takes effect there, as it would for any other counter.
                 var maxSlot = bySlot.Count == 0 ? -1 : bySlot.Keys.Max();
                 var runningNumber = 0;
+                IReadOnlyList<FootnoteRest> continued = [];
 
-                for (var slot = 0; slot <= maxSlot; slot++)
+                for (var slot = 0; slot <= maxSlot || continued.Count > 0; slot++)
                 {
                     if (ResolveFootnoteCounterResetForSlot(slot) is { } resetTo) runningNumber = resetTo;
 
-                    if (!bySlot.TryGetValue(slot, out var calls)) continue;
+                    if (!bySlot.TryGetValue(slot, out var calls))
+                    {
+                        if (continued.Count == 0) continue;
+                        calls = [];
+                    }
 
                     var pageContentLeft = MarginLeft;
                     var pageContentWidth = PageContentRightOf(PageTopOf(slot)) - pageContentLeft;
@@ -5612,6 +5622,14 @@ namespace PeachBrackets.Html
                     }
 
                     var areas = PartitionFootnoteAreas(slot, calls, callAnchors, pageContentLeft, pageContentWidth);
+
+                    // Notes that go on from the page before need the page's own area, also where none of its calls has a note there.
+                    if (continued.Count > 0 && !areas.Exists(area => area.Column is null))
+                    {
+                        areas.Add(new FootnoteAreaGroup(
+                            Column: null, pageContentLeft, pageContentWidth, PageBottomOf(slot), PageBottomOf(slot) - PageTopOf(slot)));
+                    }
+
                     areasBySlot[slot] = areas;
 
                     foreach (var area in areas)
@@ -5621,7 +5639,7 @@ namespace PeachBrackets.Html
                         var areaRule = area.Column is null ? slotRule : ResolveFootnoteAreaRule(slot, area.AreaWidth);
 
                         var (totalHeight, naturalContentHeight) = await StackFootnoteBodies(g, area, areaRule);
-                        if (totalHeight <= 0) continue;
+                        if (totalHeight <= 0 && area.Calls.Count > 0) continue;
 
                         // css-gcpm-3 footnote-policy: "cannot be placed on the current page due to lack
                         // of space", operationalized three ways - an author-declared @footnote max-height,
@@ -5669,6 +5687,16 @@ namespace PeachBrackets.Html
                                         break;
                                 }
                             }
+                        }
+
+                        if (area.Column is null
+                            && (continued.Count > 0
+                                || areaRule.Height is null && _footnoteSlotsDecided.Contains(slot)
+                                && totalHeight > FootnoteAreaHeightsBySlot.GetValueOrDefault(slot) + 0.01))
+                        {
+                            continued = ShareFootnoteArea(slot, area, areaRule, continued);
+                            current[slot] = area.TotalHeight;
+                            continue;
                         }
 
                         // The stacking loop laid every body out relative to a y=0 baseline; translate the

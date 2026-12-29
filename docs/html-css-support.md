@@ -2082,7 +2082,8 @@ A box inside a running element that declares `overflow: hidden` (or `clip`) clip
   ::footnote-marker { font-weight: bold; }
   ```
   Both pseudo-elements support the same style properties `::marker` does (`color`, font properties, `direction`) — see [`::marker`](#pseudo-elements) above. An explicit `content` override on either replaces the automatic number: a literal string, `attr()` or an image all work, and `counter(footnote)`/`counters(footnote, <sep>)` resolve to the live number — including a counter style, e.g. `content: counter(footnote, lower-roman)` for `i`, `ii`, `iii`.
-- **The note area** — a thin divider rule above the stacked footnote bodies, in document order. The text of the page ends above it: a line whose note does not fit beside it moves to the next page together with the note.
+- **The note area** — a thin divider rule above the stacked footnote bodies, in document order. The text of the page ends above it. A line whose note does not fit beside it moves to the next page together with the note, unless that would leave much of the page blank.
+- **Notes that do not fit** — a note that is too long for its page begins there, below the text, and goes on at the foot of the next page, before the notes of that page. This also holds for a note longer than several pages, and for several long notes of one line. A note is cut between two of its lines, with its border and background open at the cut; a table, an image, a float with the text beside it, or a flex, grid or multi-column box inside it stays in one piece. Where the document ends, or a forced page break follows, before the notes do, they get pages of their own, and the text after the break begins behind them. An `@footnote` area with a declared `height` does not cut its notes.
 - **The `@footnote` area rule** — style the note area itself with an `@footnote` block nested inside `@page`, the same way you'd declare `@top-center` or another page margin box:
   ```css
   @page {
@@ -2105,7 +2106,7 @@ A box inside a running element that declares `overflow: hidden` (or `clip`) clip
   ```css
   sup { footnote-policy: block; }
   ```
-  - `auto` (initial) — no forced break; a note area that doesn't fit overflows, same as today.
+  - `auto` (initial) — no forced break; a note that doesn't fit goes on at the foot of the next page.
   - `block` — forces a page break before the paragraph (containing block) carrying the footnote's call, so both the call and its note move to the next page together.
   - `line` — forces a page break at the start of the specific line carrying the call, moving only that line and what follows in the same paragraph — earlier lines of the paragraph stay on the current page. Widows/orphans are still honored, so the actual break may land on an earlier line than the call's own.
 

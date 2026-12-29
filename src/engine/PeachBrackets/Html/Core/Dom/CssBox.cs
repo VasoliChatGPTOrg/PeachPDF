@@ -7497,18 +7497,28 @@ namespace PeachBrackets.Html.Dom
             int? reservedBlankSlot = null;
 
             for (var guard = 0;
-                 child._forcedBreakSide is not PageSide.Any
-                 && child.HtmlContainer!.IsFragmenting
+                 child.HtmlContainer!.IsFragmenting
                  && guard < 4;
                  guard++)
             {
                 var landing = child.HtmlContainer.SlotStartingAt(top);
 
-                if (BreakValues.SlotIsOn(landing, child._forcedBreakSide))
+                if (child.HtmlContainer.FootnotesGoOnAt(landing))
+                {
+                    // The page is not blank and not to be begun: the notes of what is before the break go on there.
+                    child.HtmlContainer.LeaveToFootnotes(landing);
+                    guard--;
+                }
+                else if (child._forcedBreakSide is PageSide.Any || BreakValues.SlotIsOn(landing, child._forcedBreakSide))
+                {
                     break;
+                }
+                else
+                {
+                    child.HtmlContainer.SetBlankSlotReservation(child, landing);
+                    reservedBlankSlot = landing;
+                }
 
-                child.HtmlContainer.SetBlankSlotReservation(child, landing);
-                reservedBlankSlot = landing;
                 top = child.HtmlContainer.PageTopOf(landing + 1) + margin;
             }
 

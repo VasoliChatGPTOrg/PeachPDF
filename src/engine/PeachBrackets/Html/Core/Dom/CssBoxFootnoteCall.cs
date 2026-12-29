@@ -17,6 +17,9 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The detached footnote body this call refers to.</summary>
         internal CssBox Body { get; }
 
+        /// <summary>The number that opens the note in the note area.</summary>
+        internal CssBoxFootnoteMarker? Marker { get; set; }
+
         /// <summary>
         /// This footnote's 1-based number on the page its call landed on for the current layout
         /// attempt - assigned by <c>HtmlContainerInt</c>'s per-page footnote resolution step, which

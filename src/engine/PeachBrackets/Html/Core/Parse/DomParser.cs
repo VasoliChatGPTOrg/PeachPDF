@@ -2724,6 +2724,26 @@ namespace PeachBrackets.Html.Parse
             return (wrapper, 0);
         }
 
+        /// <summary>
+        /// The box that a note's marker opens: the note itself where it holds inline content, and for one made of paragraphs an anonymous block above
+        /// them, like that of any other inline content beside a block (<see cref="LocateCall"/>). An inline box that is a sibling of blocks has no line to
+        /// stand in, and the paragraphs after it were placed from wherever it was: those of the second note of a page stood over the first.
+        /// </summary>
+        private static CssBox ParentOfTheMarker(CssBox body)
+        {
+            if (!body.Boxes.Any(child => !child.IsInline && !child.IsFloated && !child.IsAbsolutelyPositioned && !child.IsRunningPositioned)
+                || IsFlexOrGridContainer(body))
+            {
+                return body;
+            }
+
+            if (body.Boxes[0].IsInlineRunWrapper) return body.Boxes[0];
+
+            var wrapper = CssBox.CreateBlock(body, null, body.Boxes[0]);
+            wrapper.IsInlineRunWrapper = true;
+            return wrapper;
+        }
+
         private static void DetachOneFootnoteBody(CssBox container, CssBox sourceBox, HtmlContainerInt htmlContainer, CssValueParser valueParser, CssData cssData, MediaQueryContext media, ContainerQuerySizes? containerSizes)
         {
             var (callParent, callIndex) = LocateCall(container, sourceBox, container.Boxes.IndexOf(sourceBox));
@@ -2759,10 +2779,12 @@ namespace PeachBrackets.Html.Parse
             // and never renders at its original inline position again.
             sourceBox.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block));
 
-            var markerBox = new CssBoxFootnoteMarker(sourceBox, callBox);
+            var markerParent = ParentOfTheMarker(sourceBox);
+            var markerBox = new CssBoxFootnoteMarker(markerParent, callBox);
             markerBox.PseudoSource = sourceBox.HtmlTag?.Node?.AddPseudoElement(PseudoElementNames.FootnoteMarker);
-            sourceBox.Boxes.Remove(markerBox);
-            sourceBox.Boxes.Insert(0, markerBox);
+            markerParent.Boxes.Remove(markerBox);
+            markerParent.Boxes.Insert(0, markerBox);
+            callBox.Marker = markerBox;
 
             // No InheritStyle() call here: CascadeApplyStyles unconditionally re-defaults (its own step 1)
             // and re-inherits (step 2) as soon as it starts, so a pre-emptive inherit would just be

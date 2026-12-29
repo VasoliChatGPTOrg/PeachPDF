@@ -3,6 +3,7 @@ using PeachBrackets.Css;
 using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Fragments;
 using PeachBrackets.Html.Utils;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -26,6 +27,98 @@ namespace PeachBrackets.Html.Fragmentation
     {
         /// <param name="box">The root of the laid-out subtree (the running element itself).</param>
         internal static BoxFragment Build(CssBox box) => Build(box, clip: null);
+
+        /// <summary>
+        /// The fragment of a note body that goes on from page to page: the lines of <paramref name="box"/> that begin between
+        /// <paramref name="from"/> and <paramref name="to"/>, and the boxes around them cut to that part. Null when none of it is there.
+        /// </summary>
+        /// <param name="box">the body, laid out whole</param>
+        /// <param name="from">where the part begins, in the space the body was laid out in</param>
+        /// <param name="to">where it ends</param>
+        /// <param name="originY">what is subtracted to place the part on its page</param>
+        internal static BoxFragment? Build(CssBox box, double from, double to, double originY) => BuildPart(box, clip: null, new Part(from, to, originY));
+
+        /// <summary>A part of a subtree, cut between two lines, and where it is shown.</summary>
+        private readonly record struct Part(double From, double To, double OriginY)
+        {
+            private const double Tolerance = 0.25;
+
+            /// <summary>Whether what begins at <paramref name="top"/> is in this part.</summary>
+            internal bool Holds(double top) => top >= From - Tolerance && top < To - Tolerance;
+
+            internal Rect Local(Rect rect) => new(rect.X, rect.Y - OriginY, rect.Width, rect.Height);
+        }
+
+        private static BoxFragment? BuildPart(CssBox box, ClipSource? clip, Part part)
+        {
+            if (FootnoteStack.StaysWhole(box) && !box.IsInline)
+            {
+                if (!part.Holds(box.Location.Y)) return null;
+
+                // Every line and box of it, also what reaches out of it above or below.
+                part = part with { From = double.NegativeInfinity, To = double.PositiveInfinity };
+            }
+
+            var whole = double.IsInfinity(part.From);
+            var words = box.Words.Where(w => whole || part.Holds(w.Line?.LineTop ?? w.Top)).Select(w => new TextFragment(part.Local(w.Rectangle), w)).ToList();
+            var forChildren = box.Boxes.Count > 0 && DomUtils.ClipsItsOverflow(box) ? ClipSource.Of(box) : clip;
+            var ownClip = forChildren is not null && !ReferenceEquals(forChildren, clip);
+            var children = box.Boxes
+                .Where(b => b.DerivedStyle.ActualDisplay != Keywords.None && !b.IsPageFloated && !b.IsRunningPositioned)
+                .Select(b => BuildPart(b, ownClip && b.IsAbsolutelyPositioned && !DomUtils.IsOnClippingChainOf(b, box) ? clip : forChildren, part))
+                .OfType<BoxFragment>()
+                .ToList();
+
+            var bounds = part.Local(box.Bounds);
+            List<LineFragment> lines;
+
+            if (box.RectangleCount > 0)
+            {
+                lines = [.. box.Rectangles.Where(kv => whole || part.Holds(kv.Key.LineTop)).Select(kv =>
+                {
+                    var rect = part.Local(kv.Value);
+                    return new LineFragment(rect, kv.Key, new SliceGeometry(rect, rect, true, true));
+                })];
+            }
+            else if (box.IsInline && box.Bounds is { Width: 0, Height: 0 })
+            {
+                lines = [];
+            }
+            else
+            {
+                var top = Math.Max(box.Bounds.Top, part.From);
+                var bottom = Math.Min(box.Bounds.Bottom, part.To);
+                var cut = whole || bottom <= top ? bounds : part.Local(new Rect(box.Bounds.X, top, box.Bounds.Width, bottom - top));
+
+                lines = !whole && bottom <= top
+                    ? []
+                    :
+                    [
+                        new LineFragment(cut, null, new SliceGeometry(
+                            bounds, cut, HasLeftEdge: true, HasRightEdge: true,
+                            HasTopEdge: whole || box.Bounds.Top >= part.From - 0.01, HasBottomEdge: whole || box.Bounds.Bottom <= part.To + 0.01))
+                    ];
+            }
+
+            if (lines.Count == 0 && words.Count == 0 && children.Count == 0) return null;
+
+            return new BoxFragment(
+                Rect: lines.Count > 0 ? lines[0].Rect : bounds,
+                Box: box,
+                FragmentainerIndex: -1,
+                OriginY: part.OriginY,
+                WholeBoxRect: part.Local(RenderUtils.ClipSourceBoundsOf(box.Bounds, box.IsInline, box.RectanglesView)),
+                IsFixed: false,
+                IsFirstFragment: box.Bounds.Top >= part.From - 0.01,
+                IsLastFragment: box.Bounds.Bottom <= part.To + 0.01,
+                IsMonolithic: false,
+                Lines: lines,
+                Words: words,
+                Children: children,
+                OverflowClip: clip is null ? null : part.Local(clip.Rect),
+                OverflowClipCurve: clip?.Curve is { } curve ? curve with { Rect = part.Local(curve.Rect) } : null,
+                OverflowClipBasis: clip?.Basis is { } basis ? basis with { BorderBox = part.Local(basis.BorderBox), PaddingBox = part.Local(basis.PaddingBox) } : null);
+        }
 
         /// <param name="box">the box to build a fragment for</param>
         /// <param name="clip">

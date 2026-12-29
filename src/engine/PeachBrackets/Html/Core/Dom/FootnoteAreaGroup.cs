@@ -33,6 +33,12 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The calls routed into this area, in document order.</summary>
         internal List<CssBoxFootnoteCall> Calls { get; } = [];
 
+        /// <summary>
+        /// What stands in this area where its notes do not all fit, or where notes of the page before go on: the parts, from the top down. Null when it
+        /// holds the bodies of its own <see cref="Calls"/>, whole.
+        /// </summary>
+        internal IReadOnlyList<FootnotePiece>? Pieces { get; set; }
+
         /// <summary>The area's whole reserved height, chrome included, once it has been laid out.</summary>
         internal double TotalHeight { get; set; }
 
