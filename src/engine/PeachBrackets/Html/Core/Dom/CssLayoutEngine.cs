@@ -2576,9 +2576,11 @@ namespace PeachBrackets.Html.Dom
                 BubbleRectangles(blockBox, lineBox);
                 WidenAtomicInlineRectangles(lineBox);
                 GrowBaselessAtomicInlineRectangles(lineBox);
+
+                // Before the line is aligned: the leading is part of the margin box the line's extent is taken from.
+                ExtendInlineBlockRectanglesToLineHeight(lineBox);
                 ApplyVerticalAlignment(lineBox);
                 HeightenAtomicInlineRectangles(lineBox);
-                ExtendInlineBlockRectanglesToLineHeight(lineBox);
                 ApplyInlineRelativeOffsets(blockBox, lineBox);
                 ComputeInlineSplitPieces(lineBox);
                 lineBox.AssignRectanglesToBoxes();
@@ -7968,14 +7970,16 @@ namespace PeachBrackets.Html.Dom
                 var childContentStartX = coordinates.CurrentX;
                 var childDeclaredContentWidth = ResolveAtomicInlineDeclaredWidth(b, box, coordinates.CurrentY);
 
-                // An inline-block with a declared width is one unbreakable unit on its line (CSS 2.1 section 9.4.2), and its width is known before its
+                // An inline-block is one unbreakable unit on its line (CSS 2.1 section 9.4.2), and its width is known before its
                 // content is flowed: when its margin box does not fit what is left of the line, the line is closed and the box starts the next one. The
-                // block-content path below preflights the same way; this is the path whose content fits one line inside the box.
-                if (childDeclaredContentWidth is { } preflightContentWidth && childOpensHere && !laysOutAsAtomicBox && !excludedFromLineSpacing
-                    && !b.IsFloated)
+                // block-content path below preflights the same way; this is the path whose content fits one line inside the box. Left to its words, the box
+                // would be cut between two of them, and the line its first word opens would not have the space the box takes above its text.
+                if ((childDeclaredContentWidth is not null || appliesAtomicInset && box.WhiteSpacePermitsWrapping)
+                    && childOpensHere && !laysOutAsAtomicBox && !excludedFromLineSpacing && !b.IsFloated)
                 {
-                    var preflightWidth = preflightContentWidth + b.ActualPaddingLeft + b.ActualBorderLeftWidth
-                                         + b.ActualPaddingRight + b.ActualBorderRightWidth;
+                    var preflightWidth = childDeclaredContentWidth is { } preflightContentWidth
+                        ? preflightContentWidth + b.ActualPaddingLeft + b.ActualBorderLeftWidth + b.ActualPaddingRight + b.ActualBorderRightWidth
+                        : await ResolveAtomicInlineBlockWidth(g, b, coordinates.CurrentY);
                     var preflight = await FitAtomicInlineOnLine(g, blockBox, box, b, preflightWidth, coordinates, lineSpacing, lineStartX,
                         leftSpacing, clonedTrailing, clonesDecorations, isRtl);
 
