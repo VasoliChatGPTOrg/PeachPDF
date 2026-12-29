@@ -649,6 +649,12 @@ namespace PeachBrackets.Html
         internal bool PushUnbrokenLinesPastThePageFoot { get; set; }
 
         /// <summary>
+        /// The page pass that content is laid out unbroken in (<see cref="DetachFragmentainer"/>), which knows the room at the foot of its pages. Null where
+        /// there is none: in a note, and while something is only measured.
+        /// </summary>
+        internal FragmentainerContext? UnbrokenIn { get; set; }
+
+        /// <summary>
         /// The fragmentainer the current layout pass is filling, or null outside
         /// <see cref="LayoutDocument"/> (and for the unpaginated/measurement pass, which has no grid to
         /// break against). Layout reads this rather than the page grid directly wherever it needs to
@@ -3808,6 +3814,7 @@ namespace PeachBrackets.Html
                 _passEntrySet.Clear();
                 _passesRewoundFor.Clear();
                 _passInvalidations.Clear();
+                _floatsOverPages.Clear();
             }
 
             // Each invocation re-decides the whole document, so the fragments an earlier one emitted
@@ -3855,7 +3862,7 @@ namespace PeachBrackets.Html
                     // it needs and nothing the pass produces can be part of it.
                     RecordPassEntry(slot, token);
 
-                    var continued = HasFootnotes ? TopsOfContinuedBoxes(token) : null;
+                    if (HasFootnotes) _topsOfContinuedBoxes[CurrentPassIndex] = TopsOfContinuedBoxes(token);
 
                     Root!.ResumeAt(token, resumeTopOverride: null);
                     await Root.PerformLayout(g);
@@ -3905,7 +3912,7 @@ namespace PeachBrackets.Html
 
                     if (HasFootnotes && HasRealPageGrid && await FootnotesNeedAnotherPass(g, slot, lastSlot, next))
                     {
-                        DiscardPass(slot, ref token, continued!);
+                        DiscardPasses(ref slot, ref token);
                         // Same reasoning as the widows rewind above.
                         FootnotePolicyLineBreaksTakenThisPass.Clear();
                         continue;
@@ -4118,6 +4125,7 @@ namespace PeachBrackets.Html
         private void TruncatePassEntries(int index)
         {
             _passEntries.RemoveRange(index, _passEntries.Count - index);
+            _floatsOverPages.RemoveAll(placed => placed.Pass >= index);
 
             // Every index a box stamped itself with (CssBox._placedByPass) that named a slot at or past
             // this truncation is retired by it, whether it still fits inside the shortened list or not:

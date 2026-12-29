@@ -6826,9 +6826,9 @@ namespace PeachBrackets.Html.Dom
         /// is taken off by <see cref="EnclosingGrid"/>.
         /// </summary>
         private double RoomTheFootKeepsIn(HtmlContainerInt? container, int slot) =>
-            container?.CurrentFragmentainer switch
+            (container?.CurrentFragmentainer ?? container?.UnbrokenIn) switch
             {
-                { HasOwnBand: false, KeepsPageReservations: true } => container.TotalBandEndReservationFor(slot),
+                { HasOwnBand: false, KeepsPageReservations: true } => container!.TotalBandEndReservationFor(slot),
                 { HasOwnBand: false } fragmentainer when EnclosingGrid is null => fragmentainer.BandEndInsetOf(slot),
                 _ => 0,
             };

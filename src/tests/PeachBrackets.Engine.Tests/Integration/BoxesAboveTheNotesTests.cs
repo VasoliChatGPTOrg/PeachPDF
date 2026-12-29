@@ -137,6 +137,36 @@ namespace PeachBrackets.Engine.Tests.Integration
             }
         }
 
+        // A float is laid out whole by the pass of its first page, when the notes of the pages behind are not known yet, and among inline content its lines
+        // were held against the whole page.
+        [Theory]
+        [InlineData("<div style='float: left; width: 40%'>{plain}</div>{notes}", 50)]
+        [InlineData("<div style='float: left; width: 40%'>{notes}</div>{plain}", 50)]
+        [InlineData("<div style='float: left; width: 100%'>{notes}</div>", 24)]
+        [InlineData("<div style='float: left; width: 45%'>{plain}</div>{inline}", 50)]
+        [InlineData("<div style='float: left; width: 100%'><table>{rows}</table></div>", 24)]
+        public async Task TheTextOfALongFloat_EndsAboveThem(string body, int most)
+        {
+            var plain = string.Concat(Enumerable.Repeat($"<p>{Lines}</p>", 12));
+            var inline = string.Concat(Enumerable.Range(1, 12).Select(i => $"{Lines}<span class='fn'>note {i}</span>"));
+            var (root, container) = await LayoutAsync("", body.Replace("{plain}", plain).Replace("{notes}", Paragraphs(12)).Replace("{inline}", inline).Replace("{rows}", Rows(12)));
+            var pages = container.FragmentTree!.Fragmentainers;
+            Assert.True(pages.Count >= 3, "the float has to go over several pages, or this asserts nothing");
+            Assert.InRange(container.FootnotePassReruns, 1, most);
+
+            var words = 0;
+            foreach (var page in pages)
+            {
+                Assert.All(WordsUnder(page.Root), word => Assert.True(word.Rect.Bottom <= TopOfTheNotes(container, page) + 0.5,
+                    $"page {page.SlotIndex + 1}: '{word.Word.Text}' ends at {word.Rect.Bottom}, the notes begin at {TopOfTheNotes(container, page)}"));
+                words += WordsUnder(page.Root).Count(word => word.Word.Text is "one");
+            }
+
+            Assert.Equal(body.Contains("}</div>{") ? 24 : 12, words);
+        }
+
+        private static IEnumerable<TextFragment> WordsUnder(BoxFragment fragment) => fragment.Words.Concat(fragment.Children.SelectMany(WordsUnder));
+
         // The line above the first row of a page is centred on the edge of the page, so half of it was at the foot of the page before.
         [Fact]
         public async Task TheLineAboveTheFirstRowOfAPage_IsOnThatPage()

@@ -57,6 +57,15 @@ namespace PeachBrackets.Html
         /// <summary>The number of the last call of each page this layout has numbered.</summary>
         private readonly Dictionary<int, int> _lastFootnoteNumbers = [];
 
+        /// <summary>The floats that go on over a page, with the pass that placed them: they are laid out whole, before the notes of their later pages are known.</summary>
+        private readonly List<(CssBox Float, int Pass)> _floatsOverPages = [];
+
+        /// <summary>Where the boxes each pass continues stood when it began, by the index of the pass (<see cref="TopsOfContinuedBoxes"/>).</summary>
+        private readonly Dictionary<int, Dictionary<CssBox, double>> _topsOfContinuedBoxes = [];
+
+        /// <summary>The first pass to run again for the notes of the page just looked at.</summary>
+        private int _firstPassToRunAgain;
+
         /// <summary>How many calls, from the first of the document on, are on pages before <see cref="_footnotesSettledBefore"/>, so that a pass need not look at them.</summary>
         private int _footnotesSettled;
 
@@ -80,6 +89,8 @@ namespace PeachBrackets.Html
             _lastFootnoteNumbers.Clear();
             _continuedFootnotes.Clear();
             _slotsLeftToFootnotes.Clear();
+            _topsOfContinuedBoxes.Clear();
+            _floatsOverPages.Clear();
             _footnotesSettled = 0;
             _footnotesSettledBefore = 0;
             FootnotePassReruns = 0;
@@ -122,6 +133,7 @@ namespace PeachBrackets.Html
         private async ValueTask<bool> FootnotesNeedAnotherPass(Canvas g, int passSlot, int lastSlot, BreakToken? next)
         {
             _boxLeftForTheNextPage = BoxBrokenBefore(next);
+            _firstPassToRunAgain = CurrentPassIndex;
             var bySlot = CallsFrom(passSlot);
 
             foreach (var slot in new List<int>(_lastFootnoteNumbers.Keys))
@@ -163,6 +175,8 @@ namespace PeachBrackets.Html
                     _footnoteReruns[slot] = reruns;
 
                     if (reruns > MaxFootnoteReruns) continue;
+
+                    _firstPassToRunAgain = PassOfTheFloatsInTheNotesOf(slot);
 
                     FootnotePassReruns++;
                     return true;
@@ -563,20 +577,50 @@ namespace PeachBrackets.Html
                     block.Box, block.ResumeSlotIndex, moved, ChildToken: null, IsBreakBefore: true, block.Box.Boxes[moved].Location.Y);
         }
 
-        /// <summary>Puts everything the pass that has just ended placed back, so that it can be run again from <paramref name="token"/>.</summary>
-        private void DiscardPass(int slot, ref BreakToken? token, Dictionary<CssBox, double> continued)
+        /// <summary>Notes that <paramref name="box"/>, a float just laid out whole by the pass that is running, reaches over the foot of a page.</summary>
+        internal void RecordFloatOverPages(CssBox box)
         {
-            // A pass that resumes on the page the one before it ended on shares that page with it, and with it what is recorded there.
-            var own = _passEntries.Count > 1 && _passEntries[^2].Slot >= slot ? slot + 1 : slot;
+            if (!HasFootnotes || CurrentPassIndex < 0 || SlotEndingAt(box.ActualBottom) <= SlotStartingAt(box.Location.Y)) return;
 
-            token = WithMovedBoxesFromTheirStart(token, continued);
+            _floatsOverPages.RemoveAll(placed => placed.Float == box);
+            _floatsOverPages.Add((box, CurrentPassIndex));
+        }
+
+        /// <summary>
+        /// The pass to run again so that nothing is in the notes of <paramref name="slot"/>: the one that has just ended, or an earlier one that placed a float
+        /// which reaches into them from a page before.
+        /// </summary>
+        private int PassOfTheFloatsInTheNotesOf(int slot)
+        {
+            var pass = CurrentPassIndex;
+            var notes = PageBottomOf(slot) - TotalBandEndReservationFor(slot);
+
+            foreach (var (box, placedIn) in _floatsOverPages)
+            {
+                if (placedIn < pass && box.Location.Y < PageTopOf(slot) && box.ActualBottom > notes) pass = placedIn;
+            }
+
+            return pass;
+        }
+
+        /// <summary>Puts everything back that was placed by the passes from <see cref="_firstPassToRunAgain"/> on, so that they can be run again.</summary>
+        private void DiscardPasses(ref int slot, ref BreakToken? token)
+        {
+            var first = _firstPassToRunAgain;
+            (slot, token) = _passEntries[first];
+            if (first < CurrentPassIndex) _emitter?.InvalidateFrom(slot, Root!);
+
+            // A pass that resumes on the page the one before it ended on shares that page with it, and with it what is recorded there.
+            var own = first > 0 && _passEntries[first - 1].Slot >= slot ? slot + 1 : slot;
+
+            token = WithMovedBoxesFromTheirStart(token, _topsOfContinuedBoxes.GetValueOrDefault(first) ?? []);
 
             // Which pages a forced break leaves to notes is found again.
             _slotsLeftToFootnotes.RemoveWhere(left => left >= own);
             _emitter?.ForgetRecordedFrom(own);
             ColumnFragmentainers.RemoveAll(record => record.Slot >= own);
             PassRewind.RollBackTo(token, Root!.Boxes, rearm: true);
-            TruncatePassEntries(_passEntries.Count - 1);
+            TruncatePassEntries(first);
         }
     }
 }

@@ -4252,6 +4252,8 @@ namespace PeachBrackets.Html.Dom
                             }
                             slot = next.ResumeSlotIndex;
                         }
+
+                        if (child.IsFloated) floatContainer.RecordFloatOverPages(child);
                     }
                     finally
                     {

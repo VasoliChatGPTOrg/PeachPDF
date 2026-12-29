@@ -6579,8 +6579,10 @@ namespace PeachBrackets.Html.Dom
             var previousFragmentainer = container?.DetachFragmentainer();
             var previousSuppress = container?.SuppressWordPageBreaks ?? false;
             var previousPush = container?.PushUnbrokenLinesPastThePageFoot ?? false;
+            var previousPages = container?.UnbrokenIn;
             if (container is not null)
             {
+                container.UnbrokenIn = previousFragmentainer ?? previousPages;
                 container.SuppressWordPageBreaks = true;
                 container.PushUnbrokenLinesPastThePageFoot = previousPush || pushLinesPastThePageFoot;
             }
@@ -6588,6 +6590,7 @@ namespace PeachBrackets.Html.Dom
             try
             {
                 await b.LayoutContentAtItsAssignedPosition(g);
+                if (b.IsFloated && container?.UnbrokenIn is { HasOwnBand: false }) container.RecordFloatOverPages(b);
             }
             finally
             {
@@ -6596,6 +6599,7 @@ namespace PeachBrackets.Html.Dom
                     container.RestoreFragmentainer(previousFragmentainer);
                     container.SuppressWordPageBreaks = previousSuppress;
                     container.PushUnbrokenLinesPastThePageFoot = previousPush;
+                    container.UnbrokenIn = previousPages;
                 }
             }
         }
@@ -6616,9 +6620,10 @@ namespace PeachBrackets.Html.Dom
 
             var lineTop = coordinates.Line.FlowTop ?? coordinates.CurrentY;
             var band = container.BandStartingAt(lineTop);
+            var foot = container.UnbrokenIn?.BandEndInsetOf(container.SlotStartingAt(lineTop)) ?? 0;
 
-            if (!HtmlContainerInt.FallsPast(coordinates.MaxBottom, band)
-                || coordinates.MaxBottom - lineTop > band.Bottom - band.Top)
+            if (!HtmlContainerInt.FallsPast(coordinates.MaxBottom + foot, band)
+                || coordinates.MaxBottom - lineTop > band.Bottom - band.Top - foot)
             {
                 return;
             }
