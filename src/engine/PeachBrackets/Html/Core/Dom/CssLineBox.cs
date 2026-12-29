@@ -249,6 +249,19 @@ namespace PeachBrackets.Html.Dom
         public double? FlowTop { get; internal set; }
 
         /// <summary>
+        /// The top that says which page this line is on, when it goes from <paramref name="top"/> to <paramref name="bottom"/>. That of the line, but for the first
+        /// line of a float a negative <c>margin-top</c> pulls up, as books set an initial: the float is placed by its margin box, so a letter pulled over the
+        /// top of a page is on the page its margin box begins on, with the text beside it. A line pulled up altogether is on the page it is on.
+        /// </summary>
+        internal double TopForItsPage(double top, double bottom)
+        {
+            if (OwnerBox is not { IsFloated: true } floated || floated.LineBoxes.Count == 0 || !ReferenceEquals(floated.LineBoxes[0], this)) return top;
+
+            var placedAt = floated.Location.Y - floated.ActualMarginTop;
+            return top < placedAt && bottom > placedAt ? placedAt : top;
+        }
+
+        /// <summary>
         /// Get the top of this box line, which is what says which fragmentainer the line is in — the line
         /// box's own <see cref="FlowTop"/> where the flow recorded one, falling back to the min top of its
         /// rectangles. Zero for a line that has neither.

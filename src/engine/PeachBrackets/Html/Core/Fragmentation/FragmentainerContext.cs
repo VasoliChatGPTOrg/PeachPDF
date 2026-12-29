@@ -77,6 +77,12 @@ namespace PeachBrackets.Html.Fragmentation
         internal double? FreshPageBandHeight { get; set; }
 
         /// <summary>
+        /// How high this column would have to be for the paragraph it starts with to keep in it as many of its first lines as its <c>orphans</c> asks for, when it kept
+        /// fewer; zero otherwise. A balanced container that chose a lower column takes this height instead.
+        /// </summary>
+        internal double HeightForItsFirstLines { get; set; }
+
+        /// <summary>
         /// Whether this column belongs to a container that is itself inside another container's column, whose band
         /// (not the page's foot) is what bounds it.
         /// </summary>

@@ -91,18 +91,18 @@ namespace PeachDrawing.Text
 
         /// <summary>
         /// The height of a flat capital letter above the baseline. A font that does not record it (an <c>OS/2</c> table
-        /// older than version 2) reports its <see cref="CellAscent"/>, which is the fallback CSS Values 4 prescribes for the
-        /// <c>cap</c> unit.
+        /// older than version 2) reports the height of its "H", and its <see cref="CellAscent"/> when it draws none, which is the
+        /// fallback CSS Values 4 prescribes for the <c>cap</c> unit.
         /// </summary>
         public int CapHeight { get; }
 
         /// <summary>
         /// The height of a lower-case letter without an ascender above the baseline. A font that does not record it reports
-        /// 66 percent of its <see cref="CellAscent"/>, and <see cref="HasMeasuredXHeight"/> says so.
+        /// the height of its "x", and when it draws none 66 percent of its <see cref="CellAscent"/>, and <see cref="HasMeasuredXHeight"/> says so.
         /// </summary>
         public int XHeight { get; }
 
-        /// <summary>Whether <see cref="XHeight"/> is the font's own figure and not an estimate.</summary>
+        /// <summary>Whether <see cref="XHeight"/> is the font's own figure or measured from its "x", and not an estimate.</summary>
         public bool HasMeasuredXHeight { get; }
 
         /// <summary>The angle of italic strokes in degrees counter-clockwise from vertical, so negative for a slope to the right (the <c>post</c> table).</summary>

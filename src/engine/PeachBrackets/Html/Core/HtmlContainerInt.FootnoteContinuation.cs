@@ -197,7 +197,7 @@ namespace PeachBrackets.Html
             var index = lines.IndexOf(line);
             if (index < 0) return end;
 
-            var orphans = int.TryParse(paragraph.Orphans, out var o) ? o : 1;
+            var orphans = CssBox.OrphansOf(paragraph);
             var widows = int.TryParse(paragraph.Widows, out var w) ? w : 1;
 
             while (index < lines.Count - 1 && (index + 1 < orphans || lines.Count - 1 - index < widows)) index++;

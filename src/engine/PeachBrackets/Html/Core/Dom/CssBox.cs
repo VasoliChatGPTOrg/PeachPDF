@@ -2580,24 +2580,9 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
-            var runs = new List<(int Start, int Length, bool IsLower)>();
-            var runStart = 0;
-
-            while (runStart < text.Length)
+            foreach (var run in CaseRunsOf(text))
             {
-                // An accent is no lowercase letter, but it goes with its letter.
-                var isLower = char.IsLower(text[runStart]);
-                var runEnd = runStart + CombiningSequences.LengthAt(text, runStart);
-                while (runEnd < text.Length && char.IsLower(text[runEnd]) == isLower)
-                    runEnd += CombiningSequences.LengthAt(text, runEnd);
-
-                runs.Add((runStart, runEnd - runStart, isLower));
-                runStart = runEnd;
-            }
-
-            for (var i = 0; i < runs.Count; i++)
-            {
-                var (start, length, isLower) = runs[i];
+                var (start, length, isLower) = run;
                 var runText = text.Substring(start, length);
                 var runOriginalText = ReferenceEquals(text, originalText) ? runText : originalText.Substring(start, length);
                 var displayText = isLower ? runText.ToUpperInvariant() : runText;
@@ -2606,8 +2591,8 @@ namespace PeachBrackets.Html.Dom
                 // contains an uppercase letter, not a pure digit/punctuation run (c2sc never touches
                 // those either).
                 var scale = isLower || (isAllSmallCaps && ContainsUpperLetter(runText)) ? SmallCapsFontScale : 1.0;
-                var runSpaceBefore = i == 0 && hasSpaceBefore;
-                var runSpaceAfter = i == runs.Count - 1 && hasSpaceAfter;
+                var runSpaceBefore = start == 0 && hasSpaceBefore;
+                var runSpaceAfter = start + length == text.Length && hasSpaceAfter;
 
                 if (!needsPerCodepoint && !NeedsOrientationSplit(displayText))
                 {
@@ -2618,18 +2603,37 @@ namespace PeachBrackets.Html.Dom
                     {
                         FontSizeScale = scale,
                         ScaledFontKind = scale == 1.0 ? ScaledFontKind.None : ScaledFontKind.SmallCaps,
-                        SuppressWrapBefore = i > 0,
+                        SuppressWrapBefore = start > 0,
                         IsUprightOrientation = WholeTextOrientationIsUpright(displayText)
                     });
                 }
                 else
                 {
                     // Per-codepoint/per-orientation splitting composes inside each small-caps case-run.
-                    // Every fragment after the very first of the whole word suppresses wrap: run i>0 is
-                    // never first, and within run 0 only its own first fragment is.
-                    EmitPerCodepointFragments(displayText, runOriginalText, runSpaceBefore, runSpaceAfter, scale, alwaysSuppressWrap: i > 0, textStart: wordStart + start);
+                    // Every fragment after the very first of the whole word suppresses wrap: a later run is
+                    // never first, and within the first run only its own first fragment is.
+                    EmitPerCodepointFragments(displayText, runOriginalText, runSpaceBefore, runSpaceAfter, scale, alwaysSuppressWrap: start > 0, textStart: wordStart + start);
                 }
             }
+        }
+
+        /// <summary>The parts of <paramref name="text"/> that are all in lower case and those that are not, in order. An accent is no lowercase letter, but it goes with its letter.</summary>
+        private static List<(int Start, int Length, bool IsLower)> CaseRunsOf(string text)
+        {
+            var runs = new List<(int Start, int Length, bool IsLower)>();
+
+            for (var start = 0; start < text.Length;)
+            {
+                var isLower = char.IsLower(text[start]);
+                var end = start + CombiningSequences.LengthAt(text, start);
+                while (end < text.Length && char.IsLower(text[end]) == isLower)
+                    end += CombiningSequences.LengthAt(text, end);
+
+                runs.Add((start, end - start, isLower));
+                start = end;
+            }
+
+            return runs;
         }
 
         /// <summary>
@@ -5575,10 +5579,46 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// <paramref name="box"/>'s <c>orphans</c> minimum, never below 1 — a block that keeps no line at
-        /// all has no fragment here whatever the property says.
+        /// all has no fragment here whatever the property says — nor below the lines its initial is set into, which go where it goes.
         /// </summary>
-        private static int OrphansOf(CssBox box) =>
-            int.TryParse(box.Orphans, out var orphans) && orphans > 1 ? orphans : 1;
+        internal static int OrphansOf(CssBox box) =>
+            Math.Max(int.TryParse(box.Orphans, out var orphans) && orphans > 1 ? orphans : 1, LinesBesideTheInitialOf(box));
+
+        /// <summary>
+        /// How many lines the initial <paramref name="block"/> begins with is set into, 0 without one. A letter does not divide, so where a page or a column
+        /// ends among those lines it went on to the next alone, and the paragraph began without its first letter (css-inline-3 section 7 keeps the lines beside an
+        /// initial letter together).
+        /// </summary>
+        private static int LinesBesideTheInitialOf(CssBox block)
+        {
+            if (InitialOf(block) is not { } initial || block.ActualLineHeight <= 0) return 0;
+
+            // A sliver of a line, as a letter a fraction higher than the lines beside it leaves, is not a line it is set into.
+            const double wholeLinesFrom = 0.9;
+            var lines = (initial.FlowOuterBottomEdge - initial.FlowOuterTopEdge) / block.ActualLineHeight;
+            return (int)Math.Floor(lines + wholeLinesFrom);
+        }
+
+        /// <summary>The initial <paramref name="block"/> begins with: a floated <c>::first-letter</c>, or a floated element that holds no more than a letter and the marks around it.</summary>
+        private static CssBox? InitialOf(CssBox block)
+        {
+            const int letterWithItsMarks = 3;
+
+            foreach (var child in block.Boxes)
+            {
+                if (child.IsMarkerPseudoElement || child.DerivedStyle.ActualDisplay == Keywords.None
+                    || child.Boxes.Count == 0 && child.Words.Count == 0 && string.IsNullOrWhiteSpace(child.Text)) continue;
+
+                if (!child.IsFloated) return child.DerivedStyle.ActualDisplay == Keywords.Inline ? InitialOf(child) : null;
+                if (child.IsFirstLetterPseudoElement) return child;
+
+                var holder = child;
+                while (holder.Words.Count == 0 && holder.Boxes.Count == 1) holder = holder.Boxes[0];
+                return holder.Words is [{ IsImage: false, Text: { Length: > 0 and <= letterWithItsMarks } }] ? child : null;
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// Whether anything precedes <paramref name="box"/> inside the fragmentainer being filled — the
@@ -6025,6 +6065,13 @@ namespace PeachBrackets.Html.Dom
                             PendingBreakToken = new BlockBreakToken(
                                 this, childToken.ResumeSlotIndex, i, null, IsBreakBefore: true, ((BlockBreakToken)childToken).ResumeTopOverride);
                             return true;
+                        }
+
+                        // A paragraph this column starts with, too low for the lines it has to keep together: the column says how high it would have to be.
+                        if (HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } lowColumn && !childBox._layoutWasResumed
+                            && KeepsFewerLinesThanOrphans(childToken, childBox) && !HasRoomAboveInThisFragmentainer(childBox))
+                        {
+                            lowColumn.HeightForItsFirstLines = childBox.ClientTop - lowColumn.BandTop + OrphansOf(childBox) * childBox.ActualLineHeight;
                         }
 
                         // A child that kept too few lines here to satisfy its own orphans minimum - none
@@ -8948,7 +8995,7 @@ namespace PeachBrackets.Html.Dom
             // widows are relaxed instead, as they are when they cannot be satisfied (�4.3).
             if (DomUtils.ContainsInlinesOnly(this) && LineBoxes.Count > 1
                 && !_earlyBreakTaken && !PositionAssignedByEngine && Position.Value is not PositionMode.Absolute
-                && int.TryParse(Orphans, out var orphans) && int.TryParse(Widows, out var widows)
+                && int.TryParse(Widows, out var widows) && OrphansOf(this) is var orphans
                 && (orphans > 1 || widows > 1))
             {
                 var owPageHeight = HtmlContainer!.PageSize.Height;
@@ -9537,6 +9584,10 @@ namespace PeachBrackets.Html.Dom
             firstLineStyle.MeasureWordSpacing(g);
             firstLineStyle.MeasureLetterSpacing();
 
+            RestoreWordsBeforeFirstLineCaps(0);
+            ApplyFirstLineTextTransform(firstLineStyle);
+            CutWordsForFirstLineCaps(firstLineStyle);
+
             foreach (var boxWord in Words)
             {
                 if (boxWord is CssRectLeader leaderWord)
@@ -9548,23 +9599,6 @@ namespace PeachBrackets.Html.Dom
                 if (boxWord.IsImage) continue;
 
                 boxWord.FirstLineStyle = firstLineStyle;
-
-                // A ::first-line rule's own text-transform (if it declares one different from this
-                // box's own) must be re-derived from OriginalText rather than Text - Text may already be
-                // case-transformed by this box's own TextTransform, which for a value like uppercase has
-                // irreversibly destroyed the casing information capitalize/lowercase would need. The
-                // result is then re-mirrored (a no-op for an even bidi level) so a bidi-reordered word's
-                // FirstLineText stays in the same order as Text itself - reversed and mirrored, except for
-                // a word that is shaped in reading order - rather than reverting to unmirrored logical
-                // order (issue #553) - BidiLevel is assigned per-word
-                // at ParseToWords time, independent of whether the per-line mirroring pass has run yet.
-                boxWord.FirstLineText = null;
-                if (firstLineStyle.TextTransform != TextTransform && boxWord.Text != "\n")
-                {
-                    var transformed = TextSecurityMasker.Apply(
-                        TextTransformer.ApplyFull(boxWord.OriginalText ?? boxWord.Text!, firstLineStyle.TextTransform.Value, Language, false, false, string.Empty, out _), TextSecurity.Value);
-                    boxWord.FirstLineText = boxWord is CssRectWord { IsShapedInReadingOrder: true } ? transformed : Bidi.Mirror(transformed, boxWord.BidiLevel);
-                }
 
                 // When FirstLineText is null (this box's own TextTransform already matches the
                 // first-line rule's, so Text needs no separate re-derivation), prefer PreMirrorText
@@ -9588,7 +9622,118 @@ namespace PeachBrackets.Html.Dom
                 // and the shaped glyph count rather than the character count.
                 if (effectiveText != "\n" && firstLineStyle.ActualLetterSpacing != 0)
                     boxWord.Width += g.CountShapedGlyphs(effectiveText!, font, firstLineWordFeatures) * firstLineStyle.ActualLetterSpacing;
-                boxWord.Height = font.Height;
+                // A small capital stands in the line as a letter of the full size does, as in MeasureWordsSize.
+                boxWord.Height = boxWord.ScaledFontKind == ScaledFontKind.None ? font.Height : firstLineStyle.ActualFont.Height;
+            }
+        }
+
+        private void ApplyFirstLineTextTransform(CssBox firstLineStyle)
+        {
+            foreach (var boxWord in Words)
+            {
+                if (boxWord.IsImage || boxWord is CssRectLeader) continue;
+
+                // A ::first-line rule's own text-transform (if it declares one different from this
+                // box's own) must be re-derived from OriginalText rather than Text - Text may already be
+                // case-transformed by this box's own TextTransform, which for a value like uppercase has
+                // irreversibly destroyed the casing information capitalize/lowercase would need. The
+                // result is then re-mirrored (a no-op for an even bidi level) so a bidi-reordered word's
+                // FirstLineText stays in the same order as Text itself - reversed and mirrored, except for
+                // a word that is shaped in reading order - rather than reverting to unmirrored logical
+                // order (issue #553) - BidiLevel is assigned per-word
+                // at ParseToWords time, independent of whether the per-line mirroring pass has run yet.
+                boxWord.FirstLineText = null;
+                if (firstLineStyle.TextTransform != TextTransform && boxWord.Text != "\n")
+                {
+                    var transformed = TextSecurityMasker.Apply(
+                        TextTransformer.ApplyFull(boxWord.OriginalText ?? boxWord.Text!, firstLineStyle.TextTransform.Value, Language, false, false, string.Empty, out _), TextSecurity.Value);
+                    boxWord.FirstLineText = boxWord is CssRectWord { IsShapedInReadingOrder: true } ? transformed : Bidi.Mirror(transformed, boxWord.BidiLevel);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The small capitals of a <c>::first-line</c> rule in a font that has none of its own: every word is cut where its case changes, and the lowercase
+        /// parts are drawn as smaller capitals, as <see cref="AddWord"/> does for a box that is in small capitals itself. That one knows
+        /// so when it cuts its words; which words are on a first line is known only when the line is made. The words are put back as they were by
+        /// <see cref="RestoreWordsBeforeFirstLineCaps"/>.
+        /// </summary>
+        private void CutWordsForFirstLineCaps(CssBox firstLineStyle)
+        {
+            if (firstLineStyle.FontVariantCaps.Value is not (FontVariantCapsMode.SmallCaps or FontVariantCapsMode.AllSmallCaps)
+                || firstLineStyle.ActualFontVariantCaps != CapsMode.None || firstLineStyle.FontSynthesisSmallCaps.Value != FontSynthesisMode.Auto) return;
+
+            var allSmall = firstLineStyle.FontVariantCaps.Value == FontVariantCapsMode.AllSmallCaps;
+
+            for (var i = 0; i < Words.Count; i++)
+            {
+                // Text that runs from right to left has no letter case, and a word already drawn at another size has been cut for it.
+                if (Words[i] is not CssRectWord { ScaledFontKind: ScaledFontKind.None, IsImage: false } word || word is CssRectLeader || int.IsOddInteger(word.BidiLevel)) continue;
+
+                var text = word.FirstLineText ?? word.PreMirrorText;
+                if (text.Length != word.PreMirrorText.Length || !(ContainsLowerLetter(text) || (allSmall && ContainsUpperLetter(text)))) continue;
+
+                var runs = CaseRunsOf(text);
+                var parts = new CssRectWord[runs.Count];
+
+                for (var part = 0; part < parts.Length; part++)
+                {
+                    var (start, length, isLower) = runs[part];
+                    var partText = text.Substring(start, length);
+                    var drawn = parts[part] = parts.Length == 1 ? word : word.SliceForFirstLineCaps(start, length);
+                    drawn.BeforeFirstLineCaps = word;
+                    drawn.FirstLineText = isLower ? partText.ToUpperInvariant() : partText;
+
+                    if (!isLower && !(allSmall && ContainsUpperLetter(partText))) continue;
+
+                    drawn.ScaledFontKind = ScaledFontKind.SmallCaps;
+                    drawn.FontSizeScale = SmallCapsFontScale;
+                }
+
+                if (parts.Length == 1) continue;
+
+                Words.RemoveAt(i);
+                Words.InsertRange(i, parts);
+                i += parts.Length - 1;
+            }
+        }
+
+        /// <summary>
+        /// Puts back the words of this box from <paramref name="from"/> on that <see cref="CutWordsForFirstLineCaps"/> cut. A word of which only a part is
+        /// there (the rest is on the first line, or a part was broken to fit a narrow line) stays in its parts, drawn at the full size again.
+        /// </summary>
+        private void RestoreWordsBeforeFirstLineCaps(int from)
+        {
+            for (var i = from; i < Words.Count; i++)
+            {
+                if (Words[i] is not CssRectWord { BeforeFirstLineCaps: { } whole }) continue;
+
+                var length = 0;
+                var end = i;
+                while (end < Words.Count && Words[end] is CssRectWord part && ReferenceEquals(part.BeforeFirstLineCaps, whole))
+                {
+                    length += part.PreMirrorText.Length;
+                    end++;
+                }
+
+                if (!ReferenceEquals(Words[i], whole) && length == whole.PreMirrorText.Length)
+                {
+                    whole.AwaitsTheNextFragmentainer = Words[i].AwaitsTheNextFragmentainer;
+                    Words[i] = whole;
+                    Words.RemoveRange(i + 1, end - i - 1);
+                    end = i + 1;
+                }
+
+                for (; i < end; i++)
+                {
+                    var restored = (CssRectWord)Words[i];
+                    restored.BeforeFirstLineCaps = null;
+                    restored.ScaledFontKind = ScaledFontKind.None;
+                    restored.FontSizeScale = 1.0;
+                    restored.FirstLineText = null;
+                }
+
+                i--;
             }
         }
 
@@ -9608,6 +9753,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal void RemeasureWordsTail(Canvas g, int fromWordIndex)
         {
+            RestoreWordsBeforeFirstLineCaps(fromWordIndex);
+
             for (var i = fromWordIndex; i < Words.Count; i++)
             {
                 var boxWord = Words[i];
@@ -9781,11 +9928,11 @@ namespace PeachBrackets.Html.Dom
         internal bool IsAnonymousBox => HtmlTag is null && !IsPseudoElement && Text is null;
 
         /// <summary>
-        /// Whether this is generated content that is a box of its own (a block, a float, an inline-block) and holds its text itself, where an element would have
-        /// a child for it. Its lines are inside it: its size, edges and background are those of any such box.
+        /// Whether this is generated content, or a first letter, that is a box of its own (a block, a float, an inline-block) and holds its text itself, where an
+        /// element would have a child for it. Its lines are inside it: its size, edges and background are those of any such box.
         /// </summary>
         internal bool IsGeneratedBlockOfText =>
-            (IsBeforePseudoElement || IsAfterPseudoElement) && Boxes.Count == 0 && Words.Count > 0 && !IsImage && DerivedStyle.ActualDisplay != Keywords.Inline;
+            (IsBeforePseudoElement || IsAfterPseudoElement || IsFirstLetterPseudoElement) && Boxes.Count == 0 && Words.Count > 0 && !IsImage && DerivedStyle.ActualDisplay != Keywords.Inline;
 
         IReadOnlyList<ICssDomNode> ICssDomNode.Children => SelectorChildren;
 

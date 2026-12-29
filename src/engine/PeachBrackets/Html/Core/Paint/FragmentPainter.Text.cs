@@ -69,6 +69,8 @@ namespace PeachBrackets.Html.Paint
         /// </summary>
         private void PaintWordSequence(Canvas g, CssBox box, IReadOnlyList<TextFragment> words)
         {
+            var overThePageEdge = false;
+
             foreach (var wordFragment in words)
             {
                 var word = wordFragment.Word;
@@ -79,6 +81,12 @@ namespace PeachBrackets.Html.Paint
                     RememberPaintedWord(g, word, wordFragment.Rect);
                     continue;
                 }
+
+                var reachesOver = ReachesOverThePageEdge(g, box, wordFragment, overThePageEdge);
+                if (reachesOver && !overThePageEdge) OpenThePageEdges(g);
+                else if (overThePageEdge && !reachesOver) ClipAtThePageEdges(g);
+                overThePageEdge = reachesOver;
+
                 var clip = ClipForCulling(g);
                 clip.Intersect(wordFragment.Rect);
 
@@ -141,6 +149,8 @@ namespace PeachBrackets.Html.Paint
                 }
                 RememberPaintedWord(g, word, wordFragment.Rect);
             }
+
+            if (overThePageEdge) ClipAtThePageEdges(g);
         }
 
         /// <summary>

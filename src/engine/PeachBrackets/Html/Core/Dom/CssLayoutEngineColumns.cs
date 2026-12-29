@@ -396,7 +396,7 @@ namespace PeachBrackets.Html.Dom
                     const int spanColumnCount = 1;
                     const double spanPitch = 0; // unused: FillColumns only ever reaches col 0 here.
 
-                    (carry, contentBottom, filledColumns) = await FillColumns(
+                    (carry, contentBottom, filledColumns, _) = await FillColumns(
                         g, columnsBox, segment.Children, segmentStartAt, boxTop, pageBudget, columnLeft,
                         spanPitch, containerWidth, containerWidth, spanColumnCount, startSlot,
                         htmlContainer);
@@ -740,7 +740,7 @@ namespace PeachBrackets.Html.Dom
 
             for (var attempt = 0; ; attempt++)
             {
-                (carry, contentBottom, filledColumns) =
+                (carry, contentBottom, filledColumns, var heightForFirstLines) =
                     await FillColumns(g, columnsBox, children, startAt, boxTop, target, columnLeft, pitch,
                         columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
 
@@ -759,7 +759,13 @@ namespace PeachBrackets.Html.Dom
                 // The two steps are a continuation's own: fill the budget to learn the real height of what
                 // precedes the break, then take an even share of it. Growing the target is never an answer
                 // here; nothing about a column height can avoid a page break.
-                if (carry is BlockBreakToken { EscapesNestedFragmentainer: true })
+                if (heightForFirstLines > target && target < pageBudget)
+                {
+                    // An even share lower than the lines a paragraph keeps together: the column held its padding, or too few of its lines, and the
+                    // rest went to the column beside it.
+                    target = Math.Min(pageBudget, heightForFirstLines);
+                }
+                else if (carry is BlockBreakToken { EscapesNestedFragmentainer: true })
                 {
                     if (!balances || rebalanced) break;
 
@@ -824,7 +830,7 @@ namespace PeachBrackets.Html.Dom
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
-                (carry, contentBottom, filledColumns) =
+                (carry, contentBottom, filledColumns, _) =
                     await FillColumns(g, columnsBox, children, startAt, boxTop, pageBudget, columnLeft, pitch,
                         columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
             }
@@ -841,7 +847,7 @@ namespace PeachBrackets.Html.Dom
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
                     columnCount++;
-                    (carry, contentBottom, filledColumns) =
+                    (carry, contentBottom, filledColumns, _) =
                         await FillColumns(g, columnsBox, children, startAt, boxTop, pageBudget, columnLeft, pitch,
                             columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
                 }
@@ -1083,9 +1089,10 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Fills this container's columns once at <paramref name="target"/>, returning what would not fit,
-        /// how far down the content reached, and how many columns it took.
+        /// how far down the content reached, how many columns it took, and the height a column would have to have
+        /// for the paragraph it starts with (<see cref="FragmentainerContext.HeightForItsFirstLines"/>).
         /// </summary>
-        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns)> FillColumns(
+        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForFirstLines)> FillColumns(
             Canvas g, CssBox columnsBox, List<CssBox> children, BreakToken? resume,
             double boxTop, double target, double columnLeft, double pitch, double columnWidth,
             double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer)
@@ -1094,6 +1101,7 @@ namespace PeachBrackets.Html.Dom
             var carry = resume;
             var contentBottom = boxTop;
             var filledColumns = 0;
+            var heightForFirstLines = 0.0;
 
             for (var col = 0; col < columnCount; col++)
             {
@@ -1245,6 +1253,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 filledColumns = col + 1;
+                heightForFirstLines = Math.Max(heightForFirstLines, column.HeightForItsFirstLines);
                 contentBottom = Math.Max(contentBottom, columnBottom);
 
                 if (!stopped)
@@ -1275,7 +1284,7 @@ namespace PeachBrackets.Html.Dom
                 carry = ResumeInTheNextColumn(columnsBox, boxTop, startSlot);
             }
 
-            return (carry, contentBottom, filledColumns);
+            return (carry, contentBottom, filledColumns, heightForFirstLines);
         }
 
         /// <summary>

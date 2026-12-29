@@ -68,7 +68,7 @@ namespace PeachBrackets.Html.Parse
 
         /// <summary>
         /// The style of a pseudo-element that has no box of its own (<c>::first-line</c>, <c>::selection</c>, <c>::highlight()</c>): the declarations of the rules that name it for the element, applied over
-        /// the element's own style (the rules of such a pseudo-element are found by <c>CssData.GetPseudoSubjectRules</c>, which does not test the ancestors of a complex selector). Null when no rule does.
+        /// the element's own style. Null when no rule does.
         /// </summary>
         /// <param name="element">the originating element</param>
         /// <param name="name">the pseudo-element's name as a selector says it</param>

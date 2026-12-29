@@ -1712,6 +1712,8 @@ namespace PeachBrackets.Html.Parse
             // instead of paying for two full selector walks just to learn the answer is "no rules".
             if (!cssData.HasFirstLineRules) return;
 
+            if (ResolveFirstLineStyleOfBlocksAround(valueParser, box, cssData, media, containerSizes)) return;
+
             // An element's box takes the style of the ::first-line of its element, the virtual child of the element cascade; a box with no element (an anonymous block) is matched as a node with no name,
             // which only a rule naming no element (a bare ::first-line) reaches. A pseudo-element's box has no ::first-line.
             if (ActiveElementCascade.Value is { } elementCascade && box.HtmlTag?.Node is { } owner && elementCascade.CanStyle(box))
@@ -1743,6 +1745,62 @@ namespace PeachBrackets.Html.Parse
             ApplyPseudoSubjectDeclarations(valueParser, shadowBox, rules);
 
             box.ResolvedFirstLineStyle = shadowBox;
+        }
+
+        /// <summary>
+        /// The first line of a block is that of its first in-flow block child, when it begins with one (css-pseudo-4 section 2.1.1): in
+        /// <c>&lt;section>&lt;p></c> the first line of the paragraph is in the style of <c>section::first-line</c> as well, inside which is that of
+        /// <c>p::first-line</c>. Each inherits from the one around it, and the outermost from the paragraph. False when no block around the box begins with it
+        /// and has such a rule.
+        /// </summary>
+        private static bool ResolveFirstLineStyleOfBlocksAround(CssValueParser valueParser, CssBox box, CssData cssData, MediaQueryContext media, ContainerQuerySizes? containerSizes)
+        {
+            List<CssData.PseudoSubjectRules>? styles = null;
+
+            for (var inner = box; inner.ParentBox is { } outer && BeginsWithBlock(outer, inner); inner = outer)
+            {
+                if (outer.HtmlTag?.Node is not { } node) continue;
+
+                var rules = cssData.GetPseudoSubjectRules(media, node, PseudoElementNames.FirstLine, containerSizes);
+                if (!rules.IsEmpty) (styles ??= []).Insert(0, rules);
+            }
+
+            if (styles is null) return false;
+
+            if (box.HtmlTag?.Node is { } own && cssData.GetPseudoSubjectRules(media, own, PseudoElementNames.FirstLine, containerSizes) is { IsEmpty: false } ownRules)
+                styles.Add(ownRules);
+
+            var style = box;
+            foreach (var rules in styles)
+            {
+                var carrier = new CssBox(style, null);
+                style.Boxes.Remove(carrier); // a detached resolution helper, never a real tree member
+                carrier.InheritStyle(style);
+                // As below: not an inherited property, and what a rule does not declare is as the block has it.
+                carrier.VerticalAlign = style.VerticalAlign;
+                ApplyPseudoSubjectDeclarations(valueParser, carrier, rules);
+                style = carrier;
+            }
+
+            box.ResolvedFirstLineStyle = style;
+            return true;
+        }
+
+        /// <summary>Whether <paramref name="child"/> is a block that <paramref name="block"/>, a block container, begins with: nothing before it makes a line.</summary>
+        internal static bool BeginsWithBlock(CssBox block, CssBox child)
+        {
+            if (child.IsOutOfFlow || child.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem)
+                || block.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot or Keywords.InlineBlock or Keywords.TableCell)) return false;
+
+            foreach (var sibling in block.Boxes)
+            {
+                if (ReferenceEquals(sibling, child)) return true;
+
+                if (!sibling.IsOutOfFlow && !sibling.IsMarkerPseudoElement && sibling.DerivedStyle.ActualDisplay != Keywords.None
+                    && !(sibling.Text is { } text && string.IsNullOrWhiteSpace(text))) return false;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -1791,8 +1849,9 @@ namespace PeachBrackets.Html.Parse
             var parentStyle = parent.FirstLineInlineStyle ?? parent.ResolvedFirstLineStyle;
             if (parentStyle is null || box.IsOutOfFlow || box.DerivedStyle.ActualDisplay != Keywords.Inline) return;
 
-            var shadowBox = new CssBox(box, null);
-            box.Boxes.Remove(shadowBox); // a detached resolution helper, never a real tree member
+            // Under the style it inherits from, which is what its relative sizes are of: under the box itself `font-size: 2em` was twice what the box already is.
+            var shadowBox = new CssBox(parentStyle, null);
+            parentStyle.Boxes.Remove(shadowBox); // a detached resolution helper, never a real tree member
             shadowBox.InheritStyle(parentStyle);
 
             // A run of text and an anonymous box are not elements: nothing matches them, they only inherit.
@@ -2819,10 +2878,10 @@ namespace PeachBrackets.Html.Parse
         /// <summary>
         /// Depth-first, first-child-first search for the first descendant of <paramref name="box"/>
         /// carrying real, non-whitespace element text - the target for a <c>::first-letter</c> split.
-        /// Stops at (does not descend into) any descendant that starts its own independent formatting
-        /// context (block-level, table-parts, or an atomic inline-level box like inline-block) - CSS1's
-        /// "first formatted line"/first-letter concept is scoped to <paramref name="box"/>'s own inline
-        /// content, not a nested one. Also skips <c>::before</c>-generated content: first-letter targets
+        /// Goes into the blocks in it, as the first line of a block container is that of its first in-flow block child
+        /// (css-pseudo-4 section 2.1.1), but not into a block that has a <c>::first-letter</c> of its own, which takes the letter, nor into a
+        /// descendant that starts its own independent formatting
+        /// context (a float, table parts, or an atomic inline-level box like inline-block). Also skips <c>::before</c>-generated content: first-letter targets
         /// the element's own real text only (a documented narrowing versus full CSS2.1, which does allow
         /// targeting generated content in some cases).
         /// </summary>
@@ -2843,6 +2902,9 @@ namespace PeachBrackets.Html.Parse
                 if (IsFirstLetterScopeBoundary(child))
                     continue;
 
+                if (child.MatchesFirstLetterSelector && child.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem)
+                    return null;
+
                 var found = FindFirstLetterTargetTextBox(child);
                 if (found != null) return found;
             }
@@ -2851,15 +2913,15 @@ namespace PeachBrackets.Html.Parse
         }
 
         private static bool IsFirstLetterScopeBoundary(CssBox box) =>
-            box is CssBoxMath || box.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.Table or Keywords.TableRow
-                or Keywords.TableRowGroup or Keywords.TableCell or Keywords.ListItem
+            box is CssBoxMath || box.IsOutOfFlow || box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.TableRow
+                or Keywords.TableRowGroup or Keywords.TableCell
                 or Keywords.Flex or Keywords.InlineBlock or Keywords.InlineTable
                 or Keywords.InlineFlex or Keywords.Grid or Keywords.InlineGrid;
 
         /// <summary>
-        /// Splits <paramref name="textBox"/>'s text at the CSS1 §1.2 "first letter" boundary (skipping
-        /// leading whitespace, then any leading run of Unicode punctuation categories Ps/Pe/Pi/Pf/Po
-        /// immediately followed by one more character with its combining marks), inserting a new box holding that first-letter
+        /// Splits <paramref name="textBox"/>'s text after its first-letter text (css-pseudo-4 §2.2.1: past the
+        /// leading whitespace, the punctuation with the spaces in it, one character with its combining marks, and the
+        /// punctuation that follows it), inserting a new box holding that first-letter
         /// substring as <paramref name="textBox"/>'s preceding sibling and truncating
         /// <paramref name="textBox"/> to the remainder. The new box's <see cref="CssBox.ParentBox"/> is
         /// <paramref name="textBox"/>'s own real structural parent (so it inherits normally, e.g. bold
@@ -2883,12 +2945,25 @@ namespace PeachBrackets.Html.Parse
 
             var letterStart = idx;
 
-            while (idx < text.Length && IsFirstLetterPunctuation(text[idx]))
-                idx++;
+            // A dash and the space after it too, as a spoken line begins in many languages: the letter alone was enlarged after a small dash.
+            var pastPunctuation = idx;
+            while (idx < text.Length && (char.IsPunctuation(text[idx]) || (idx > letterStart && text[idx] != IdeographicSpace && char.IsWhiteSpace(text[idx]))))
+            {
+                if (char.IsPunctuation(text[idx++])) pastPunctuation = idx;
+            }
+
+            // Punctuation and no letter: the space after it is not part of it.
+            if (idx >= text.Length) idx = pastPunctuation;
 
             // The letter is what the reader takes for one: with its accents, whatever number of characters it is written with.
-            if (idx < text.Length)
+            else
                 idx += StringInfo.GetNextTextElementLength(text, idx);
+
+            for (var after = idx; after < text.Length; after++)
+            {
+                if (IsPunctuationAfterAFirstLetter(text[after])) idx = after + 1;
+                else if (!IsNarrowSpace(text[after])) break;
+            }
 
             var firstLetterText = text[letterStart..idx];
             var remainder = text[idx..];
@@ -2915,7 +2990,7 @@ namespace PeachBrackets.Html.Parse
             // pre-emptive inherit here would just be immediately discarded and redone.
             CascadeApplyStyles(valueParser, firstLetterBox, cssData, media, containerSizes);
 
-            ApplyInitialLetter(valueParser, originatingBox, firstLetterBox);
+            ApplyInitialLetter(valueParser, firstLetterBox);
         }
 
         /// <summary>
@@ -2925,14 +3000,18 @@ namespace PeachBrackets.Html.Parse
         /// ends at the bottom of line <c>sink</c>, which is what narrows those lines. The ordinary float placement does the rest.
         /// Horizontal writing modes only.
         /// </summary>
-        private static void ApplyInitialLetter(CssValueParser valueParser, CssBox originatingBox, CssBox letterBox)
+        private static void ApplyInitialLetter(CssValueParser valueParser, CssBox letterBox)
         {
             if (!InitialLetterGrammar.TryParse(letterBox.InitialLetter, out var size, out var sink) || size <= 0) return;
 
-            var parentFont = originatingBox.ActualFont;
+            // The lines are those of the block the letter is in, which is a block inside the originating one when that holds blocks.
+            var block = letterBox.ParentBox!;
+            while (block.IsInline && block.ParentBox is { } outer) block = outer;
+
+            var parentFont = block.ActualFont;
             var letterFont = letterBox.ActualFont;
-            var lineHeight = originatingBox.ActualLineHeight;
-            var parentSize = originatingBox.GetEmHeight();
+            var lineHeight = block.ActualLineHeight;
+            var parentSize = block.GetEmHeight();
             var letterSize = letterBox.GetEmHeight();
             if (lineHeight <= 0 || parentSize <= 0 || letterSize <= 0) return;
 
@@ -2940,44 +3019,60 @@ namespace PeachBrackets.Html.Parse
             var letterCapRatio = FontMetricMeasurement.Ratio(letterFont, FontMetric.Cap);
             if (letterCapRatio <= 0) return;
 
-            // Where the baseline of the originating block's first line sits, from the top of the line.
-            var firstBaseline = ((lineHeight - parentFont.Height) / 2) + parentFont.Ascent;
+            // The first line has the size its ::first-line gives it. The letter stands on the baseline of line `sink`, from the top of the first.
+            var firstLine = block.ResolvedFirstLineStyle ?? block;
+            var firstLineHeight = firstLine.ActualLineHeight;
+            var linesDown = firstLineHeight + ((sink - 1) * lineHeight);
+            var baseline = sink == 1
+                ? BaselineInLine(firstLineHeight, firstLine.ActualFont)
+                : linesDown - lineHeight + BaselineInLine(lineHeight, parentFont);
 
             var letterFontSize = (((size - 1) * lineHeight) + parentCap) / letterCapRatio;
             var scale = letterFontSize / letterSize;
             var letterAscent = letterFont.Ascent * scale;
-            var letterHeight = letterFont.Height * scale;
 
-            var marginTop = ((sink - 1) * lineHeight) + firstBaseline - letterAscent;
+            // The box of the letter is from the top of its capital to its baseline (css-inline-3 section 7): a line as high as its font began above that,
+            // and with the letter raised at the top of a page it began on the page before, where the letter was then taken to be.
+            var letterLine = Math.Max(0, (2 * (letterCapRatio * letterFontSize - letterAscent)) + (letterFont.Height * scale));
+            var baselineInLine = ((letterLine - (letterFont.Height * scale)) / 2) + letterAscent;
+
+            // Raised above the first line, a letter pushes the text of its block down by what it rises over it, not into what is before the block.
+            var raised = Math.Max(0, size - sink) * lineHeight;
+            if (raised > 0)
+            {
+                var padding = block.PaddingTop is { Length: > 0 } declared && declared != "0" ? declared : "0pt";
+                CssUtils.SetPropertyValue(valueParser, block, "padding-top", $"calc({padding} + {Pt(raised)})");
+            }
+
+            var marginTop = baseline - baselineInLine;
             // The float's outer box ends a hair short of the bottom of line `sink` (so rounding in the point values cannot let it reach into the
             // next line). Its height is declared rather than left to the letter's line box because a negative margin-bottom is not honoured by the
             // float exclusion, which would keep narrowing a line too many; the glyph simply overflows the shorter box.
-            var boxHeight = (sink * lineHeight) - marginTop - 0.05;
+            var boxHeight = linesDown - marginTop - 0.05;
+
+            static double BaselineInLine(double height, Font font) => ((height - font.Height) / 2) + font.Ascent;
 
             static string Pt(double value) => value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "pt";
 
             CssUtils.SetPropertyValue(valueParser, letterBox, "float", "left");
             CssUtils.SetPropertyValue(valueParser, letterBox, "font-size", Pt(letterFontSize));
             letterBox.DerivedStyle.InvalidateFont();
-            CssUtils.SetPropertyValue(valueParser, letterBox, "line-height", Pt(letterHeight));
+            CssUtils.SetPropertyValue(valueParser, letterBox, "line-height", Pt(letterLine));
             CssUtils.SetPropertyValue(valueParser, letterBox, "margin-top", Pt(marginTop));
             CssUtils.SetPropertyValue(valueParser, letterBox, "margin-bottom", "0");
             CssUtils.SetPropertyValue(valueParser, letterBox, "height", Pt(boxHeight));
         }
 
-        /// <summary>
-        /// CSS1 §1.2's first-letter punctuation categories: Ps/Pe/Pi/Pf/Po (open/close/initial-quote/
-        /// final-quote/other punctuation) - deliberately excludes Pd (dash) and Pc (connector).
-        /// </summary>
-        private static bool IsFirstLetterPunctuation(char c)
-        {
-            var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c);
-            return category is System.Globalization.UnicodeCategory.OpenPunctuation
-                or System.Globalization.UnicodeCategory.ClosePunctuation
-                or System.Globalization.UnicodeCategory.InitialQuotePunctuation
-                or System.Globalization.UnicodeCategory.FinalQuotePunctuation
-                or System.Globalization.UnicodeCategory.OtherPunctuation;
-        }
+        private const char IdeographicSpace = '\u3000';
+
+        /// <summary>Punctuation that belongs to the first letter before it: any but an opening one and a dash (css-pseudo-4 section 2.2.1).</summary>
+        private static bool IsPunctuationAfterAFirstLetter(char c) =>
+            char.IsPunctuation(c) && System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c)
+                is not (System.Globalization.UnicodeCategory.OpenPunctuation or System.Globalization.UnicodeCategory.DashPunctuation);
+
+        /// <summary>A space that may stand between a first letter and the punctuation after it: a typographic one that does not separate words.</summary>
+        private static bool IsNarrowSpace(char c) =>
+            c is not (' ' or '\u00A0' or IdeographicSpace) && System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.SpaceSeparator;
 
         /// <summary>
         /// Assigns the given css style rules to the given css box, applying only the declarations

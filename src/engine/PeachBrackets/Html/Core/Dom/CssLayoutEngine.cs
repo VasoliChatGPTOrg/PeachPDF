@@ -533,6 +533,13 @@ namespace PeachBrackets.Html.Dom
                 RestoreOverflowWrapSplits(blockBox);
                 RestoreLineClampMutations(blockBox);
 
+                // The text a block begins with, before a block in it, is in a box made after the styles were resolved.
+                if (blockBox is { IsAnonymousBox: true, ResolvedFirstLineStyle: null, ParentBox: { ResolvedFirstLineStyle: { } firstLineStyle } parent }
+                    && Parse.DomParser.BeginsWithBlock(parent, blockBox))
+                {
+                    blockBox.ResolvedFirstLineStyle = firstLineStyle;
+                }
+
                 // The flow resets the inlines it reaches. Those behind a break it stops at are reached by a resumed pass, which resets nothing:
                 // it would add their parts to those of an abandoned layout, and an underline would be painted where the line no longer is.
                 foreach (var line in blockBox.LineBoxes)
@@ -6439,7 +6446,7 @@ namespace PeachBrackets.Html.Dom
                 if (box.LineBoxes.Count == 0 && box.Words.Count == 0) continue;
 
                 var first = container.SlotStartingAt(box.LineBoxes.Count > 0 ? box.LineBoxes[0].LineTop : box.Words[0].Top);
-                return first > container.SlotStartingAt(floated.Location.Y) ? container.PageTopOf(first) : null;
+                return first > container.SlotStartingAt(floated.Location.Y - Math.Min(0, floated.ActualMarginTop)) ? container.PageTopOf(first) : null;
             }
 
             return null;
@@ -6636,8 +6643,9 @@ namespace PeachBrackets.Html.Dom
             }
 
             var lineTop = coordinates.Line.FlowTop ?? coordinates.CurrentY;
-            var band = container.BandStartingAt(lineTop);
-            var foot = container.UnbrokenIn?.BandEndInsetOf(container.SlotStartingAt(lineTop)) ?? 0;
+            var onPageFrom = coordinates.Line.TopForItsPage(lineTop, coordinates.MaxBottom);
+            var band = container.BandStartingAt(onPageFrom);
+            var foot = container.UnbrokenIn?.BandEndInsetOf(container.SlotStartingAt(onPageFrom)) ?? 0;
 
             if (!HtmlContainerInt.FallsPast(coordinates.MaxBottom + foot, band)
                 || coordinates.MaxBottom - lineTop > band.Bottom - band.Top - foot)
@@ -6645,7 +6653,7 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
-            var nextTop = container.PageTopOf(container.SlotStartingAt(lineTop) + 1);
+            var nextTop = container.PageTopOf(container.SlotStartingAt(onPageFrom) + 1);
 
             coordinates.CurrentY = nextTop;
             coordinates.MaxBottom = nextTop;
@@ -8010,9 +8018,16 @@ namespace PeachBrackets.Html.Dom
                 // measure b's words using the first-line font/spacing instead of its own. If b's
                 // content turns out to straddle the line-1/2 boundary, the wrap-handling block below
                 // corrects the words that actually end up on line 2+ back to b's own normal style.
-                if (blockBox.ResolvedFirstLineStyle != null && coordinates.Line == blockBox.LineBoxes[0])
+                // A float and an atomic inline are not of the line: what they hold has lines of its own (css-pseudo-4 section 2.1), a floated ::first-letter included.
+                if (blockBox.ResolvedFirstLineStyle != null && coordinates.Line == blockBox.LineBoxes[0]
+                    && (ReferenceEquals(b, box) || !(b.IsFloated || DomUtils.IsAtomicInline(b))))
                 {
                     b.ApplyFirstLineStyleOverride(g, b.FirstLineInlineStyle ?? blockBox.ResolvedFirstLineStyle);
+                }
+                else if (childOpensHere && b.Words.Count > 0 && b.Words[0].FirstLineStyle is not null)
+                {
+                    // On the first line of a layout before this one, in a wider block, and not on it now.
+                    b.RemeasureWordsTail(g, 0);
                 }
 
                 // A box whose content began in an earlier fragmentainer is not re-opened here: under
@@ -8383,6 +8398,7 @@ namespace PeachBrackets.Html.Dom
                             if (coordinates.Line == blockBox.LineBoxes[0] && word.FirstLineStyle != null)
                             {
                                 b.RemeasureWordsTail(g, wordIndex);
+                                word = b.Words[wordIndex];
                             }
 
                             wrapNoWrapBox = false;
@@ -9699,28 +9715,36 @@ namespace PeachBrackets.Html.Dom
                 if (beforeMin.HasValue && breakAt < beforeMin.Value) continue;
                 if (afterMin.HasValue && text.Length - breakAt < afterMin.Value) continue;
 
-                var prefixText = text[..breakAt] + hyphenCharacter;
-                var prefixWidth = g.MeasureString(prefixText, b.ActualFont, b.ActualTextShapingFeatures).Width;
-                if (prefixWidth > availableWidth) continue;
-
-                var suffixText = text[breakAt..];
-                prefix = new CssRectWord(b, prefixText, word.HasSpaceBefore, false)
+                // Both parts are drawn as the word was: on the first line in the style of a ::first-line rule, at the size of its small capitals. The
+                // second part goes to the next line, where the words of the first line that did not stay on it are given back their own style.
+                prefix = new CssRectWord(b, text[..breakAt] + hyphenCharacter, word.HasSpaceBefore, false)
                 {
                     BidiLevel = word.BidiLevel,
                     SeparatorLevel = word.SeparatorLevel,
-                    Width = prefixWidth,
-                    Height = b.ActualFont.Height,
-                    UnicodeBreakBefore = word.UnicodeBreakBefore
+                    UnicodeBreakBefore = word.UnicodeBreakBefore,
+                    FirstLineStyle = word.FirstLineStyle,
+                    FirstLineText = word.FirstLineText is { } drawn && drawn.Length == text.Length ? drawn[..breakAt] + hyphenCharacter : null,
+                    FontSizeScale = word.FontSizeScale,
+                    ScaledFontKind = word.ScaledFontKind
                 };
-                suffix = new CssRectWord(b, suffixText, false, word.HasSpaceAfter)
+                if (MeasureOverflowWrapWord(g, prefix) > availableWidth) continue;
+
+                suffix = new CssRectWord(b, text[breakAt..], false, word.HasSpaceAfter)
                 {
                     BidiLevel = word.BidiLevel,
-                    Width = g.MeasureString(suffixText, b.ActualFont, b.ActualTextShapingFeatures).Width,
-                    Height = b.ActualFont.Height,
+                    FirstLineStyle = word.FirstLineStyle,
+                    FontSizeScale = word.FontSizeScale,
+                    ScaledFontKind = word.ScaledFontKind,
                     // The split itself is the break opportunity: re-running UAX #14 over prefix+suffix only allows
                     // it when the hyphenate-character happens to be a break class (HY), not for "→" or "".
                     UnicodeBreakBefore = true
                 };
+                if (word is CssRectWord { BeforeFirstLineCaps: not null })
+                {
+                    prefix.BeforeFirstLineCaps = prefix;
+                    suffix.BeforeFirstLineCaps = suffix;
+                }
+                MeasureOverflowWrapWord(g, suffix);
 
                 // Recorded so a discarded fragmentainer line can undo this split rather than carry it
                 // into the resumed pass unchanged - see CssRectWord.HyphenationSuffix.
@@ -9731,6 +9755,7 @@ namespace PeachBrackets.Html.Dom
                 return true;
             }
 
+            prefix = null;
             return false;
         }
 

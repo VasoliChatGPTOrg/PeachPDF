@@ -2158,17 +2158,8 @@ namespace PeachBrackets.Html
         /// check itself instead of calling the stateful compound matcher.
         /// </summary>
         /// <remarks>
-        /// Ancestor-combinator selectors (e.g. <c>article p::first-line</c>) are matched more loosely
-        /// here than a dedicated matcher would: for a <see cref="ComplexSelector"/> subject, this
-        /// trusts that the rule already appears in the caller's pre-matched rule list (from
-        /// <see cref="GetUserAgentStyleRules"/>/<see cref="GetAuthorStyleRules"/>) rather than
-        /// re-verifying the ancestor chain itself, and does not special-case a <see cref="ListSelector"/>
-        /// alternative whose *other* (non-first-line) members matched a different element than
-        /// <paramref name="box"/>. Both are accepted, narrow simplifications for what is already an
-        /// uncommon combination (::first-line qualified by an ancestor combinator, or mixed into a
-        /// comma-list alongside unrelated selectors) - a plain <c>selector::first-line</c> or
-        /// <c>selector1, selector2::first-line</c> (the overwhelming majority of real usage) is matched
-        /// with full precision via the <see cref="CompoundSelector"/> case below.
+        /// Every compound of a selector with combinators is matched (<c>.opening > p::first-line</c>): the last one on the element, those before it on its
+        /// ancestors and siblings, as for any other selector.
         /// </remarks>
         internal static bool MatchesAsFirstLineSelector(ISelector selector, ICssDomNode box) =>
             MatchesAsPseudoSubject(selector, box, PseudoElementNames.FirstLine);
@@ -2176,7 +2167,7 @@ namespace PeachBrackets.Html
         /// <summary>
         /// <see cref="MatchesAsFirstLineSelector"/> for any pseudo-element that has no box of its own (<c>::first-line</c>,
         /// <c>::selection</c>): does <paramref name="selector"/> end in <c>::<paramref name="pseudoName"/></c>, with the rest of its
-        /// compound matching <paramref name="box"/>? The same simplification for an ancestor combinator applies.
+        /// compound matching <paramref name="box"/> and the compounds before it the elements around it?
         /// </summary>
         internal static bool MatchesAsPseudoSubject(ISelector selector, ICssDomNode box, string pseudoName)
         {
@@ -2195,8 +2186,8 @@ namespace PeachBrackets.Html
                 }
 
                 case ComplexSelector complex:
-                    var lastSegmentSelector = complex.Subject;
-                    return lastSegmentSelector is not null && HasPseudoSubject(lastSegmentSelector, pseudoName);
+                    return complex.Subject is { } subject && MatchesAsPseudoSubject(subject, box, pseudoName)
+                           && CompoundsBeforeTheLastMatch(complex, box);
 
                 // A bare pseudo-element selector (`::selection { }`) applies to every element.
                 case PseudoElementSelector bare:
@@ -3200,66 +3191,69 @@ namespace PeachBrackets.Html
 
         private static bool DoesSelectorMatch(ComplexSelector complexSelector, ICssDomNode? node)
         {
-            var isLowestItem = true;
+            if (complexSelector.Length == 0) return true;
+            if (complexSelector[complexSelector.Length - 1].Selector is not { } last) return false;
+
             ICssDomNode? currentRef = node;
 
             // The pseudo-element an element's rule names, kept until every compound above has matched: an element says it has the pseudo-element only when the whole selector would select it.
             string? pendingPseudo = null;
 
-            for (var selectorIndex = complexSelector.Length - 1; selectorIndex >= 0; selectorIndex--)
+            // A compound ending in a pseudo-element (a bare pseudo-element selector names nothing, as it never did for a box): the element has it when the rest of the compound and every compound above match.
+            if (currentRef is PeachBrackets.Dom.Element { PseudoMatch: not null } pseudoOwner
+                && last is CompoundSelector { Length: > 0 } pseudoCompound && pseudoCompound[pseudoCompound.Length - 1] is PseudoElementSelector pseudoSubject)
+            {
+                if (!SubjectWithoutPseudoElementMatches(pseudoCompound, pseudoOwner)) return false;
+                pendingPseudo = pseudoSubject.Name;
+            }
+            else if (!DoesSelectorMatch(last, currentRef))
+            {
+                return false;
+            }
+            // currentRef may itself already be a pseudo-element box (e.g. re-verifying an
+            // existing ::before against its owning selector on a later cascade pass) - when
+            // the lowest compound matched it via DoesSelectorMatch(CompoundSelector, box)'s
+            // box.IsPseudoElement branch, the match was really about currentRef's OWNER
+            // (referenceBox = currentRef.ParentBox), not currentRef's own position in the
+            // tree. Advance to that owner before walking remaining ancestor compounds -
+            // otherwise the owner gets reused as if it were ALSO a distinct ancestor level
+            // for the next compound, letting a pseudo-element compound "borrow" one extra
+            // ancestor level it was never entitled to (e.g. ".nose div div:before" would
+            // wrongly match ".nose"'s own child <div>'s ::before, since that child's owner
+            // (".nose") would satisfy both "div" AND, one level further up, get reused... -
+            // this is exactly the bug that made a bogus ::before appear on `.nose > div`
+            // instead of only on `.nose > div > div` in the Acid2 fixture).
+            else if (currentRef is CssBox { IsPseudoElement: true } pseudoRef && EndsWithPseudoElement(last))
+            {
+                currentRef = pseudoRef.ParentBox;
+            }
+            else if (currentRef is PeachBrackets.Dom.PseudoElement virtualRef && EndsWithPseudoElement(last))
+            {
+                currentRef = (ICssDomNode?)virtualRef.Via ?? virtualRef.Originating;
+            }
+
+            if (!CompoundsBeforeTheLastMatch(complexSelector, currentRef)) return false;
+
+            if (pendingPseudo is not null)
+            {
+                // The selector selects the pseudo-element, not the element: the element has it, and the rule is not one the element itself matches.
+                ((PeachBrackets.Dom.Element)node!).PseudoMatch!.Names.Add(pendingPseudo);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Whether the compounds of <paramref name="complexSelector"/> before its last one match what is around <paramref name="currentRef"/>, the element the
+        /// last one matched, as their combinators say.
+        /// </summary>
+        private static bool CompoundsBeforeTheLastMatch(ComplexSelector complexSelector, ICssDomNode? currentRef)
+        {
+            for (var selectorIndex = complexSelector.Length - 2; selectorIndex >= 0; selectorIndex--)
             {
                 var selector = complexSelector[selectorIndex];
-                if (selector.Selector is null) return false;
-
-                if (isLowestItem)
-                {
-                    if (currentRef is PeachBrackets.Dom.Element { PseudoMatch: not null } pseudoOwner)
-                    {
-                        // A compound ending in a pseudo-element (a bare pseudo-element selector names nothing, as it never did for a box): the element has it when the rest of the compound and every compound above match.
-                        PseudoElementSelector? pseudoSubject = null;
-                        if (selector.Selector is CompoundSelector { Length: > 0 } pseudoCompound && pseudoCompound[pseudoCompound.Length - 1] is PseudoElementSelector compoundSubject)
-                        {
-                            if (!SubjectWithoutPseudoElementMatches(pseudoCompound, pseudoOwner)) return false;
-                            pseudoSubject = compoundSubject;
-                        }
-
-                        if (pseudoSubject is not null)
-                        {
-                            pendingPseudo = pseudoSubject.Name;
-                            isLowestItem = false;
-                            continue;
-                        }
-                    }
-
-                    if (!DoesSelectorMatch(selector.Selector, currentRef)) return false;
-
-                    // currentRef may itself already be a pseudo-element box (e.g. re-verifying an
-                    // existing ::before against its owning selector on a later cascade pass) - when
-                    // the lowest compound matched it via DoesSelectorMatch(CompoundSelector, box)'s
-                    // box.IsPseudoElement branch, the match was really about currentRef's OWNER
-                    // (referenceBox = currentRef.ParentBox), not currentRef's own position in the
-                    // tree. Advance to that owner before walking remaining ancestor compounds -
-                    // otherwise the owner gets reused as if it were ALSO a distinct ancestor level
-                    // for the next compound, letting a pseudo-element compound "borrow" one extra
-                    // ancestor level it was never entitled to (e.g. ".nose div div:before" would
-                    // wrongly match ".nose"'s own child <div>'s ::before, since that child's owner
-                    // (".nose") would satisfy both "div" AND, one level further up, get reused... -
-                    // this is exactly the bug that made a bogus ::before appear on `.nose > div`
-                    // instead of only on `.nose > div > div` in the Acid2 fixture).
-                    if (currentRef is CssBox { IsPseudoElement: true } pseudoRef && EndsWithPseudoElement(selector.Selector))
-                    {
-                        currentRef = pseudoRef.ParentBox;
-                    }
-                    else if (currentRef is PeachBrackets.Dom.PseudoElement virtualRef && EndsWithPseudoElement(selector.Selector))
-                    {
-                        currentRef = (ICssDomNode?)virtualRef.Via ?? virtualRef.Originating;
-                    }
-
-                    isLowestItem = false;
-                    continue;
-                }
-
-                if (currentRef is null) return false;
+                if (selector.Selector is null || currentRef is null) return false;
 
                 switch (selector.Delimiter)
                 {
@@ -3326,13 +3320,6 @@ namespace PeachBrackets.Html
                     default:
                         return false;
                 }
-            }
-
-            if (pendingPseudo is not null)
-            {
-                // The selector selects the pseudo-element, not the element: the element has it, and the rule is not one the element itself matches.
-                ((PeachBrackets.Dom.Element)node!).PseudoMatch!.Names.Add(pendingPseudo);
-                return false;
             }
 
             return true;

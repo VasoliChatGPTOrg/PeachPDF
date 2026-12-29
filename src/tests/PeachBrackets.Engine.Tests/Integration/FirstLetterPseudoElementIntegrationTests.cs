@@ -101,29 +101,20 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task BlockBoundary_DoesNotSplitIntoNestedBlockDescendant()
+        public async Task BlockBoundary_TheFirstLetterIsThatOfTheBlockItBeginsWith()
         {
-            // #d::first-letter (not the more general "div::first-letter", which would also
-            // legitimately match the nested #inner div in its own right) isolates the behavior under
-            // test: does the outer div's own search skip over a nested block-level descendant rather
-            // than descending into it.
+            // The first formatted line of a block container that begins with a block is the first line of that block (css-pseudo-4 section 2.1.1, CSS 2.1 section
+            // 5.12.1), so the letter is the one in it, as Chromium has it. This test expected the "t" of the text after the nested block, which is on no
+            // first line at all. #d::first-letter, not "div::first-letter", which would match the nested div in its own right.
             var (root, _) = await BuildAndLayout(Wrap(
                 "<style>#d::first-letter { color: rgb(255,0,0) }</style>" +
                 "<div id='d'><div id='inner'>Nested</div>text</div>"));
             var d = FindById(root, "d")!;
             var inner = FindById(root, "inner")!;
 
-            // The outer div's own first-letter target is its own direct inline text ("text"), not
-            // anything inside the nested block <div id="inner">. A later, unrelated correction pass
-            // (anonymous block-box wrapping for the block-in-inline-context normalization "text" needs
-            // as a sibling of the block-level #inner) may nest the split result a level deeper than
-            // "direct child of d" by the time layout finishes, so search the whole subtree rather than
-            // just direct children.
-            Assert.DoesNotContain(AllDescendants(inner), x => x.IsFirstLetterPseudoElement);
-
-            var firstLetterBox = AllDescendants(d).SingleOrDefault(x => x.IsFirstLetterPseudoElement);
-            Assert.NotNull(firstLetterBox);
-            Assert.Equal("t", firstLetterBox!.Text);
+            var firstLetterBox = Assert.Single(AllDescendants(d), x => x.IsFirstLetterPseudoElement);
+            Assert.Equal("N", firstLetterBox.Text);
+            Assert.Contains(firstLetterBox, AllDescendants(inner));
         }
 
         // ─── Helpers ─────────────────────────────────────────────────────────────

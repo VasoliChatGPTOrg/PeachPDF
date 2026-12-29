@@ -270,6 +270,31 @@ namespace PeachBrackets.Html.Dom
         internal CssRectWord? OverflowWrapPrefix { get => _rare is null ? default(CssRectWord?) : _rare.OverflowWrapPrefix; set { if (_rare is null) { if (EqualityComparer<CssRectWord?>.Default.Equals(value, default(CssRectWord?))) return; _rare = new WordRareState(); } _rare.OverflowWrapPrefix = value; } }
 
         /// <summary>
+        /// The word this one is a part of, cut where its letter case changes because a <c>::first-line</c> rule draws it in synthesized small
+        /// capitals (<see cref="CssBox.ApplyFirstLineStyleOverride"/>); the word itself when it is of one case and is not cut. Null for any
+        /// other word. What <see cref="CssBox.RemeasureWordsTail"/> puts back for the words that are not on the first line after all.
+        /// </summary>
+        internal CssRectWord? BeforeFirstLineCaps
+        {
+            get => _rare?.BeforeFirstLineCaps;
+            set { if (_rare is not null || value is not null) (_rare ??= new WordRareState()).BeforeFirstLineCaps = value; }
+        }
+
+        /// <summary>The part of this word from <paramref name="start"/>, with its shaping data, glued to the part before it.</summary>
+        internal CssRectWord SliceForFirstLineCaps(int start, int length)
+        {
+            var end = start + length;
+            var slice = CreateSlice(start, length, CountRunes(PreMirrorText.AsSpan(0, start)), CountRunes(PreMirrorText.AsSpan(start, length)),
+                start == 0 && HasSpaceBefore, end == PreMirrorText.Length && HasSpaceAfter);
+            slice.SuppressWrapBefore |= start > 0;
+            slice.HyphenationCandidates = null;
+            slice.BeforeFirstLineCaps = this;
+            // The words after the first line have no place yet, and a part of one has none either.
+            slice.AwaitsTheNextFragmentainer = AwaitsTheNextFragmentainer;
+            return slice;
+        }
+
+        /// <summary>
         /// Splits this word at a UTF-16 index that is already known to be an extended-grapheme-cluster
         /// boundary. All shaping metadata is sliced with the text so the two fragments retain the
         /// script, joining, USE, font-fallback, bidi, and first-line state of the original run.
@@ -307,7 +332,10 @@ namespace PeachBrackets.Html.Dom
         {
             var runeStart = CountRunes(PreMirrorText.AsSpan(0, charStart));
             var runeLength = CountRunes(PreMirrorText.AsSpan(charStart, charLength));
-            return CreateSlice(charStart, charLength, runeStart, runeLength, false, false);
+            var slice = CreateSlice(charStart, charLength, runeStart, runeLength, false, false);
+            // Measured as it is drawn: capitals a ::first-line rule asks for are wider than the letters they stand for.
+            if (FirstLineText is { } drawn && drawn.Length == PreMirrorText.Length) slice.FirstLineText = drawn.Substring(charStart, charLength);
+            return slice;
         }
 
         private CssRectWord CreateSlice(int charStart, int charLength, int runeStart, int runeLength,
@@ -322,6 +350,7 @@ namespace PeachBrackets.Html.Dom
                 SliceRuneData(_logicalUseCategories, runeStart, runeLength),
                 SliceRuneData(_logicalKhmerCategories, runeStart, runeLength))
             {
+                SourceStart = SourceStart < 0 ? -1 : SourceStart + charStart,
                 BidiLevel = BidiLevel,
                 SeparatorLevel = charStart == 0 ? SeparatorLevel : null,
                 FontSizeScale = FontSizeScale,
@@ -333,6 +362,8 @@ namespace PeachBrackets.Html.Dom
                 UnicodeBreakBefore = charStart == 0 ? UnicodeBreakBefore : null,
                 UsesPerCodepointFont = UsesPerCodepointFont
             };
+
+            if (BeforeFirstLineCaps is not null) slice.BeforeFirstLineCaps = slice;
 
             if (DisplayOrderReversed)
                 slice.MarkDisplayOrderReversed();

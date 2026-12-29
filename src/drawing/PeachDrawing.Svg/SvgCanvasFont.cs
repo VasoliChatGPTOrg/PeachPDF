@@ -263,8 +263,8 @@ namespace PeachDrawing.Svg
         public override double? XHeightEm =>
             Font.Typeface.Metrics is { HasMeasuredXHeight: true, UnitsPerEm: > 0 } m ? (double)m.XHeight / m.UnitsPerEm : null;
 
-        // TypefaceMetrics.CapHeight already falls back to the ascender when OS/2 has no sCapHeight - the
-        // fallback CSS Values 4 §6.1.1 prescribes for cap.
+        // TypefaceMetrics.CapHeight already falls back when OS/2 has no sCapHeight: to the height of the
+        // font's "H", and to the ascender (CSS Values 4 §6.1.1) without one.
         public override double? CapHeightEm =>
             Font.Typeface.Metrics is { UnitsPerEm: > 0, CapHeight: > 0 } m ? (double)m.CapHeight / m.UnitsPerEm : null;
 

@@ -189,12 +189,14 @@ namespace PeachBrackets.Html.Paint
             }
 
             g.PushClip(pageClip);
+            _pageClip = (g, g.CurrentTransform, pageClip);
 
             _pageRoot = fragmentainer.Root;
             _slot = fragmentainer.SlotIndex;
             _recordsPlacements = true;
             PaintFragment(g, fragmentainer.Root);
 
+            _pageClip = null;
             g.PopClip();
             if (PaintStatistics.Enabled)
                 PaintStatistics.Report(reachMs, PaintStatistics.MillisecondsSince(statsStarted));

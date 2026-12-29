@@ -170,13 +170,19 @@ namespace PeachBrackets.Html.Fragmentation
             /// A word wider than its column spills into the next column's extent. It belongs to the column it starts in, so
             /// one that starts inside an earlier column's extent, of a box that column holds too, is that column's, or it is
             /// emitted twice. A box only this column holds (a float that overflows its column leftward) is this one's
-            /// wherever it lies, and so is a word that starts in the gap between the columns.
+            /// wherever it lies. A word that starts in the gap between the columns is of the column that placed it: the earlier one when that one
+            /// has it at the same place (a part of a word cut where its style changes, on a line too long for its column), this one otherwise
+            /// (a line that hangs out to the left).
             /// </remarks>
-            internal bool YieldsToEarlierColumn(CssBox box, Rect rect) =>
-                EarlierColumnRight is { } earlierRight
-                && rect.Left < earlierRight - EdgeEpsilon
-                && EarlierGeometry is { } earlier
-                && earlier.Holds(box);
+            internal bool YieldsToEarlierColumn(CssBox box, int wordIndex, Rect rect)
+            {
+                if (EarlierColumnRight is not { } earlierRight || EarlierGeometry is not { } earlier || !earlier.Holds(box)) return false;
+                if (rect.Left < earlierRight - EdgeEpsilon) return true;
+
+                return Left is { } left && rect.Left < left - EdgeEpsilon
+                    && TryGetWordRect(box, wordIndex, earlier, out var placedEarlier)
+                    && Math.Abs(placedEarlier.Left - rect.Left) <= EdgeEpsilon && Math.Abs(placedEarlier.Top - rect.Top) <= EdgeEpsilon;
+            }
 
             internal bool Contains(Rect rect) =>
                 Math.Min(rect.Bottom, Bottom) - Math.Max(rect.Top, Top) > BandOverlapEpsilon
@@ -3739,7 +3745,7 @@ namespace PeachBrackets.Html.Fragmentation
                         // line the block still has, and it carries no ink (CssRect.IsLineBreak) for the
                         // fragmentainer choice to matter to. Either way, fall back to the word's own
                         // rectangle exactly as before this box gained line-based membership.
-                        claims = ClaimsWord(Displaced(shiftedRect, shift), slot.Index, region, isFixed);
+                        claims = ClaimsWord(Displaced(shiftedRect, shift), slot.Index, region, isFixed, InkRiseAboveOwnLine(box, word));
                     }
 
                     // A formula holding only elements out of its flow has no size, and a rectangle of none overlaps no band: the point it sits at decides, so that the
@@ -3756,7 +3762,7 @@ namespace PeachBrackets.Html.Fragmentation
                         claims = true;
                     }
 
-                    if (claims && !region.YieldsToEarlierColumn(box, Displaced(shiftedRect, shift))
+                    if (claims && !region.YieldsToEarlierColumn(box, i, Displaced(shiftedRect, shift))
                         && !(capture is { } own && StartsInAnotherInstance(box, i, own, slot.Index))
                         // A float no column holds is read live, and a container with a fragment in each of several outer columns is walked
                         // once per fragment: the box has one position, so a word of it is drawn by the first fragment that claims it.
@@ -4140,7 +4146,9 @@ namespace PeachBrackets.Html.Fragmentation
             // preserving the tie-break for a lone CatchUpStaleSlotsBehind/Finish-replay/
             // EmitReservedBlankSlots re-emission exactly as before.
             return (_currentPassFromSlot is not { } fromSlot || nominalSlot < fromSlot)
-                && HtmlContainerInt.FallsPast(rect.Bottom, container.BandStartingAt(claimTop))
+                // The line's bottom, not that of its letters, which reach over it as far as they do over its top: at the foot of a page the
+                // letters of a line that fits it end in the margin.
+                && HtmlContainerInt.FallsPast(claimTop > rect.Top ? rect.Bottom - (claimTop - rect.Top) : rect.Bottom, container.BandStartingAt(claimTop))
                 && !MonolithicContent.FitsNoFragmentainer(rect.Height, 0, 0, container);
         }
 
@@ -4225,8 +4233,18 @@ namespace PeachBrackets.Html.Fragmentation
         /// no sibling content to aggregate for a word with no line of its own, so <paramref name="rect"/>
         /// stands in for both of <see cref="ClaimsLine"/>'s rectangle parameters.
         /// </summary>
-        private bool ClaimsWord(Rect rect, int slotIndex, FragmentRegion region, bool isFixed) =>
-            ClaimsLine(rect, rect, slotIndex, region, isFixed, rect.Top);
+        private bool ClaimsWord(Rect rect, int slotIndex, FragmentRegion region, bool isFixed, double rise) =>
+            ClaimsLine(rect, rect, slotIndex, region, isFixed, rect.Top + rise);
+
+        /// <summary>
+        /// How far <paramref name="word"/> rises above its line when the line is <paramref name="box"/>'s own, which gives the box no rectangle on it: a
+        /// first letter set apart as a float holds its text itself. The same question as <see cref="InkRiseAboveLineTop"/> answers for the other
+        /// boxes; without it a letter at the top of a page belonged to the page before as well, which drew the mark above it at its foot.
+        /// </summary>
+        private static double InkRiseAboveOwnLine(CssBox box, CssRect word) =>
+            word.Line is { FlowTop: { } flowTop } line && ReferenceEquals(line.OwnerBox, box)
+                ? Math.Max(0, line.TopForItsPage(flowTop, word.Bottom) - word.Top)
+                : 0;
 
         /// <summary>
         /// The union of every box's own portion of physical line <paramref name="line"/> -
@@ -5635,7 +5653,7 @@ namespace PeachBrackets.Html.Fragmentation
 
                 // The verdicts the walk applies after the claim, so a holder whose claim they would withdraw is not counted.
                 if (ClaimsWordIn(box, wordIndex, instance, effective.Region, slotIndex)
-                    && !effective.Region.YieldsToEarlierColumn(box, rect)
+                    && !effective.Region.YieldsToEarlierColumn(box, wordIndex, rect)
                     && !StartsInAnotherInstance(box, wordIndex, effective, slotIndex))
                 {
                     return false;
@@ -5690,7 +5708,7 @@ namespace PeachBrackets.Html.Fragmentation
                 return ClaimsLine(lineRect, AggregateLineRect(line, instance.Geometry, lineRect), slotIndex, region, false, lineTop);
             }
 
-            return ClaimsWord(rect, slotIndex, region, false);
+            return ClaimsWord(rect, slotIndex, region, false, InkRiseAboveOwnLine(box, word));
         }
 
         /// <summary>

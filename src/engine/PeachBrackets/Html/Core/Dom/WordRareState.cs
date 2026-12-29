@@ -18,6 +18,7 @@ namespace PeachBrackets.Html.Dom
         internal CssRect? PreSplitWord;
         internal CssRectWord? HyphenationSuffix;
         internal CssRectWord? HyphenationPrefix;
+        internal CssRectWord? BeforeFirstLineCaps;
         internal CssRectWord? PreOverflowWrapWord;
         internal CssRectWord? OverflowWrapSuffix;
         internal CssRectWord? OverflowWrapPrefix;

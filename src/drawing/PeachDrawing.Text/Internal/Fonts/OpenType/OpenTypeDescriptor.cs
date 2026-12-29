@@ -279,15 +279,39 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
             if (FontFace.os2.version >= 2 && FontFace.os2.sCapHeight != 0)
                 CapHeight = Adjust("cpht", FontFace.os2.sCapHeight);
             else
-                CapHeight = Ascender;
+                CapHeight = HeightOf('H') ?? Ascender;
 
             if (FontFace.os2.version >= 2 && FontFace.os2.sxHeight != 0)
             {
                 XHeight = Adjust("xhgt", FontFace.os2.sxHeight);
                 HasAuthenticXHeight = true;
             }
+            else if (HeightOf('x') is { } measured)
+            {
+                XHeight = measured;
+                HasAuthenticXHeight = true;
+            }
             else
                 XHeight = (int)(0.66 * Ascender);
+        }
+
+        /// <summary>
+        /// How far a flat-topped letter reaches above the baseline, read off its outline: the height of its kind of letters in a font that has no figure for it
+        /// (an <c>OS/2</c> table older than version 2, or a zero there). Null when the font does not draw the letter.
+        /// </summary>
+        private int? HeightOf(char letter)
+        {
+            var glyph = CharCodeToGlyphIndexCore(letter);
+            if (glyph == 0 || !TryGetGlyphOutline(glyph, out var outline)) return null;
+
+            var top = double.NegativeInfinity;
+            foreach (var contour in outline.Contours)
+            {
+                top = Math.Max(top, contour.Start.Y);
+                foreach (var segment in contour.Segments) top = Math.Max(top, segment.End.Y);
+            }
+
+            return top > 0 && double.IsFinite(top) ? (int)Math.Round(top) : null;
         }
 
         /// <summary>

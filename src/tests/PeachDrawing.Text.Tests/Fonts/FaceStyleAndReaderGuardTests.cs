@@ -138,6 +138,24 @@ namespace PeachDrawing.Text.Tests.Fonts
             Assert.Equal(10, face.os2.panose.Length);
         }
 
+        // An OS/2 table before version 2 has no height of the capitals and of the small letters (as DejaVu's, on most Linux hosts); the ascender stood in for the first, so
+        // an initial of three lines was too small, and two thirds of the ascender for the second. The letters are there to be measured.
+        [Fact]
+        public void HeightsOfLettersThatTheFontDoesNotRecord_AreThoseOfItsLetters()
+        {
+            var bytes = File.ReadAllBytes(BundledFonts.Ttf);
+            var recorded = new OpenTypeDescriptor("recorded", "recorded", new OpenTypeFontface(FontFileData.CreateCompiledFont(bytes)));
+
+            var (offset, _) = FindTable(bytes, "OS/2");
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(offset), 1); // version
+            var measured = new OpenTypeDescriptor("measured", "measured", new OpenTypeFontface(FontFileData.CreateCompiledFont(bytes)));
+
+            Assert.InRange(measured.CapHeight, recorded.CapHeight - recorded.UnitsPerEm / 100, recorded.CapHeight + recorded.UnitsPerEm / 100);
+            Assert.InRange(measured.XHeight, recorded.XHeight - recorded.UnitsPerEm / 100, recorded.XHeight + recorded.UnitsPerEm / 100);
+            Assert.NotEqual(measured.Ascender, measured.CapHeight);
+            Assert.True(measured.HasAuthenticXHeight);
+        }
+
         [Fact]
         public void Reader_RejectsATrueTypeCollectionThatWasNotExtractedFirst()
         {

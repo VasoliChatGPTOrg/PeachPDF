@@ -10,6 +10,7 @@
 // - Sun Tsu,
 // "The Art of War"
 
+using PeachBrackets.Css;
 using PeachDrawing.Text.Unicode;
 using PeachDrawing.Core;
 using PeachBrackets.Html.Fragmentation;
@@ -509,7 +510,7 @@ namespace PeachBrackets.Html.Dom
                 return CrossesThePageFootButFitsAFreshPage(container, columnBand, Height, clonedTop, reservedEnd)
                        || (MonolithicContent.FitsInBand(Height, clonedTop, reservedEnd,
                                columnBand.FreshPageBandHeight ?? columnBand.BandHeight)
-                           && HtmlContainerInt.FallsPast(Bottom + reservedEnd, columnBand.Band));
+                           && HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd, columnBand.Band));
             }
 
             // The band this word's own top falls in, asked of the fragmentainer the pass is actually
@@ -518,7 +519,7 @@ namespace PeachBrackets.Html.Dom
 
             var band = container.BandBeingFilled(TopWithinLine, gridBand);
 
-            return HtmlContainerInt.FallsPast(Bottom + reservedEnd, band);
+            return HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd, band);
         }
 
         /// <summary>
@@ -526,6 +527,24 @@ namespace PeachBrackets.Html.Dom
         /// tighter than its font) or raised in it pokes above it, so a line that starts at a page's top edge has words that start in the page before.
         /// </summary>
         private double TopWithinLine => Line?.FlowTop is { } flowTop ? System.Math.Max(Top, flowTop) : Top;
+
+        /// <summary>
+        /// The bottom that says whether this word fits its page: that of its inline box, which is as high as its <c>line-height</c> and is what the line is made
+        /// of (CSS 2.1 §10.8.1). Letters taller than that reach over it by half the difference at each end, and at the foot of a page they reach into the
+        /// margin; the line is not moved for them, just as the first line of a page is not for those that reach over its top. The line itself has to fit: beside
+        /// letters of another size it reaches further down than the box of any one of them.
+        /// </summary>
+        private double BottomWithinLine
+        {
+            get
+            {
+                if (IsImage || OwnerBox.WritingMode.Value.IsVertical()) return Bottom;
+
+                var ownBottom = Bottom - System.Math.Max(0, (Height - (FirstLineStyle ?? OwnerBox).ActualLineHeight) / 2);
+                var lineBottom = Line is { FlowTop: { } top, BaselineExtent: { } extent } ? top + extent.Height : ownBottom;
+                return System.Math.Min(Bottom, System.Math.Max(ownBottom, lineBottom));
+            }
+        }
 
         /// <summary>
         /// Whether the line this word sits on, from the line's top at <paramref name="lineTop"/> down to this
@@ -574,7 +593,7 @@ namespace PeachBrackets.Html.Dom
             var pageSlot = columnBand.SlotIndex;
             var footReservation = container.TotalBandEndReservationFor(pageSlot);
 
-            return HtmlContainerInt.FallsPast(Bottom + reservedEnd + footReservation, container.BandOfSlot(pageSlot))
+            return HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd + footReservation, container.BandOfSlot(pageSlot))
                    && MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd,
                        container.PageBandHeightOf(pageSlot) - footReservation);
         }
@@ -624,10 +643,10 @@ namespace PeachBrackets.Html.Dom
         internal int ResumeSlotForBreakBefore()
         {
             var container = OwnerBox.HtmlContainer!;
-            var slot = container.SlotStartingAt(Top);
+            var slot = container.SlotStartingAt(TopWithinLine);
             var (_, reservedEnd) = ClonedInsets(container);
 
-            return HtmlContainerInt.FallsPast(Bottom + reservedEnd, container.BandOfSlot(slot)) ? slot + 1 : slot;
+            return HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd, container.BandOfSlot(slot)) ? slot + 1 : slot;
         }
 
         /// <summary>
