@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -90,6 +91,48 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             var vertical = table.CollapsedBorderSegments!.Where(s => !s.IsHorizontal).ToList();
             Assert.All(vertical, s => Assert.False(s.Rect.Y < end - Tolerance && s.Rect.Y + s.Rect.Height > start + Tolerance));
         }
+
+        // The start of the lines was read from the header, which stands where its last repeat put it, so the pages before had none. A row that goes on
+        // across a break drew its lines through the footer and the header repeated there.
+        [Theory]
+        [InlineData("<thead><tr><td colspan='2'>Head</td></tr></thead>", 12)]
+        [InlineData("<tfoot><tr><td colspan='2'>Foot</td></tr></tfoot>", 12)]
+        [InlineData("<thead><tr><td colspan='2'>Head</td></tr></thead><tfoot><tr><td colspan='2'>Foot</td></tr></tfoot>", 12)]
+        [InlineData("<thead><tr><td colspan='2'>Head</td></tr></thead><tfoot><tr><td colspan='2'>Foot</td></tr></tfoot>", 2)]
+        public async Task TheVerticalLines_StandBesideTheRowsOfEveryPage_AndNotInTheRepeatedGroups(string groups, int rowCount)
+        {
+            var lines = string.Concat(Enumerable.Repeat("<div>line</div>", rowCount == 2 ? 40 : 7));
+            var (table, rows, pages) = await LayoutAsync(groups, rowCount, "<tr id='r{0}'><td>Row {0}</td><td>" + lines + "</td></tr>");
+            Assert.True(pages >= 3, "the table has to run over several pages, or this asserts nothing");
+
+            var middle = table.CollapsedBorderSegments!.Where(s => !s.IsHorizontal).GroupBy(s => Math.Round(s.Rect.X)).OrderBy(line => line.Key).ElementAt(1)
+                .Select(s => (Top: s.Rect.Y, Bottom: s.Rect.Y + s.Rect.Height)).ToList();
+            var repeated = table.Boxes.OfType<CssProxyBox>().Select(proxy => (Top: proxy.Location.Y, Bottom: proxy.ActualBottom)).ToList();
+            // Those a repeated group stands on are only moved from there when the page is drawn.
+            var words = rows.SelectMany(WordsUnder).Where(word => !repeated.Any(group => word.Top < group.Bottom && word.Bottom > group.Top)).ToList();
+            Assert.True(words.Count > 60, $"{words.Count} words");
+
+            Assert.All(words, word => Assert.Contains(middle, line => line.Top <= word.Top + Tolerance && line.Bottom >= word.Bottom - Tolerance));
+            Assert.All(repeated, group => Assert.DoesNotContain(middle, line => line.Top < group.Bottom - Tolerance && line.Bottom > group.Top + Tolerance));
+        }
+
+        // The outer line of a repeated header is centred on the top of its page, so half of it closed the row that goes on at the foot of the page before.
+        [Fact]
+        public async Task TheLinesOfARepeatedGroup_StayOnItsPage()
+        {
+            var lines = string.Concat(Enumerable.Repeat("<div>line</div>", 40));
+            var (table, _, _) = await LayoutAsync("<thead><tr><td colspan='2'>Head</td></tr></thead>", 2, "<tr id='r{0}'><td>Row {0}</td><td>" + lines + "</td></tr>");
+            var headers = table.Boxes.OfType<CssProxyBox>().ToList();
+            Assert.True(headers.Count >= 3, "the header has to be repeated, or this asserts nothing");
+
+            foreach (var header in headers.Skip(1))
+            {
+                Assert.DoesNotContain(header.SourceBox.CollapsedBorderSegments!, s => s.Rect.Y < header.Location.Y - 0.01 && s.Rect.Y + s.Rect.Height > header.Location.Y - 0.01);
+                Assert.Contains(header.SourceBox.CollapsedBorderSegments!, s => s.IsHorizontal && Math.Abs(s.Rect.Y - header.Location.Y) < 0.01);
+            }
+        }
+
+        private static IEnumerable<CssRect> WordsUnder(CssBox box) => box.Words.Where(word => !word.IsSpaces).Concat(box.Boxes.SelectMany(WordsUnder));
 
         [Fact]
         public async Task ASpanningFirstRow_DoesNotRemoveTheVerticalLineBelowIt()

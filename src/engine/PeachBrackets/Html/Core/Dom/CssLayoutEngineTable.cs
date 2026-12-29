@@ -1277,7 +1277,10 @@ namespace PeachBrackets.Html.Dom
                     segments, grid, line, colAxisCenter.Value, rowStart, rowEnd - rowStart,
                     row => model.Vertical(row, line),
                     blockLine => BodyJointBorderAt(blockLine, jointColumn),
-                    blockLine => GetGridLineY(grid, blockLine));
+                    // The header is where its last repeat put it, so the row below names the line they share.
+                    blockLine => blockLine == headerBoundaryLine && rowStart < rowEnd
+                        ? RowAxisNearEdge(grid.RowAt(rowStart))
+                        : GetGridLineY(grid, blockLine));
             }
 
             for (var line = lineStart; line <= lineEnd; line++)
@@ -1748,6 +1751,7 @@ namespace PeachBrackets.Html.Dom
                 if (sourceCount <= 0) continue;
 
                 var segments = isHeader ? headerSegments! : footerSegments!;
+                var before = segments.Count;
 
                 // boundaryLine is needed before SnapshotLine is defined, since SnapshotLine's own two
                 // "outer" branches also cover the group's boundary-to-body line (whichever of them is
@@ -1881,10 +1885,36 @@ namespace PeachBrackets.Html.Dom
                             inlineLine => model.Vertical(boundaryJointRow, inlineLine));
                     }
                 }
+
+                KeepOnThePageOf(proxy, segments, before);
             }
 
             if (_headerBox is not null) _headerBox.CollapsedBorderSegments = headerSegments;
             if (_footerBox is not null) _footerBox.CollapsedBorderSegments = footerSegments;
+        }
+
+        /// <summary>
+        /// Cuts the segments from <paramref name="first"/> on to the page of <paramref name="proxy"/>. A repeated header begins at the top of its page and
+        /// a repeated footer may end at its foot, with the outer line centred on that edge: its other half would be drawn on the page before or behind,
+        /// where it closes a row that goes on.
+        /// </summary>
+        private void KeepOnThePageOf(CssProxyBox proxy, List<CollapsedBorderSegment> segments, int first)
+        {
+            if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true } container || container.CurrentFragmentainer is { HasOwnBand: true }) return;
+
+            var pages = Grid(container);
+            var slot = pages.SlotStartingAt(proxy.Location.Y);
+            var (pageTop, pageBottom) = (pages.PageTopOf(slot), pages.PageBottomOf(slot));
+
+            for (var i = segments.Count - 1; i >= first; i--)
+            {
+                var rect = segments[i].Rect;
+                var top = Math.Max(rect.Y, pageTop);
+                var bottom = Math.Min(rect.Y + rect.Height, pageBottom);
+
+                if (bottom <= top) segments.RemoveAt(i);
+                else segments[i] = segments[i] with { Rect = new Rect(rect.X, top, rect.Width, bottom - top) };
+            }
         }
 
         /// <summary>
@@ -5693,7 +5723,14 @@ namespace PeachBrackets.Html.Dom
                 if (start - end > tolerance) (gaps ??= []).Add((end, start));
             }
 
-            if (gaps is null) return;
+            // A row that goes on across a break reaches over the footer and the header repeated there, whose cells need not have its columns.
+            List<(double End, double Start)> repeats =
+                [.. _tableBox.Boxes.OfType<CssProxyBox>().Where(proxy => ReferenceEquals(proxy.SourceBox, _headerBox) || ReferenceEquals(proxy.SourceBox, _footerBox))
+                    .Select(proxy => (RowAxisNearEdge(proxy), RowAxisFarEdge(proxy)))];
+
+            if (gaps is null && repeats.Count == 0) return;
+
+            gaps ??= [];
 
             // The header's own boundary line is emitted per page already, so only a table with no repeated
             // header needs the line on the break repeated.
@@ -5720,7 +5757,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 var spans = new List<(double Top, double Bottom)> { (rect.Y, rect.Y + rect.Height) };
-                foreach (var (end, start) in gaps)
+                foreach (var (end, start) in gaps.Concat(repeats))
                 {
                     var next = new List<(double Top, double Bottom)>(spans.Count + 1);
                     foreach (var (top, bottom) in spans)
