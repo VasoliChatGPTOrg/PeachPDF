@@ -6085,7 +6085,7 @@ namespace PeachBrackets.Html.Dom
                         // Content past a capped scroll container's cap flows on without ending the pass.
                         && !Fragmentation.CappedScrollContainer.IsPastCap(this, childBox.Location.Y))
                     {
-                        HtmlContainer.CurrentFragmentainer.StepOverTo(HtmlContainer.SlotEndingAt(childBox.ActualBottom));
+                        HtmlContainer.CurrentFragmentainer.StepOverTo(SlotItsTextEndsIn(childBox, childBox.ActualBottom));
                     }
                 }
 
@@ -7486,7 +7486,7 @@ namespace PeachBrackets.Html.Dom
             // decide which slot the break lands in either.
             var prevBottom = breakAnchor.StaticBottom;
             var prevTop = breakAnchor.Location.Y - breakAnchor.RelativeOffsetY;
-            var slot = container.SlotEndingAt(prevBottom) + 1;
+            var slot = SlotItsTextEndsIn(breakAnchor, prevBottom) + 1;
 
             if (prevTop >= container.PageTopOf(slot) - HtmlContainerInt.PageBoundaryEpsilon)
             {
@@ -7494,6 +7494,32 @@ namespace PeachBrackets.Html.Dom
             }
 
             return container.PageTopOf(slot);
+        }
+
+        /// <summary>
+        /// The slot a box ends in whose bottom edge is at <paramref name="bottom"/>. A line stays on a page where its text fits, so the space
+        /// below the text of the last line can reach into the next page, which holds nothing of the box for that.
+        /// </summary>
+        private static int SlotItsTextEndsIn(CssBox box, double bottom)
+        {
+            var container = box.HtmlContainer!;
+            var slot = container.SlotEndingAt(bottom);
+            var last = box;
+
+            while (last.LineBoxes.Count == 0)
+            {
+                if (last.RelativeOffsetY != 0
+                    || last.Boxes.LastOrDefault(child => !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None) is not { } child
+                    || Math.Abs(child.StaticBottom - bottom) > HtmlContainerInt.PageBoundaryEpsilon)
+                    return slot;
+
+                last = child;
+            }
+
+            if (last.RelativeOffsetY != 0 || last.ActualPaddingBottom + last.ActualBorderBottomWidth > 0) return slot;
+
+            var textBottom = last.LineBoxes[^1].LineBottom;
+            return bottom - textBottom < last.ActualLineHeight ? container.SlotEndingAt(Math.Min(bottom, textBottom)) : slot;
         }
 
         /// <summary>
