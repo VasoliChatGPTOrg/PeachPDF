@@ -9,3 +9,6 @@ The leading below such a line reaches further, so a paragraph with a background 
 
 Two things had leaned on the empty page. A forced break behind a paragraph with a relative offset went past it, so its number was skipped; `SlotItsTextEndsIn`
 now looks at where the offset put the text. The documents of `BandMembershipToleranceTests` had their second page from it and hold more text now.
+
+The same rule covers a box that ends less than the tolerance past the foot, which was a hairline across the top of the next page. A box with a border at its
+end is left as it is, since the border can be all of it that is there.

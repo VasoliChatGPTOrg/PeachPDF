@@ -7559,11 +7559,13 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Whether nothing of <paramref name="box"/> is in <paramref name="slot"/> but the space below the text of its last line, which is on the page
-        /// before. Its background is not painted for that: it would be a strip across the top of a page that holds nothing of the box.
+        /// before, or less than the page grid tells apart. Its background is not painted for that: it would be a strip across the top of a page that holds
+        /// nothing of the box. A border at its end is.
         /// </summary>
         internal static bool OnlyLeadingReachesInto(CssBox box, int slot) =>
             box.PlacesItselfAsBlockBox && !box.WritingMode.Value.IsVertical()
-            && box.HtmlContainer!.SlotEndingAt(box.ActualBottom) == slot && SlotItsTextEndsIn(box, box.StaticBottom) < slot;
+            && box.ActualBorderBottomWidth == 0
+            && box.HtmlContainer!.SlotEndingAt(box.ActualBottom) <= slot && SlotItsTextEndsIn(box, box.StaticBottom) < slot;
 
         /// <summary>
         /// Steps <paramref name="child"/> past any slot on the wrong side for its directional forced break

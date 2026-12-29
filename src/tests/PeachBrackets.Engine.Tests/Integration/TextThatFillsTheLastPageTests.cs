@@ -1,5 +1,7 @@
 using System.Linq;
 using System.Threading.Tasks;
+using PeachBrackets.Html.Dom;
+using PeachBrackets.Html.Fragments;
 using PeachPDF;
 using PeachPDF.Tests.TestSupport;
 using Xunit;
@@ -43,6 +45,27 @@ namespace PeachBrackets.Engine.Tests.Integration
             foreach (var past in new[] { -1.0, -0.2, 0.1, 0.3, 0.45 })
                 Assert.True(await PagesAsync(css, last, past) == 1, $"a page follows words that end {past}pt past the foot");
         }
+
+        // The box ends 0.4pt past the foot, which is the same place to the page grid. It was a hairline across the top of the page of the text behind it.
+        [Theory]
+        [InlineData("")]
+        [InlineData("display: flex; flex-direction: column")]
+        public async Task ABoxThatEndsWithinTheToleranceOfTheFoot_IsNotOnTheNextPage(string container)
+        {
+            var (root, layout) = await PdfGeneratorLayoutHarness.LayoutAsync(
+                "<!DOCTYPE html><html><head><meta charset='utf-8'><style>@page { size: 300pt 240pt; margin: 20pt } " +
+                "body { margin: 0; font: 10pt/13pt Arial }</style></head><body><div style='height: 187.4pt'></div>" +
+                $"<div style='{container}'><div id='b' style='background: #eee'>word</div></div><p style='margin: 0'>after</p></body></html>",
+                new PdfGenerateConfig(), BundledFonts.PinSansSerifAsync);
+            var box = LayoutHarness.FindById(root, "b")!;
+
+            Assert.Equal(layout.PageTopOf(1) + 0.4, box.ActualBottom, 2);
+            Assert.Equal([0, 1], layout.FragmentTree!.Fragmentainers.Select(page => page.SlotIndex));
+            Assert.True(Holds(layout.FragmentTree.Fragmentainers[0].Root, box));
+            Assert.False(Holds(layout.FragmentTree.Fragmentainers[1].Root, box));
+        }
+
+        private static bool Holds(BoxFragment fragment, CssBox box) => fragment.Box == box || fragment.Children.Any(child => Holds(child, box));
 
         [Theory]
         [InlineData("p { border-bottom: 4pt solid #000 }")]
