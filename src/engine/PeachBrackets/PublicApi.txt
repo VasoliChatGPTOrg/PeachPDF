@@ -1039,6 +1039,8 @@ PeachBrackets.Dom.CssStyleDeclaration : sealed class
   property String Right { get; set; }
   property String Rotate { get; set; }
   property String RowGap { get; set; }
+  property String RubyAlign { get; set; }
+  property String RubyPosition { get; set; }
   property String Rx { get; set; }
   property String Ry { get; set; }
   property String Scale { get; set; }

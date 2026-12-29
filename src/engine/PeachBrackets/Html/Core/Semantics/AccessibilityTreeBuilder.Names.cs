@@ -271,6 +271,7 @@ namespace PeachBrackets.Html.Semantics
             return text.ToString();
         }
 
+        // The text of the first such child. An anonymous box can stand between them, as around the legend in the border of a fieldset.
         private string? ChildNamed(CssBox box, string name)
         {
             foreach (var child in box.Boxes)
@@ -281,6 +282,9 @@ namespace PeachBrackets.Html.Semantics
                     AppendContent(child, text, null, [with(ReferenceEqualityComparer.Instance)], asName: true);
                     return text.ToString();
                 }
+
+                if (child.IsAnonymousBox && ChildNamed(child, name) is { } within)
+                    return within;
             }
 
             return null;
