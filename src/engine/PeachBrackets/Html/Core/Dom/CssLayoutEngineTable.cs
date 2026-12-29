@@ -355,7 +355,7 @@ namespace PeachBrackets.Html.Dom
         private readonly HashSet<int> _bandsARowOverflowedInto = [];
 
         /// <summary>
-        /// What a band owes the footer this table repeats at its foot — nothing where §6.2 declined the
+        /// What a band owes the footer this table repeats at its foot, with the half of a collapsed line below it — nothing where §6.2 declined the
         /// repetition, since no footer is drawn there to leave room for.
         /// </summary>
         /// <remarks>
@@ -369,7 +369,7 @@ namespace PeachBrackets.Html.Dom
         /// rather than take it. The expression this replaced carried the same guard.
         /// </para>
         /// </remarks>
-        private double RepeatedFooterHeight => _footerRepeats && _footerHeight > 0 ? _footerHeight : 0;
+        private double RepeatedFooterHeight => _footerRepeats && _footerHeight > 0 ? _footerHeight + LineRoomBelow(_grid?.RowCount ?? 0) : 0;
 
         /// <summary>
         /// The lowest physical X the column axis may start at. A horizontal table's cells lie inside its box wherever the box is: a negative
@@ -5069,7 +5069,7 @@ namespace PeachBrackets.Html.Dom
                     : cursor.SlotIndex;
                 var estimatedRowHeight = EstimateRowHeight(row);
                 // See the identical fix/comment on the pre-check's availableHeight above.
-                var availableHeight = (container is null ? pageHeight : Grid(container).PageBandHeightOf(slot)) - RepeatedFooterHeight
+                var availableHeight = (container is null ? pageHeight : Grid(container).PageBandHeightOf(slot)) - RoomBelowRow(i)
                     - RoomTheFootKeepsIn(container, slot);
 
                 // Check for page break: either the row does not fit, or a break value says the break
@@ -5266,7 +5266,7 @@ namespace PeachBrackets.Html.Dom
             {
                 // At the foot of a column it is under the rows: how tall the columns are is known only when all of them are filled.
                 var pageFooterProxy = CreateFooterProxy(column is not null
-                    ? Math.Max(Math.Min(cursor.MaxBottom, column.BandBottom - _footerHeight), column.BandTop)
+                    ? Math.Max(Math.Min(cursor.MaxBottom, column.BandBottom - RepeatedFooterHeight), column.BandTop)
                     : CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, leaving));
 
                 if (pageFooterProxy != null)
@@ -6740,7 +6740,8 @@ namespace PeachBrackets.Html.Dom
             // Create footer proxy for current page
             if (_footerRepeats && _footerHeight > 0)
             {
-                var footerY = CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, slot);
+                // Under the last row, which a row that did not fit left some way above the foot, or one that went over it below the room kept there.
+                var footerY = Math.Min(cursor.CurrentY, CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, slot));
                 var footerProxy = CreateFooterProxy(footerY);
                 if (footerProxy != null)
                 {
@@ -6942,9 +6943,12 @@ namespace PeachBrackets.Html.Dom
         private bool ReachesOutOf(FragmentainerContext column, int row, double bottom)
         {
             // The lines are thin, so the tolerance is that of the arithmetic and not of a page edge.
-            var line = RepeatedFooterHeight > 0 && _grid is { } grid ? grid.RowCount : HeaderRowCountInGrid + row + 1;
-            return bottom + RepeatedFooterHeight + LineRoomBelow(line) > column.BandBottom + 0.01;
+            return bottom + RoomBelowRow(row) > column.BandBottom + 0.01;
         }
+
+        /// <summary>What has to have room below a body row that ends a page or a column: the footer the table repeats there, or the half of a collapsed line under the row.</summary>
+        private double RoomBelowRow(int row) =>
+            RepeatedFooterHeight is > 0 and var footer ? footer : LineRoomBelow(HeaderRowCountInGrid + row + 1);
 
         /// <summary>The half of a collapsed row line that is below the row it ends, 0 in a table of separate borders.</summary>
         private double LineRoomBelow(int line) =>
@@ -9155,7 +9159,7 @@ namespace PeachBrackets.Html.Dom
             // itself excludes both margins - see the availableHeight fix above) - subtracting
             // marginBottom again pulled the footer up an extra marginBottom short of the real
             // page bottom. The notes of the page stand below the footer.
-            return Grid(container).PageBottomOf(currentPageNumber) - RoomTheFootKeepsIn(container, currentPageNumber) - _footerHeight;
+            return Grid(container).PageBottomOf(currentPageNumber) - RoomTheFootKeepsIn(container, currentPageNumber) - RepeatedFooterHeight;
         }
 
         /// <summary>
