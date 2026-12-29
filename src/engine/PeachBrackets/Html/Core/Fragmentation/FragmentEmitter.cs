@@ -3676,7 +3676,8 @@ namespace PeachBrackets.Html.Fragmentation
                     foreach (var (line, rect) in rectangles)
                     {
                         var shiftedRect = Shifted(rect);
-                        if (region.Contains(Displaced(shiftedRect, shift))) lines.Add((line, shiftedRect));
+                        if (region.Contains(Displaced(shiftedRect, shift)) && !EndsAtTheFootBefore(Displaced(shiftedRect, shift), region))
+                            lines.Add((line, shiftedRect));
                     }
                 }
                 else
@@ -3839,7 +3840,9 @@ namespace PeachBrackets.Html.Fragmentation
             // through that word, not through UsesOwnBounds alone - which stays true regardless, since
             // RectOf still needs it to size the fragment once that word has genuinely been claimed here.
             var ownBoundsCoverRegion = usesOwnBounds && !CssBox.NeedsAClaimedWordToEstablishMembership(box)
-                && region.Contains(Displaced(Shifted(BoundsOf(box, snapshot)), shift));
+                && region.Contains(Displaced(Shifted(BoundsOf(box, snapshot)), shift))
+                && !(words.Count == 0 && children.Count == 0 && !isFixed && snapshot is null && capture is null && displacement is null
+                    && CssBox.OnlyLeadingReachesInto(box, slot.Index));
 
             if (lines.Count == 0 && words.Count == 0 && children.Count == 0 && !ownBoundsCoverRegion)
             {
@@ -4798,6 +4801,13 @@ namespace PeachBrackets.Html.Fragmentation
                    && !(cappedClip && CappedScrollContainer.IsPastCap(box, bounds.Top));
         }
 
+
+        /// <summary>
+        /// Whether what a box has on a line ends at the foot of the page before <paramref name="region"/>: layout keeps a line on a page whose foot it passes by
+        /// less than <see cref="HtmlContainerInt.PageBoundaryEpsilon"/>, and its words are drawn there alone. The rest of it is no part of this page.
+        /// </summary>
+        private static bool EndsAtTheFootBefore(Rect rect, FragmentRegion region) =>
+            rect.Top < region.Top && rect.Bottom - region.Top < HtmlContainerInt.PageBoundaryEpsilon;
 
         /// <summary>
         /// <paramref name="slot"/>'s content band in document space. A fixed rectangle is measured against
