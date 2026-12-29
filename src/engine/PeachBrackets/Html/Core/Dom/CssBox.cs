@@ -5999,6 +5999,16 @@ namespace PeachBrackets.Html.Dom
                         return true;
                     }
 
+                    // A table that has only its caption or its header above the foot of the column goes to the next one, with a heading that stays with it.
+                    if (i > start
+                        && BeginsWithATableWithoutRows(childBox.PendingBreakToken)
+                        && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: true } tableColumn })
+                    {
+                        PendingBreakToken = new BlockBreakToken(
+                            this, tableColumn.SlotIndex, RunHeadAfter(childBox, start) ?? i, null, IsBreakBefore: true, null);
+                        return true;
+                    }
+
                     if (i > start
                         && HtmlContainer is { IsFragmenting: true }
                         && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } columnContext
@@ -12582,8 +12592,30 @@ namespace PeachBrackets.Html.Dom
             return left;
         }
 
+        /// <summary>
+        /// Whether the box that stopped at <paramref name="token"/> has nothing in this column but the caption or the header of a table: the table itself, or a
+        /// box that begins with it, for which the break before the table is the break before the box (css-break-3 §3.1).
+        /// </summary>
+        private static bool BeginsWithATableWithoutRows(BreakToken? token)
+        {
+            while (token is BlockBreakToken { IsBreakBefore: false } link && link.Box.Boxes.FindIndex(box => !box.IsExcludedFromFlow) == link.ResumeChildIndex)
+            {
+                token = link.ChildToken;
+            }
+
+            return token is TableBreakToken { HasNoRowYet: true };
+        }
+
         private void OnBlockAxisRelocated(double fromY, double toY)
         {
+            // Resuming into the next fragmentainer moves where the rest of this box starts; what it already
+            // placed in the earlier one stays exactly where it was, so that fragmentainer is not superseded.
+            if (_resumingIntoTheNextFragmentainer)
+            {
+                DiscardEmittedNothing();
+                return;
+            }
+
             // A multi-column container moved onto another page (a §4.3 mover relocating it whole) leaves behind
             // the columns it recorded where it used to be: they would be emitted there, and the box drawn again
             // on the page it moved to. Only when the columns sit in one slot: a container spanning several keeps what it
@@ -12594,14 +12626,6 @@ namespace PeachBrackets.Html.Dom
                 && container.PageIndexOf(fromY) != container.PageIndexOf(toY))
             {
                 container.ClearCapturedInstances(this);
-            }
-
-            // Resuming into the next fragmentainer moves where the rest of this box starts; what it already
-            // placed in the earlier one stays exactly where it was, so that fragmentainer is not superseded.
-            if (_resumingIntoTheNextFragmentainer)
-            {
-                DiscardEmittedNothing();
-                return;
             }
 
             NotifyGeometryChanged(Math.Min(fromY, toY), 0);

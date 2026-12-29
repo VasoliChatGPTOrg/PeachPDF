@@ -1525,6 +1525,9 @@ namespace PeachBrackets.Html.Dom
                     // before its first child has put nothing here, so what it holds is the next column's. Laid out
                     // here first and moved on, it was drawn by both.
                     case TableBreakToken table:
+                        // The rows no pass has reached still hold the measurement's places.
+                        beyond.AddFrom(table.BodyRows, table.FirstRowBeyond);
+
                         foreach (var cell in table.UnfinishedCells)
                         {
                             // A cell whose own flow resumes at its first word has put nothing here either, and it is the cell
@@ -1644,7 +1647,8 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var childBox in box.Boxes)
             {
-                if (beyond.Contains(childBox)) continue;
+                // The placeholder of a spanning cell is a child of the table as well as of its row, and says nothing the cell does not.
+                if (childBox is CssSpacingBox || beyond.Contains(childBox)) continue;
 
                 bottom = Math.Max(bottom, DeepestBottomOf(childBox, beyond));
             }

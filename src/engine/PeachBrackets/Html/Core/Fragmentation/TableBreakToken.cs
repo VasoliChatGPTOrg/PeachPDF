@@ -67,6 +67,27 @@ namespace PeachBrackets.Html.Fragmentation
         IReadOnlyList<CssBox> FinishedCells,
         IReadOnlyDictionary<int, IReadOnlyList<CssBox>> RowSpannedBoxes) : BreakToken(Box, ResumeSlotIndex)
     {
+        /// <summary>Whether the table has none of its rows here, only what stands above them: it goes to the next column whole.</summary>
+        internal bool HasNoRowYet { get; init; }
+
+        /// <summary>
+        /// The copies of the repeated groups that stand in the table where it stopped. The pass that goes on takes out any other: it is of an attempt that was
+        /// given up. Not part of the comparison below, as every attempt makes its own.
+        /// </summary>
+        internal IReadOnlyList<CssProxyBox> GroupCopies { get; init; } = [];
+
+        /// <summary>The body rows of the table, of which those from <see cref="FirstRowBeyond"/> on have no place yet. Not compared: the row to resume at says it.</summary>
+        internal List<CssBox> BodyRows { get; init; } = [];
+
+        /// <summary>The first of <see cref="BodyRows"/> no fragmentainer has any of.</summary>
+        internal int FirstRowBeyond { get; init; }
+
+        /// <summary>
+        /// The collapsed borders of the rows in the columns filled so far. A row that goes on in the next column is only there afterwards, so each pass keeps
+        /// those of its own column. Empty on the page grid, where the last pass reads all of them from the rows. Not compared either.
+        /// </summary>
+        internal List<CollapsedBorderSegment> BorderSegments { get; } = [];
+
         /// <inheritdoc />
         internal override IReadOnlyList<BreakToken> FanOutContinuations =>
             [.. UnfinishedCells.Select(cell => cell.Token)];

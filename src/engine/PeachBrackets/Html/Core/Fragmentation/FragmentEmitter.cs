@@ -4746,10 +4746,10 @@ namespace PeachBrackets.Html.Fragmentation
                 return false;
             }
 
-            // A float the column's fill did not place - it stopped before reaching it, so it is in the next column's flow - is
-            // not in the column's snapshot, and what the box holds now is where a later column put it.
+            // A float or a table's row the column's fill did not place - it stopped before reaching it, so it is in the next column's
+            // flow - is not in the column's snapshot, and what the box holds now is where a later column put it.
             // The column of a vertical flow states every box that has something in it (VerticalColumnFlow.SnapshotOf), so any other one is in another column.
-            if (capture is not null && snapshot is not null && (childBox.IsFloated || capture.Value.Region.BlockAxisIsHorizontal && !childBox.IsExcludedFromFlow)
+            if (capture is not null && snapshot is not null && (childBox.IsFloated || !childBox.IsExcludedFromFlow)
                 && !snapshot.Holds(childBox)) return false;
 
             return true;
@@ -5710,8 +5710,8 @@ namespace PeachBrackets.Html.Fragmentation
             {
                 if (geometry.Holds(up)) return true;
 
-                // The walk skips a float the snapshot does not hold, and so everything inside it.
-                if (up.IsFloated) return false;
+                // The walk skips a float or a table's row the snapshot does not hold, and so everything inside it.
+                if (up.IsFloated || !up.IsExcludedFromFlow) return false;
             }
 
             return false;
@@ -5794,7 +5794,9 @@ namespace PeachBrackets.Html.Fragmentation
                     && Math.Min(otherRect.Bottom, otherRegion.Bottom) - Math.Max(otherRect.Top, otherRegion.Top) > BandOverlapEpsilon
                     && otherRect.Left >= otherLeft - EdgeEpsilon
                     // A column with no width holds the words that start at its position.
-                    && (otherRight - otherLeft <= BandOverlapEpsilon ? otherRect.Left <= otherRight + EdgeEpsilon : otherRect.Left < otherRight)
+                    // One that starts in the gap before this column overflows the column before the gap.
+                    && (otherRight - otherLeft <= BandOverlapEpsilon ? otherRect.Left <= otherRight + EdgeEpsilon
+                        : otherRect.Left < (otherRight <= left ? left : otherRight))
                     && other.Geometry.Holds(box))
                 {
                     return true;

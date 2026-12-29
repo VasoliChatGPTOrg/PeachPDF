@@ -229,7 +229,31 @@ namespace PeachBrackets.Html.Fragmentation
         /// Whether any cell this cursor has placed did not finish — which, because the row loop stops at
         /// the first such row, means the row it has just placed.
         /// </summary>
-        internal bool Stopped => _unfinishedCells.Count > 0;
+        internal bool Stopped => _unfinishedCells.Count > 0 || _stoppedBeforeRow is not null;
+
+        /// <summary>
+        /// Whether the row the loop stopped in has nothing in this fragmentainer: its cells stopped before their first line, and one that finished is empty.
+        /// </summary>
+        internal bool NothingOfTheRowIsHere =>
+            _unfinishedCells.Count > 0
+            && _unfinishedCells.TrueForAll(cell => BeginsAnew(cell.Token))
+            && _finishedCells.TrueForAll(cell => cell.Boxes.Count == 0 && cell.Words.Count == 0);
+
+        private static bool BeginsAnew(BreakToken? token) => token switch
+        {
+            InlineBreakToken { ResumeWordIndex: 0, CompletedLineCount: 0 } => true,
+            BlockBreakToken { ResumeChildIndex: 0 } block => block.IsBreakBefore || BeginsAnew(block.ChildToken),
+            _ => false
+        };
+
+        private int? _stoppedBeforeRow;
+
+        /// <summary>Ends the pass before a row that belongs to the next column: the pass that goes on there begins with it.</summary>
+        internal void StopBefore(int rowIndex)
+        {
+            RowIndex = rowIndex;
+            _stoppedBeforeRow = rowIndex;
+        }
 
         /// <summary>
         /// The cells an earlier pass left part-way through, which this cursor's first row hands back to
@@ -337,9 +361,9 @@ namespace PeachBrackets.Html.Fragmentation
         /// <param name="tableBox">the table the record resumes</param>
         internal TableBreakToken? Continuation(CssBox tableBox)
         {
-            if (_unfinishedCells.Count == 0) return null;
+            if (!Stopped) return null;
 
-            var resumeSlot = 0;
+            var resumeSlot = _stoppedBeforeRow is null ? 0 : SlotIndex;
             foreach (var unfinished in _unfinishedCells)
             {
                 if (unfinished.Token.ResumeSlotIndex > resumeSlot) resumeSlot = unfinished.Token.ResumeSlotIndex;
@@ -351,7 +375,7 @@ namespace PeachBrackets.Html.Fragmentation
                 spanned[endRow] = [.. boxes];
             }
 
-            return new TableBreakToken(tableBox, resumeSlot, _unfinishedCells[0].RowIndex, MaxRight,
+            return new TableBreakToken(tableBox, resumeSlot, _stoppedBeforeRow ?? _unfinishedCells[0].RowIndex, MaxRight,
                 [.. _unfinishedCells], [.. _finishedCells], spanned);
         }
 

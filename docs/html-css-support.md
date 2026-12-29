@@ -1196,7 +1196,9 @@ The chain applies where the content is moved *whole* by the column boundary. A b
 
 The above holds regardless of how deep inside the container the forced break is declared — on the container's own child or on a descendant further down a wrapper's subtree.
 
-**A column is at least as tall as its unbreakable content.** A child a multi-column container cannot fragment — a `<table>`, or another layout engine's container — is placed in one column whole, and where it is taller than the height balancing chose, the column it lands in grows to hold it rather than the overflow being clipped away. A `<table>` nested in a multi-column container therefore renders in full.
+**A column is at least as tall as its unbreakable content.** A child a multi-column container cannot fragment is placed in one column whole, and where it is taller than the height balancing chose, the column it lands in grows to hold it rather than the overflow being clipped away.
+
+**A table goes on from column to column.** It breaks between its rows as it does between pages: `break-inside: avoid` on a row, `break-before` and `break-after` of rows (`column`, `avoid`, `avoid-column`) are honored, the `<thead>` and `<tfoot>` that repeat are in every column that has rows of the table, and a caption or a header is not left at the foot of a column without a row. A forced page break on a row inside columns ends the column only.
 
 
 A **floated** child of a multi-column container is positioned within the column it appears in, and the container's automatic height grows to contain its floats. A float wider than its column overflows it rather than being narrowed. A container holding only floats lays them out in its first column. Text beside a float is divided into columns like any other text: the float sits in the column where it appears and shortens the lines beside it. A float placed after text on the same line moves that text beside it when the line has room for both, and otherwise starts the next line. A block-level float whose margin box does not fit below the content already in its column moves to the top of the next column, while the in-flow content after it keeps filling the column it was in; a float taller than a column, or the first thing in one, stays. Two limitations: a float written among inline content that does not fit stays in its column and overflows it, and column balancing does not count the space a float takes before it is moved. A multi-column scroll container (`overflow` other than `visible`) with a `height` or `max-height` that holds only text is laid out as one inline flow, not in columns, and so is a multi-column container that holds a float inside a table cell.
@@ -1332,7 +1334,9 @@ A row that would straddle a boundary is carried onto the next page whole rather 
 
 This holds even where the spanning cell's own content is taller than the page it began on: the cell's content stops and resumes across pages the same way any other content does, and the cell's box closes and reopens with it rather than being stretched across every page in between.
 
-> **Limitation:** a spanning cell is not split inside a [multi-column container](#multi-column-layout), where a table's rows are left to the table's own grid rather than moved against the column; and the cell's `vertical-align` resolves against the fragment on the page it began on rather than against the whole cell, so `middle` centers its content in that fragment.
+In a [multi-column container](#multi-column-layout) the same holds between two columns, and the content of a cell that is in both is not aligned.
+
+> **Limitation:** the cell's `vertical-align` resolves against the fragment on the page it began on rather than against the whole cell, so `middle` centers its content in that fragment.
 
 **A row taller than the page is left where it is, and the rows after it continue below it.** Where a row's cell holds a block taller than the whole content band — a fixed-height figure or chart, say — there is no page that could hold that row, so it stays where it is and overflows across as many pages as it needs ([CSS Fragmentation Level 3 §4.3](https://www.w3.org/TR/css-break-3/#possible-breaks): moving it could only recreate the straddle). The rows after it are placed immediately below where it *ends*, on the page its bottom actually landed on.
 

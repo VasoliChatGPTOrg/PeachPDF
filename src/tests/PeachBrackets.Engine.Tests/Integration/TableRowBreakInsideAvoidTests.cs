@@ -51,6 +51,8 @@ namespace PeachPDF.Tests.Integration
         private static List<List<string>> WordsPerPage(HtmlContainerInt container) =>
             [.. container.FragmentTree!.Fragmentainers.Select(f => WordsOf(f.Root).ToList())];
 
+        private static IEnumerable<TextFragment> WordsIn(BoxFragment fragment) => fragment.Words.Concat(fragment.Children.SelectMany(WordsIn));
+
         private static IEnumerable<string> WordsOf(BoxFragment fragment) =>
             fragment.Words.Select(w => w.Word.Text ?? string.Empty).Concat(fragment.Children.SelectMany(WordsOf));
 
@@ -166,9 +168,9 @@ namespace PeachPDF.Tests.Integration
         }
 
         /// <summary>
-        /// A table in a multi-column container: a column is a fragmentainer the page grid does not describe, so a row that
-        /// avoids breaks and stops at a column's foot is left to the columns engine, and lays out exactly as a row that allows
-        /// breaks does. Moved against the page grid instead, the row's words were laid out in more than one column.
+        /// A table in a multi-column container: a row that avoids breaks and has no room left in a column goes to the next one whole, and each of its words
+        /// is laid out once. Moved against the page grid instead, the row's words were laid out in more than one column; left to the columns, they were cut
+        /// there as those of a row that allows breaks.
         /// </summary>
         /// <remarks>Fonts are pinned: on host fonts the rows can land where no row stops at a column's foot, and the case is never reached.</remarks>
         [Theory]
@@ -176,20 +178,23 @@ namespace PeachPDF.Tests.Integration
         [InlineData(300, 3)]
         [InlineData(240, 3)]
         [InlineData(400, 4)]
-        public async Task RowsThatAvoidBreaksInAColumn_AreLeftToTheColumns(double pageHeight, int everyNthRowAvoids)
+        public async Task RowsThatAvoidBreaksInAColumn_AreInOneColumn(double pageHeight, int everyNthRowAvoids)
         {
-            string InColumns(string rowStyle) => UnpaddedWrap(
-                $"<style>body {{ font: 10pt sans-serif }} tr.r {{ {rowStyle} }}</style><div style='columns: 2; column-gap: 10pt'><table style='width:100%'><thead><tr><th>Id</th><th>T</th></tr></thead><tbody>" +
+            var html = UnpaddedWrap(
+                "<style>body { font: 10pt sans-serif } tr.r { break-inside: avoid }</style><div style='columns: 2; column-gap: 10pt'><table style='width:100%'><thead><tr><th>Id</th><th>T</th></tr></thead><tbody>" +
                 string.Concat(Enumerable.Range(1, 30).Select(r => $"<tr{(r % everyNthRowAvoids == 0 ? " class='r'" : "")}><td>w{r}_0</td><td>{Words(r, 12 + r % 5 * 4)}</td></tr>")) +
                 "</tbody></table></div>");
-
-            var (_, avoiding) = await LayoutHarness.LayoutAsync(InColumns("break-inside: avoid"), pageHeight: pageHeight, margin: Margin,
-                configureRenderContext: BundledFonts.PinSansSerifAsync);
-            var (_, allowing) = await LayoutHarness.LayoutAsync(InColumns("break-inside: auto"), pageHeight: pageHeight, margin: Margin,
+            var (_, container) = await LayoutHarness.LayoutAsync(html, pageHeight: pageHeight, margin: Margin,
                 configureRenderContext: BundledFonts.PinSansSerifAsync);
 
-            Assert.True(allowing.FragmentTree!.Fragmentainers.Count > 1, "the fixture has to overflow, or this asserts nothing");
-            Assert.Equal(WordsPerPage(allowing), WordsPerPage(avoiding));
+            Assert.True(container.FragmentTree!.Fragmentainers.Count > 1, "the fixture has to overflow, or this asserts nothing");
+            var words = container.FragmentTree.Fragmentainers
+                .SelectMany((page, index) => WordsIn(page.Root).Where(word => word.Word.Text.StartsWith('w')).Select(word => (word.Word.Text, Column: (index, word.Rect.X > 595 / 2d))))
+                .ToList();
+
+            Assert.Equal(PaintedWords.InMarkup(html).Order(), words.Select(word => word.Text).Order());
+            Assert.All(words.GroupBy(word => int.Parse(word.Text[1..word.Text.IndexOf('_')])).Where(row => row.Key % everyNthRowAvoids == 0),
+                row => Assert.Single(row.Select(word => word.Column).Distinct()));
         }
 
         /// <summary>
