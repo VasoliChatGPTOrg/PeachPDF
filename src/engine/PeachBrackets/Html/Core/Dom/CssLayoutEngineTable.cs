@@ -3676,6 +3676,20 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Takes out the copies of the repeated groups that stand from <paramref name="resumedAt"/> on, where this pass goes on: it puts its own there. They are
+        /// of a pass over the same page that was given up, as when its notes turned out to need more room, and their lines would be drawn where they stood.
+        /// </summary>
+        private void DropTheGroupsOfAnAbandonedPass(HtmlContainerInt? container, double resumedAt)
+        {
+            if (_isVertical || container is not { HasRealPageGrid: true } || container.CurrentFragmentainer is not { HasOwnBand: false }) return;
+
+            for (var i = _tableBox.Boxes.Count - 1; i >= 0; i--)
+            {
+                if (_tableBox.Boxes[i] is CssProxyBox proxy && proxy.Location.Y >= resumedAt - HtmlContainerInt.PageBoundaryEpsilon) _tableBox.Boxes.RemoveAt(i);
+            }
+        }
+
+        /// <summary>
         /// Undoes what a previous run of this engine did to the table's own child list, so this run sees
         /// the markup's structure rather than the last run's output.
         /// </summary>
@@ -4098,6 +4112,10 @@ namespace PeachBrackets.Html.Dom
             {
                 _tableBox.PageBreakBottoms = null;
                 _tableBox.TableBrokeInsideARow = false;
+            }
+            else
+            {
+                DropTheGroupsOfAnAbandonedPass(container, cursor.CurrentY);
             }
 
             // Steps 1-3, once per table: take the repeating groups out of the tree and lay each out once
@@ -4884,7 +4902,8 @@ namespace PeachBrackets.Html.Dom
                     : cursor.SlotIndex;
                 var estimatedRowHeight = EstimateRowHeight(row);
                 // See the identical fix/comment on the pre-check's availableHeight above.
-                var availableHeight = (container is null ? pageHeight : Grid(container).PageBandHeightOf(slot)) - RepeatedFooterHeight;
+                var availableHeight = (container is null ? pageHeight : Grid(container).PageBandHeightOf(slot)) - RepeatedFooterHeight
+                    - RoomTheFootKeepsIn(container, slot);
 
                 // Check for page break: either the row does not fit, or a break value says the break
                 // falls here regardless (css-break-3 §3.1's class-A break point between two rows).
@@ -5750,7 +5769,9 @@ namespace PeachBrackets.Html.Dom
                     foreach (var (end, start) in gaps)
                     {
                         if (Math.Abs(center - end) > tolerance) continue;
-                        result.Add(segment with { Rect = new Rect(rect.X, rect.Y + (start - end), rect.Width, rect.Height) });
+
+                        // Inside the page: centered on its edge, half of the line would be at the foot of the page before.
+                        result.Add(segment with { Rect = new Rect(rect.X, start, rect.Width, rect.Height) });
                     }
 
                     continue;
@@ -6704,7 +6725,7 @@ namespace PeachBrackets.Html.Dom
             if (container is null || pageHeight >= double.MaxValue - 1) return false;
             if (container.CurrentFragmentainer is { HasOwnBand: true }) return false;
 
-            if (!HtmlContainerInt.FallsPast(cursor.MaxBottom, Grid(container).BandOfSlot(slot))) return false;
+            if (!HtmlContainerInt.FallsPast(cursor.MaxBottom + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))) return false;
 
             if (rowTop - HtmlContainerInt.PageBoundaryEpsilon <= Grid(container).PageTopOf(slot)) return false;
 
@@ -6798,6 +6819,19 @@ namespace PeachBrackets.Html.Dom
         /// <param name="slot">the band to measure</param>
         private double RoomForARowIn(HtmlContainerInt container, int slot) =>
             Grid(container).PageBandHeightOf(slot) - RepeatedFooterHeight - RepeatedHeaderRoom;
+
+        /// <summary>
+        /// What the notes and page floats at the foot of a page take from its rows. A row that reaches into them moves to the next page whole, as one that reaches
+        /// past the page does. In a column they are the column's, and a table that stands in a note has the room of the note. The footer of a table this one is in
+        /// is taken off by <see cref="EnclosingGrid"/>.
+        /// </summary>
+        private double RoomTheFootKeepsIn(HtmlContainerInt? container, int slot) =>
+            container?.CurrentFragmentainer switch
+            {
+                { HasOwnBand: false, KeepsPageReservations: true } => container.TotalBandEndReservationFor(slot),
+                { HasOwnBand: false } fragmentainer when EnclosingGrid is null => fragmentainer.BandEndInsetOf(slot),
+                _ => 0,
+            };
 
         /// <summary>
         /// One band of a run of content that crosses more than one: which band, where in it the content
@@ -8868,8 +8902,8 @@ namespace PeachBrackets.Html.Dom
             // PageBottomOf is already the margin-free content band's bottom (the band height
             // itself excludes both margins - see the availableHeight fix above) - subtracting
             // marginBottom again pulled the footer up an extra marginBottom short of the real
-            // page bottom.
-            return Grid(container).PageBottomOf(currentPageNumber) - _footerHeight;
+            // page bottom. The notes of the page stand below the footer.
+            return Grid(container).PageBottomOf(currentPageNumber) - RoomTheFootKeepsIn(container, currentPageNumber) - _footerHeight;
         }
 
         /// <summary>

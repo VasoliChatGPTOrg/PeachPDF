@@ -154,8 +154,15 @@ namespace PeachBrackets.Html.Fragmentation
         private readonly record struct FragmentRegion(
             double Top, double Bottom, double? Left, double? Right,
             double? EarlierColumnRight = null, BoxGeometrySnapshot? EarlierGeometry = null,
-            bool BlockAxisIsHorizontal = false)
+            bool BlockAxisIsHorizontal = false, double FootRoom = 0)
         {
+            /// <summary>
+            /// The top of the notes and page floats at the foot of this page, for a box in the flow that goes on past the page; null for one that ends on it, for
+            /// one that is placed over the page, and on a page without them.
+            /// </summary>
+            internal double? CutAboveTheFoot(CssBox box, Rect landed) =>
+                FootRoom > 0 && landed.Bottom > Bottom + EdgeEpsilon && !box.IsAbsolutelyPositioned ? Bottom - FootRoom : null;
+
             /// <summary>
             /// Whether <paramref name="rect"/>, a word of <paramref name="box"/>, is the previous column's rather than this one's.
             /// </summary>
@@ -3282,7 +3289,8 @@ namespace PeachBrackets.Html.Fragmentation
                                 Localize(BandCut(bounds, draft.Box, draft.Region, draft.Shift), draft.OriginY),
                                 HasLeftEdge: true, HasRightEdge: true,
                                 HasTopEdge: !ResumesAnEarlierFragment(draft),
-                                HasBottomEdge: !ContinuesIntoALaterFragment(draft)))
+                                HasBottomEdge: !ContinuesIntoALaterFragment(draft),
+                                CutAt: CutAboveTheFootOf(draft, bounds)))
                     ];
                 }
 
@@ -4841,8 +4849,12 @@ namespace PeachBrackets.Html.Fragmentation
 
             // Left/Right null: the page grid's fragmentainers differ in the block axis only, so the inline
             // axis is not a membership question there (§2 shares one inline size across a box's fragments).
-            return new FragmentRegion(slot.BandTop, slot.BandTop + slot.Geometry.BandHeight, null, null);
+            return new FragmentRegion(slot.BandTop, slot.BandTop + slot.Geometry.BandHeight, null, null,
+                FootRoom: container.TotalBandEndReservationFor(slot.Index));
         }
+
+        private static double? CutAboveTheFootOf(Draft draft, Rect bounds) =>
+            draft.Region.CutAboveTheFoot(draft.Box, Displaced(bounds, draft.Shift)) is { } cut ? cut - draft.Shift - draft.OriginY : null;
 
         /// <summary>
         /// A document-space rectangle cut to <paramref name="region"/>'s content band — the box fragment
@@ -4869,6 +4881,8 @@ namespace PeachBrackets.Html.Fragmentation
         private Rect BandCut(Rect rect, CssBox box, FragmentRegion region, double shift)
         {
             var landed = Displaced(rect, shift);
+
+            if (region.CutAboveTheFoot(box, landed) is { } foot) region = region with { Bottom = foot };
 
             var cut = container.HasCloneDecorations
                 ? region.BlockCut(landed, DomUtils.ClonedBlockStart(box.ParentBox, stopAt: null), DomUtils.ClonedBlockEnd(box.ParentBox))

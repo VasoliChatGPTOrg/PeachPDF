@@ -1892,7 +1892,7 @@ namespace PeachBrackets.Html.Paint
         /// <see cref="CssBox.CollapsedBorderSegments"/> and the call site's own remarks for why this runs
         /// where it does.
         /// </summary>
-        private static void PaintCollapsedTableBorders(Canvas g, CssBox box, double originY, Rect clip, bool snap)
+        private static void PaintCollapsedTableBorders(Canvas g, CssBox box, double originY, Rect clip, bool snap, double? cutAt)
         {
             // Segments are recorded in document space, same as ColumnRuleSegments - see PaintColumnRules.
             foreach (var segment in box.CollapsedBorderSegments!)
@@ -1900,6 +1900,13 @@ namespace PeachBrackets.Html.Paint
                 var visualRect = new Rect(segment.Rect.X, segment.Rect.Y - originY, segment.Rect.Width, segment.Rect.Height);
 
                 if (!IsRectVisible(visualRect, clip)) continue;
+
+                // See SliceGeometry.CutAt. A line along the columns ends there; one along the rows is above it or on a later page.
+                if (cutAt is { } foot && visualRect.Bottom > foot)
+                {
+                    if (visualRect.Top >= foot) continue;
+                    if (!segment.IsHorizontal) visualRect = new Rect(visualRect.X, visualRect.Y, visualRect.Width, foot - visualRect.Y);
+                }
 
                 // Snapped like the cell backgrounds they sit between (SnapBoxDecorationsToCssPixels), or a
                 // background would show beside a line on its exact fractional position.

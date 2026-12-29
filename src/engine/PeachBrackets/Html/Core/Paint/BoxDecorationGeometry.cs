@@ -92,6 +92,15 @@ namespace PeachBrackets.Html.Paint
                     HasTopEdge: true, HasBottomEdge: true, NeedsClip: false);
             }
 
+            // The notes at the foot of the page are not a place for a box that goes on behind them, and no page clip cuts it there.
+            if (slice.CutAt is { } foot)
+            {
+                var kept = new Rect(line.Rect.X, line.Rect.Y, line.Rect.Width, Math.Max(0, Math.Min(line.Rect.Bottom, foot) - line.Rect.Y));
+                return new BoxDecorationGeometry(NeedsUnbrokenGeometry(box) ? slice.UnbrokenStrip : line.Rect, kept,
+                    slice.HasLeftEdge, slice.HasRightEdge,
+                    slice.HasTopEdge, slice.HasBottomEdge, NeedsClip: true, SnapsEveryEdge: slice.SnapsEveryEdge);
+            }
+
             // Slicing an unbroken box, or one whose decorations do not depend on where they sit, is
             // indistinguishable from painting the rectangle directly - so don't pay for it.
             if (slice.UnbrokenStrip == line.Rect || !NeedsUnbrokenGeometry(box))
