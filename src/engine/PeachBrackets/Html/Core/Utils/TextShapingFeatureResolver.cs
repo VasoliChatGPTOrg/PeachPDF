@@ -1,6 +1,7 @@
 using PeachDrawing.Text.Shaping;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using PeachBrackets.Css;
 
@@ -142,6 +143,20 @@ namespace PeachBrackets.Html.Utils
             }
             return entries;
         }
+
+        /// <summary>
+        /// The settings for a character that stands upright in a vertical line: with the forms the font has for that (<c>vert</c>, a full stop in the other corner
+        /// of its cell, a small kana to the right), unless the author said something about the feature.
+        /// </summary>
+        internal static ShapeSettings WithVerticalAlternates(ShapeSettings settings) =>
+            settings with { ExplicitFeatures = settings.ExplicitFeatures is { Count: > 0 } features ? UprightSettings.GetValue(features, AddVerticalAlternates) : VerticalAlternates };
+
+        private static IReadOnlyList<FeatureSetting> AddVerticalAlternates(IReadOnlyList<FeatureSetting> features) =>
+            features.Any(static f => f.Tag == VerticalAlternatesTag) ? features : [.. features, .. VerticalAlternates];
+
+        private const string VerticalAlternatesTag = "vert";
+        private static readonly IReadOnlyList<FeatureSetting> VerticalAlternates = [new FeatureSetting(VerticalAlternatesTag, 1)];
+        private static readonly ConditionalWeakTable<IReadOnlyList<FeatureSetting>, IReadOnlyList<FeatureSetting>> UprightSettings = [];
 
         /// <summary>
         /// The engine's own form of a resolved (tag, value) list, for <see cref="ShapeSettings.ExplicitFeatures"/>. An empty

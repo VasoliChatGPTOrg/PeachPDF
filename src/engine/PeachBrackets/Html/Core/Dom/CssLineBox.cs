@@ -10,6 +10,7 @@
 // - Sun Tsu,
 // "The Art of War"
 
+using System.Linq;
 using PeachBrackets.Css;
 using PeachDrawing.Core;
 using PeachBrackets.Html.Entities;
@@ -46,6 +47,22 @@ namespace PeachBrackets.Html.Dom
 
         /// <inheritdoc cref="VerticalStartRoom"/>
         internal double VerticalEndRoom { get; set; }
+
+        /// <summary>
+        /// For the same columns: how far the words that reach furthest are from the two edges of the line box across it, negative where they reach out of it (a
+        /// <c>line-height</c> less than the font's). Relative to the words, so it holds wherever the line is moved to.
+        /// </summary>
+        internal double VerticalStartLeading { get; set; }
+
+        /// <inheritdoc cref="VerticalStartLeading"/>
+        internal double VerticalEndLeading { get; set; }
+
+        /// <summary>The left and right edge of the line box of a column of a vertical box, which has at least one word.</summary>
+        internal (double Left, double Right) VerticalLineEdges(bool blockStartIsRight)
+        {
+            var (atLeft, atRight) = blockStartIsRight ? (VerticalEndLeading, VerticalStartLeading) : (VerticalStartLeading, VerticalEndLeading);
+            return (Words.Min(static w => w.Left) - atLeft, Words.Max(static w => w.Left + w.Width) + atRight);
+        }
 
         /// <summary>
         /// Creates a new LineBox

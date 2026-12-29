@@ -466,7 +466,7 @@ namespace PeachBrackets.Html.Paint
                 foreach (var placement in EnumerateUprightGlyphPlacements(g, text, font, rect, baselineAdjust, styleSource.ActualLetterSpacing, features))
                 {
                     var baselineOrigin = new PaintPoint(placement.X, placement.Y + font.Ascent);
-                    var outline = g.GetTextOutline(placement.CharText, font, baselineOrigin, styleSource.ActualLetterSpacing, features);
+                    var outline = g.GetTextOutline(placement.CharText, font, baselineOrigin, styleSource.ActualLetterSpacing, TextShapingFeatureResolver.WithVerticalAlternates(features));
                     if (outline is null)
                     {
                         anyUnsupportedRun = true;

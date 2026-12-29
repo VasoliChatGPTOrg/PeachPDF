@@ -99,7 +99,8 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             Assert.Equal(2, tops.Distinct().Count());
             Assert.Equal(lefts[0], lefts[inFirst], 1);
-            Assert.Equal(20, lefts[0], 1);
+            // The text stands in the middle of its line of 12pt.
+            Assert.Equal(20, lefts[0] - (12 - p0.LineBoxes[0].Words[0].Width) / 2, 1);
             for (var i = 1; i < inFirst; i++) Assert.True(lefts[i] > lefts[i - 1], "lines run left to right within a strip");
         }
 

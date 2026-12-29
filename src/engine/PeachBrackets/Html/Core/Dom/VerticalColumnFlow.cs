@@ -108,24 +108,10 @@ namespace PeachBrackets.Html.Dom
             {
                 foreach (var line in box.LineBoxes)
                 {
-                    double lo = double.MaxValue, hi = double.MinValue;
+                    if (line.Words.Count == 0) continue;
 
-                    foreach (var rect in line.Rectangles.Values)
-                    {
-                        if (rect.Width <= 0 && rect.Height <= 0) continue;
-                        lo = Math.Min(lo, rect.Left);
-                        hi = Math.Max(hi, rect.Right);
-                    }
-
-                    foreach (var word in line.Words)
-                    {
-                        lo = Math.Min(lo, word.Left);
-                        hi = Math.Max(hi, word.Right);
-                    }
-
-                    if (lo > hi) continue;
-
-                    var (start, end) = axis.Logical(lo, hi);
+                    var (left, right) = line.VerticalLineEdges(axis.BlockStartIsRight);
+                    var (start, end) = axis.Logical(left, right);
                     node.Kids.Add(new Node(box, line, start, end));
                 }
 

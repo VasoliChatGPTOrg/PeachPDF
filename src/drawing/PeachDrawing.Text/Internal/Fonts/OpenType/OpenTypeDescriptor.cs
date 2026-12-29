@@ -950,6 +950,11 @@ namespace PeachDrawing.Text.Internal.Fonts.OpenType
 
             int height = vmtx.Metrics[glyphIndex].advanceHeight;
 
+            // Some fonts have a vmtx table that was never filled in for most of their glyphs (WenQuanYi Zen Hei, for all of its ideographs): a glyph that is
+            // as wide as any other and has no height is one of those, not a mark set over the one before it.
+            if (height == 0 && GlyphIndexToWidth(originalGlyphIndex) > 0)
+                return FontFace.head.unitsPerEm;
+
             // At a location of a variable font the advance follows VVAR, or the phantom points of gvar without it (VVAR is asked with the
             // original glyph index, as HVAR is).
             return Variation is null

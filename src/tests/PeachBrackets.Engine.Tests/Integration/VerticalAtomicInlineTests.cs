@@ -121,7 +121,8 @@ public class VerticalAtomicInlineTests
 
         var gap = Word(padded, "before").Left - Word(plain, "before").Left;
         Assert.True(atomic.ActualMarginLeft + atomic.ActualMarginRight > 0);
-        Assert.Equal(0, gap, 2); // the column holding it is still anchored to the box's right edge
+        // The column is 60px thicker for the margins, and the word stays on the center line of it (CSS Writing Modes 4 section 4.2).
+        Assert.Equal(-30 * PointsPerPx, gap, 2);
         var thickness = padded.LineBoxes[0].Words.Max(w => w.Right) - padded.LineBoxes[0].Words.Min(w => w.Left);
         Assert.True(thickness >= atomic.ActualBoxSizingWidth + 60 * PointsPerPx - 0.01,
             $"the column is {thickness} thick but its margin box needs {atomic.ActualBoxSizingWidth + 60 * PointsPerPx}");

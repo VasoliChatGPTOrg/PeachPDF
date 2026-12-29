@@ -28,10 +28,11 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var (root, _) = await LayoutAsync(style, "<span>aaa</span><span id='a'></span><span>bbb</span>");
             var a = LayoutHarness.FindById(root, "a")!;
-            var aaa = Word(root, "aaa");
+            var c = LayoutHarness.FindById(root, "c")!;
 
-            Assert.Equal(aaa.Bottom, a.Location.Y, 0.5);
-            Assert.Equal(style.EndsWith("rl") ? aaa.Right : aaa.Left, style.EndsWith("rl") ? a.ActualRight : a.Location.X, 1.5);
+            // The edge of the column, not of the word: the word stands in the middle of the 20pt the column is wide.
+            Assert.Equal(Word(root, "aaa").Bottom, a.Location.Y, 0.5);
+            Assert.Equal(style.EndsWith("rl") ? c.ClientRight : c.ClientLeft, style.EndsWith("rl") ? a.ActualRight : a.Location.X, 0.1);
         }
 
         [Fact]
@@ -58,7 +59,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var a = LayoutHarness.FindById(root, "a")!;
 
             Assert.Equal(c.ClientTop, a.Location.Y, 0.5);
-            Assert.Equal(Word(root, "bbb").Left, a.Location.X, 1.5);
+            Assert.Equal(c.ClientLeft + 20, a.Location.X, 0.1);
         }
 
         [Fact]

@@ -1342,6 +1342,8 @@ namespace PeachBrackets.Html.Dom
             double inlineOffset = 0;
             double blockOffset = 0;
             double lineThickness = 0;
+            var lineExtent = default(LineBoxExtent);
+            var isCentral = AlignsLinesOnTheCentralBaseline(blockBox);
 
             // line-height-step (CSS Rhythmic Sizing 1 section 3.1) rounds a column's block-axis thickness up to a multiple of the step.
             var lineHeightStep = blockBox.DerivedStyle.ActualLineHeightStep;
@@ -1381,6 +1383,9 @@ namespace PeachBrackets.Html.Dom
 
             async ValueTask StartNewLine()
             {
+                AlignVerticalLine(line, frame, lineExtent, SteppedThickness(lineThickness), blockOffset, isCentral);
+                lineExtent = default;
+
                 // The column about to close is being abandoned for a new one - fold whether it ended in a
                 // hyphen into the running consecutive-hyphenated-columns count before that state resets.
                 consecutiveHyphenatedColumns = currentColumnHyphenated ? consecutiveHyphenatedColumns + 1 : 0;
@@ -1640,8 +1645,10 @@ namespace PeachBrackets.Html.Dom
                 // Same rule and same shared helper as FlowBox's horizontal counterpart, so a declared
                 // line-height means the same thing in both writing modes; replaced content (IsImage) is
                 // still sized from its own box, exactly as it is there.
-                lineThickness = Math.Max(lineThickness,
-                    word.IsImage ? wordBlock : LineBoxExtentOf(word, blockBox));
+                lineExtent = lineExtent.Union(word.IsImage
+                    ? RaisedBy(OwnExtentInVerticalLine(word, wordBlock, isCentral), CumulativeRaiseOf(word.OwnerBox, blockBox))
+                    : LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false, isCentral));
+                lineThickness = Math.Max(lineThickness, lineExtent.Height);
 
                 // An empty inline before the word still has a line box of its own (CSS 2.1 section 9.4.2), sized from its own font
                 // (section 10.8.1); it goes with the word that follows it, as FlowBox's PlaceEmptyInline does.
@@ -1651,6 +1658,8 @@ namespace PeachBrackets.Html.Dom
 
             if (emptyInlineThickness.TryGetValue(words.Count, out var trailingEmptyThickness))
                 lineThickness = Math.Max(lineThickness, trailingEmptyThickness);
+
+            AlignVerticalLine(line, frame, lineExtent, SteppedThickness(lineThickness), blockOffset, isCentral);
 
             maxInlineExtentUsed = Math.Max(maxInlineExtentUsed, inlineOffset);
 
@@ -1761,7 +1770,7 @@ namespace PeachBrackets.Html.Dom
             var lines = blockBox.LineBoxes;
 
             double BlockStartOf(CssLineBox line) =>
-                frame.BlockStartIsRight ? line.Words.Max(w => w.Left + w.Width) : line.Words.Min(w => w.Left);
+                frame.BlockStartIsRight ? line.VerticalLineEdges(true).Right : line.VerticalLineEdges(false).Left;
 
             CssLineBox? LineOf(CssRect? word) => word is null ? null : lines.FirstOrDefault(l => l.Words.Contains(word));
 
@@ -1784,7 +1793,7 @@ namespace PeachBrackets.Html.Dom
                     var next = before is null ? line : index + 1 < lines.Count && lines[index + 1].Words.Count > 0 ? lines[index + 1] : null;
                     across = next is not null
                         ? BlockStartOf(next)
-                        : frame.BlockStartIsRight ? line.Words.Min(w => w.Left) : line.Words.Max(w => w.Left + w.Width);
+                        : frame.BlockStartIsRight ? line.VerticalLineEdges(true).Left : line.VerticalLineEdges(false).Right;
                     // The start of the inline axis: the top, or the bottom in a bottom-to-top flow, where the box starts from its bottom edge.
                     oddPlace = frame.InlineStartIsBottom;
                     along = frame.InlineStartIsBottom ? blockBox.ClientBottom : clientTop;
@@ -7069,17 +7078,64 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether the lines of a vertical box have their content on a common center line (CSS Writing Modes 4 section 4.2: the dominant baseline is the central
+        /// one, except where all text lies on its side, which is set on its alphabetic baseline as in a horizontal line).
+        /// </summary>
+        private static bool AlignsLinesOnTheCentralBaseline(CssBox blockBox) => blockBox.EffectiveTextOrientation is not TextOrientation.Sideways;
+
+        /// <summary>What the content area of <paramref name="word"/> takes on the two sides of the baseline of a vertical line.</summary>
+        private static LineBoxExtent OwnExtentInVerticalLine(CssRect word, double thickness, bool isCentral)
+        {
+            if (isCentral) return new LineBoxExtent(thickness / 2, thickness / 2);
+            if (word.IsImage) return new LineBoxExtent(thickness, 0);
+
+            var ascent = (word.FirstLineStyle ?? word.OwnerBox).ActualFont.Ascent;
+
+            return new LineBoxExtent(ascent, thickness - ascent);
+        }
+
+        /// <summary>
+        /// Moves the words of a filled vertical line across it, from the block-start edge they were placed at onto the baseline they share: the leading is then on
+        /// both sides of the text, and text of another size or font has the same axis.
+        /// </summary>
+        private static void AlignVerticalLine(CssLineBox line, WritingModeFrame frame, LineBoxExtent extent, double thickness, double blockOffset, bool isCentral)
+        {
+            var block = line.OwnerBox;
+            var overIsBlockStart = frame.BlockStartIsRight || block.WritingMode.Value == WritingMode.SidewaysLr;
+            var baseline = (thickness - extent.Height) / 2 + extent.AboveBaseline;
+
+            double first = double.MaxValue, last = double.MinValue;
+
+            foreach (var word in line.Words)
+            {
+                if (word.IsLineBreak) continue;
+
+                var own = OwnExtentInVerticalLine(word, word.Width, isCentral);
+                var over = baseline - own.AboveBaseline - CumulativeRaiseOf(word.OwnerBox, block);
+                var start = overIsBlockStart ? over : thickness - over - word.Width;
+
+                word.Left = frame.ToPhysical(new Rect(0, blockOffset + start, word.Height, word.Width)).X;
+                first = Math.Min(first, start);
+                last = Math.Max(last, start + word.Width);
+            }
+
+            if (first > last) return;
+
+            line.VerticalStartLeading = first;
+            line.VerticalEndLeading = thickness - last;
+        }
+
+        /// <summary>
         /// The total thickness a line box holding <paramref name="word"/> is obliged to occupy — the
         /// two sides of <see cref="LineBoxContributionOf"/> summed. Used by the vertical-writing-mode
-        /// engine, which sizes a line's cross axis but has no baseline of its own to place content
-        /// against; <see cref="FlowBox"/> keeps the two sides apart instead, because it does.
+        /// engine to look for the room of a line it has not filled yet.
         /// </summary>
         private static double LineBoxExtentOf(CssRect word, CssBox blockBox) =>
             // No double-overline reservation here: vertical-writing-mode decoration geometry is still
             // horizontal-only (issue #1075's own remaining scope), so reserving ascent-side headroom for
             // a decoration that direction doesn't even apply to yet would only inflate the column for no
             // current benefit.
-            LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false).Height;
+            LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false, AlignsLinesOnTheCentralBaseline(blockBox)).Height;
 
         /// <summary>
         /// Whether <paramref name="blockBox"/>'s document is in quirks or limited-quirks mode, which size line boxes by the Quirks Mode Standard 3.3 and 3.4:
@@ -7212,7 +7268,7 @@ namespace PeachBrackets.Html.Dom
         /// </para>
         /// </remarks>
         private static LineBoxExtent LineBoxContributionOf(CssRect word, CssBox blockBox, double pixelsPerPoint,
-            bool reserveDoubleOverlineReach)
+            bool reserveDoubleOverlineReach, bool isCentral = false)
         {
             // The first-line pseudo wraps the root inline box, so its inherited font and line-height
             // replace the block's ordinary strut on that line and can reduce as well as increase the
@@ -7228,7 +7284,11 @@ namespace PeachBrackets.Html.Dom
                 var extent = reserveDoubleOverlineReach
                     ? HalfLeadingExtentWithDecoration(box, pixelsPerPoint)
                     : HalfLeadingExtentOf(box.ActualFont, box.ActualLineHeight);
-                return text ? WithEmphasisReach(box, extent) : extent;
+                if (text) extent = WithEmphasisReach(box, extent);
+
+                // Seen from the middle of the content area instead of from the alphabetic baseline.
+                var toCenter = box.ActualFont.Ascent - box.ActualFont.Height / 2;
+                return isCentral ? new LineBoxExtent(extent.AboveBaseline - toCenter, extent.BelowBaseline + toCenter) : extent;
             }
 
             // A replaced flex/grid item is its own block container (the cascade blockifies it and

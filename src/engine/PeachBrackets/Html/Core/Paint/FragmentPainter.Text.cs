@@ -409,7 +409,7 @@ namespace PeachBrackets.Html.Paint
                 {
                     if (precededBySeparator)
                         PaintWordSeparator(g, styleSource, word, rect, baselineShift, SeparatorPlacement.Upright, null);
-                    PaintUprightVerticalRun(g, text, font, styleSource, rect, baselineAdjust, wordFeatures, logicalText);
+                    PaintUprightVerticalRun(g, text, font, styleSource, rect, baselineAdjust, TextShapingFeatureResolver.WithVerticalAlternates(wordFeatures), logicalText);
                 }
                 else
                 {
@@ -749,6 +749,10 @@ namespace PeachBrackets.Html.Paint
                     y += font.GetVerticalOriginY(rune) - font.Ascent;
 
                 var advance = hasVerticalMetrics ? font.GetVerticalAdvance(rune) : font.Height;
+
+                // Without an origin of its own the character stands in the middle of its cell, which is less than the line height for most fonts.
+                if (!hasVerticalOrigin)
+                    y += (advance - font.Height) / 2;
 
                 yield return new UprightGlyphPlacement(charText, x, y, charSize, cellTop, advance);
 

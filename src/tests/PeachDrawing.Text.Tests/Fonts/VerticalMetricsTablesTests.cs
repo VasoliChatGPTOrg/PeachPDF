@@ -238,6 +238,39 @@ namespace PeachDrawing.Text.Tests.Fonts
             }
         }
 
+        // WenQuanYi Zen Hei has a vmtx table with a zero for each of its ideographs, which put all characters of a column in one place.
+        [Fact]
+        public void GlyphIndexToVerticalAdvance_FallsBackToUnitsPerEm_WhereTheTableWasNeverFilledIn()
+        {
+            byte[] vheaBytes = BuildVhea(ascent: 880, descent: -120, numOfLongVerMetrics: 2);
+            var vmtxBuilder = new SfntByteBuilder();
+            vmtxBuilder.U16(1000); vmtxBuilder.S16(0);
+            vmtxBuilder.U16(0); vmtxBuilder.S16(0);
+
+            var face = BuildFaceWithVheaAndVmtxTables(vheaBytes, vmtxBuilder.ToArray());
+
+            face.Seek(VerticalHeaderTable.Tag);
+            face.vhea = new VerticalHeaderTable(face);
+            ushort realNumGlyphs = face.maxp.numGlyphs;
+            face.maxp.numGlyphs = 2;
+            try
+            {
+                face.Seek(VerticalMetricsTable.Tag);
+                face.vmtx = new VerticalMetricsTable(face);
+
+                var descriptor = Descriptor(face);
+                var letter = descriptor.CharCodeToGlyphIndex(new System.Text.Rune('A'));
+
+                Assert.True(descriptor.GlyphIndexToWidth(letter) > 0);
+                Assert.Equal(1000, descriptor.GlyphIndexToVerticalAdvance(0));
+                Assert.Equal(face.head.unitsPerEm, descriptor.GlyphIndexToVerticalAdvance(letter));
+            }
+            finally
+            {
+                face.maxp.numGlyphs = realNumGlyphs;
+            }
+        }
+
         [Fact]
         public void GlyphIndexToVerticalAdvance_FallsBackToUnitsPerEm_WhenVmtxHasNoMaxpToCountAgainst()
         {

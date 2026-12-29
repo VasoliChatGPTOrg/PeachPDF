@@ -439,6 +439,23 @@ body {{ font-family: 'VorgOnlyTest'; margin: 0 }}
             Assert.Equal(0, recorder.PushTransformCount);
         }
 
+        // The OpenType specification has vert for upright glyphs in vertical writing: a full stop goes to the other corner of its cell. Not for a run on its side.
+        [Theory]
+        [InlineData("", 1, 1, null)]
+        [InlineData("font-feature-settings: 'liga' 0", 1, 1, null)]
+        [InlineData("font-feature-settings: 'vert' 0", 0, 0, 0)]
+        public async Task AnUprightCharacter_AsksForTheVerticalFormOfTheFont(string style, int first, int second, int? onItsSide)
+        {
+            var container = await LayoutHtml(Wrap($"<div id=\"w\" style=\"writing-mode:vertical-rl;height:200px;{style}\">{Upright}{Latin}</div>", "mixed"));
+
+            var recorder = new RecordingGraphics(new HtmlRenderContext());
+            FragmentPaintHarness.PaintBox(container, FindById(container.Root!, "w")!, recorder);
+
+            Assert.Equal(["テ", "キ", Latin], recorder.DrawStringCalls.Select(c => c.Text));
+            Assert.Equal([first, second, onItsSide],
+                recorder.Features.Select(f => f?.ExplicitFeatures?.Where(e => e.Tag == "vert").Select(e => (int?)e.Value).SingleOrDefault()));
+        }
+
         [Fact]
         public async Task Sideways_PaintsEveryFragmentRotated_NoUprightCallsAtAll()
         {
@@ -538,6 +555,7 @@ body {{ font-family: 'CJK'; margin: 0 }}
         private sealed class RecordingGraphics : Canvas
         {
             public List<(string Text, Font Font, PaintPoint PaintPoint)> DrawStringCalls { get; } = [];
+            public List<ShapeSettings?> Features { get; } = [];
             public int PushTransformCount { get; private set; }
             public int PopTransformCount { get; private set; }
 
@@ -556,6 +574,7 @@ body {{ font-family: 'CJK'; margin: 0 }}
             {
                 var call = (str, font, point);
                 DrawStringCalls.Add(call);
+                Features.Add(features);
                 Log.Add(call);
             }
 

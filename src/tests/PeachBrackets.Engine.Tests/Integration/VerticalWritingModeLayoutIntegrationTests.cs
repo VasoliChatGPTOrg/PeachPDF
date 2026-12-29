@@ -1806,9 +1806,11 @@ namespace PeachBrackets.Engine.Tests.Integration
             {
                 var words = line.Words.Where(word => !word.IsLineBreak).ToList();
                 var thickness = words.Max(word => word.OwnerBox.ActualLineHeight);
+                // The text is in the middle of its line box: what the line has more, or less, than the font is on both sides of it.
+                var leading = (thickness - words.Max(word => word.Width)) / 2;
                 var actualBlockStart = box.WritingMode.Value == WritingMode.VerticalRl
-                    ? words.Max(word => word.Right)
-                    : words.Min(word => word.Left);
+                    ? words.Max(word => word.Right) + leading
+                    : words.Min(word => word.Left) - leading;
 
                 Assert.Equal(expectedBlockStart, actualBlockStart, 1);
                 expectedBlockStart += box.WritingMode.Value == WritingMode.VerticalRl ? -thickness : thickness;

@@ -242,10 +242,11 @@ public class PositionedLayoutCoverageTests
     {
         var document = await VerticalAsync(style, "<span id=w>aaa</span><span id=a></span><span>bbb</span>");
         var a = Bounds(document, "a");
-        var w = Bounds(document, "w");
+        var c = Bounds(document, "c");
 
-        Assert.Equal(w.Bottom, a.Y, 1);
-        Assert.Equal(style.EndsWith("rl", StringComparison.Ordinal) ? w.Right : w.X, style.EndsWith("rl", StringComparison.Ordinal) ? a.Right : a.X, 1.5);
+        // Across the column it is at the edge of the column, not of the word, which stands in the middle of the 20pt the column is wide.
+        Assert.Equal(Bounds(document, "w").Bottom, a.Y, 1);
+        Assert.Equal(style.EndsWith("rl", StringComparison.Ordinal) ? c.Right : c.X, style.EndsWith("rl", StringComparison.Ordinal) ? a.Right : a.X, 0.1);
     }
 
     [Fact]
