@@ -147,6 +147,7 @@ public class FootnoteContinuationIntegrationTests
         Assert.Equal(notes, NoteWords(container));
         AssertPagesFollowOneAnother(container);
         if (!styles.Contains("columns")) AssertNothingOverlaps(container);
+        if (styles.Contains("break-before")) AssertHeadingsBeginPages(container);
         Assert.True(container.FootnoteLoopSettled, "the notes did not settle");
         Assert.Equal(1, container.FootnoteResolvePasses);
         Assert.InRange(container.FootnotePassReruns, 1, 3 * container.FragmentTree!.Fragmentainers.Count);
@@ -178,6 +179,7 @@ public class FootnoteContinuationIntegrationTests
             Assert.True(notes.SequenceEqual(NoteWords(container)), $"seed {seed}: the notes are not in order");
             AssertPagesFollowOneAnother(container);
             AssertNothingOverlaps(container);
+            if (styles.Contains("break-before")) AssertHeadingsBeginPages(container);
             Assert.True(container.FootnoteLoopSettled || notes.Count == 0, $"seed {seed}: the notes did not settle");
         }
     }
@@ -297,6 +299,16 @@ public class FootnoteContinuationIntegrationTests
 
     private static void AssertPagesFollowOneAnother(HtmlContainerInt container) =>
         Assert.Equal(Enumerable.Range(0, container.FragmentTree!.Fragmentainers.Count), container.FragmentTree.Fragmentainers.Select(page => page.SlotIndex));
+
+    private static void AssertHeadingsBeginPages(HtmlContainerInt container)
+    {
+        foreach (var page in container.FragmentTree!.Fragmentainers)
+        {
+            var headings = Under(page.Root).Where(part => part.Box.HtmlTag?.Name == "h2").SelectMany(Under).SelectMany(part => part.Words).ToList();
+            var first = Under(page.Root).SelectMany(part => part.Words).Select(word => word.Rect.Top).DefaultIfEmpty().Min();
+            Assert.All(headings, word => Assert.True(word.Rect.Top <= first, $"page {page.SlotIndex + 1}: the heading {word.Word.Text} is not at the top of its page"));
+        }
+    }
 
     // The text ends above the line over the notes, and the notes end within the page.
     private static void AssertNothingOverlaps(HtmlContainerInt container)
