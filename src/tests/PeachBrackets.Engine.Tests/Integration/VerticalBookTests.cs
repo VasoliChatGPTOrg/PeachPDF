@@ -221,6 +221,24 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.All(words.Where(word => word.Text[0] == 'a'), word => Assert.True(word.Rect.Bottom <= 280.5 && word.Rect.Top >= 19.5, $"{word.Text} is at {word.Rect} of page {word.Page}"));
         }
 
+        // A column that starts where the page before it ends keeps its first margin, and the first column is filled first. The margin was taken
+        // for one that crossed out of that page, so the first column stayed empty.
+        [Theory]
+        [InlineData("<p id='first' style='margin: 10pt 0'>first</p>")]
+        [InlineData("<div><p id='first' style='margin: 10pt 0'>first</p></div>")]
+        public async Task ColumnsAtTheTopOfAPage_StartInTheFirstColumn(string first)
+        {
+            var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                $"<p>before</p><div id='columns' style='break-before: page; columns: 3'>{first}<p style='margin: 0'>one two three four five six seven eight nine ten eleven twelve</p></div>"),
+                pageWidth: 300, pageHeight: 300, margin: 20);
+
+            var columns = LayoutHarness.FindById(root, "columns")!;
+            var paragraph = LayoutHarness.FindById(root, "first")!;
+
+            Assert.Equal(columns.Location.X, paragraph.Location.X, 1);
+            Assert.Equal(columns.Location.Y + 10, paragraph.Location.Y, 1);
+        }
+
         [Fact]
         public async Task TheFirstMarginOfColumns_CountsOnce()
         {

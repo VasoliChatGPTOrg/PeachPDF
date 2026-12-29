@@ -7957,7 +7957,12 @@ namespace PeachBrackets.Html.Dom
                     // root is excluded - it has nothing before it for a break to fall between, and a
                     // break-before published from the context root would have no parent link to travel
                     // up (see PublishBreakToTheContextRoot).
+                    //
+                    // Nor does a margin at the head of a column cross out of the page before it, though the column
+                    // starts where that page ends: the multi-column box keeps it inside its first column.
                     else if (!child._adjoinsForcedBreakPoint && child.ParentBox is not null
+                             && !(prevSibling is null && child.HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } column
+                                  && baseTop <= column.BandTop + 0.01)
                              && !(prevSibling is { PlacedByForcedBreak: true } marker && marker.IsMarginCollapseThrough()))
                     {
                         // Same shifted grid the fragment builder/the forced-break logic above use (see
