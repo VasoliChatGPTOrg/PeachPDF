@@ -723,8 +723,11 @@ namespace PeachBrackets.Html.Dom
             var rowGroups = BuildRowGroups(placements);
             var subgridContexts = BuildSubgridContextMap(placements, columns, rows, colLineNames, rowLineNames, LineColumnGap(), LineRowGap());
             if (!_vertical)
-            await CommitItemContent(g, rowGroups, startRowIndex: 0, seedUnfinished: null, seedFinished: null,
-                subgridContexts, placementOrigin: _gridBox.Location);
+            {
+                RowLayouts.AddOrUpdate(_gridBox, new RowLayout(placements, rows));
+                await CommitItemContent(g, rowGroups, startRowIndex: 0, seedUnfinished: null, seedFinished: null,
+                    subgridContexts, placementOrigin: _gridBox.Location);
+            }
 
             // Inline-grid shrinks to the content extent in the inline axis (like inline-block).
             if (!_vertical && _gridBox.DerivedStyle.ActualDisplay == Keywords.InlineGrid && !CssValueParser.IsValidLength(_gridBox.Width) && columns.Length > 0)
@@ -854,6 +857,17 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
+            var shift = LineRelocation.Relocate(container, BuildRowLineGroups(placements));
+
+            if (shift > 0)
+            {
+                _gridBox.ActualBottom += shift;
+            }
+        }
+
+        /// <summary>The grid's rows as the <see cref="LineGroup"/>s of the relocation walk, each holding the items that start in it.</summary>
+        private static List<LineGroup> BuildRowLineGroups(List<Placement> placements)
+        {
             var rows = placements
                 .GroupBy(p => p.RowStart)
                 .OrderBy(group => group.Key)
@@ -881,12 +895,7 @@ namespace PeachBrackets.Html.Dom
                 groups.Add(new LineGroup(boxes, above > 0 ? endingAt[endRows[above - 1]] : null, boxes));
             }
 
-            var shift = LineRelocation.Relocate(container, groups);
-
-            if (shift > 0)
-            {
-                _gridBox.ActualBottom += shift;
-            }
+            return groups;
         }
 
         // ─── Item content commit pass ──────────────────────────────────────────────
@@ -1014,9 +1023,56 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 // Every item of this row has its true extent now; what was placed below a cut one on an estimate is settled against it.
-                settle?.Invoke(rowGroups, rowIndex);
+                if (settle is not null) settle(rowGroups, rowIndex);
+                else if (isResumedRow) GrowCutRow(rowGroups[rowIndex]);
             }
         }
+
+        /// <summary>What a resumed pass has to know of the grid's rows to make one of them taller: which items each holds and how it is sized.</summary>
+        private sealed record RowLayout(List<Placement> Placements, Track[] Rows);
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CssBox, RowLayout> RowLayouts = [];
+
+        /// <summary>
+        /// Makes the row a finished item ends in as tall as the item came to be with the room a page boundary in it left unused
+        /// (<see cref="ItemContentCommit.BottomWithBreaks"/>), and moves the rows below down by as much. A row of a fixed size keeps it.
+        /// </summary>
+        private void GrowCutRow(IReadOnlyList<CssBox> finished)
+        {
+            if (!RowLayouts.TryGetValue(_gridBox, out var layout)) return;
+
+            foreach (var ending in layout.Placements.Where(p => finished.Contains(p.Box)).GroupBy(LastRowOf).OrderBy(group => group.Key).ToList())
+            {
+                var row = ending.Key;
+                var def = layout.Rows[row].Def;
+                if (IsFixed(def) || def.Kind == GridTrackKind.Minmax && IsFixed(def.Max)) continue;
+
+                var delta = ending.Max(p => ItemContentCommit.BottomWithBreaks(p.Box) + p.Box.ActualMarginBottom)
+                    - layout.Placements.Where(p => LastRowOf(p) == row).Max(p => p.Box.ActualBottom + p.Box.ActualMarginBottom);
+
+                foreach (var placement in layout.Placements)
+                {
+                    var box = placement.Box;
+                    var grown = ending.Contains(placement) ? ItemContentCommit.BottomWithBreaks(box) : box.ActualBottom;
+
+                    if (placement.RowStart <= row && LastRowOf(placement) >= row)
+                        ItemContentCommit.EndAt(box, delta > 0.01 && StretchesToItsRow(box) ? Math.Max(grown, box.ActualBottom + delta) : grown);
+                }
+
+                if (delta <= 0.01) continue;
+
+                var groups = BuildRowLineGroups(layout.Placements);
+                var above = layout.Placements.Where(p => p.RowStart <= row).Select(p => p.RowStart).Distinct().Count() - 1;
+                var moved = LineRelocation.MoveBelow(_gridBox.HtmlContainer!, groups, above, delta);
+                if (!CssValueParser.IsValidLength(_gridBox.Height)) _gridBox.ActualBottom += moved;
+            }
+        }
+
+        private static int LastRowOf(Placement placement) => placement.RowStart + placement.RowSpan - 1;
+
+        private bool StretchesToItsRow(CssBox box) =>
+            IsStretch(ResolveSelfAlignment(box.AlignSelf.ToString(), _gridBox.AlignItems.ToString()))
+            && !CssValueParser.IsValidLength((box.ItemContentSizeEverPinned ? box.HeightBeforeItemPin : box.Height) ?? string.Empty);
 
         /// <summary>
         /// Re-enters exactly the row an earlier pass's <see cref="GridBreakToken"/> named as unfinished,

@@ -2171,7 +2171,31 @@ namespace PeachBrackets.Html.Dom
                 // every earlier phase gave it could not know.
                 if (lineRefit && bottoms is not null)
                     GrowRefitLine(lines, lineIndex, bottoms);
+                else if (isResumedLine)
+                    GrowCutLine(lines, lineIndex, bottoms ??= [.. lines.Select(boxes => boxes.Max(box => box.ActualBottom))]);
             }
+        }
+
+        /// <summary>
+        /// Makes a finished line that was cut by a page boundary as tall as its content came to be with the room the boundary left unused
+        /// (<see cref="ItemContentCommit.BottomWithBreaks"/>), and moves what is below it down by as much.
+        /// </summary>
+        private void GrowCutLine(IReadOnlyList<IReadOnlyList<CssBox>> lines, int lineIndex, List<double> bottoms)
+        {
+            var boxes = lines[lineIndex];
+            var delta = boxes.Max(box => ItemContentCommit.BottomWithBreaks(box) + box.ActualMarginBottom)
+                - boxes.Max(box => box.ActualBottom + box.ActualMarginBottom);
+
+            foreach (var box in boxes)
+            {
+                var grown = ItemContentCommit.BottomWithBreaks(box);
+                ItemContentCommit.EndAt(box, StretchesToItsLine(box) ? Math.Max(grown, box.ActualBottom + delta) : grown);
+            }
+
+            if (delta <= 0.01) return;
+
+            bottoms[lineIndex] += delta;
+            ShiftLinesBelow(lines, lineIndex, bottoms, delta);
         }
 
         /// <summary>
@@ -2214,41 +2238,18 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private void ShiftLinesBelow(IReadOnlyList<IReadOnlyList<CssBox>> lines, int lineIndex, List<double> bottoms, double delta)
         {
-            for (var below = lineIndex + 1; below < lines.Count; below++)
-            {
-                ItemContentCommit.RepositionForResume(lines[below], new PaintPoint(0, delta));
-                bottoms[below] += delta;
-            }
-
-            var definiteHeight = CssValueParser.IsValidLength(_flexBox.Height);
-            if (!definiteHeight) _flexBox.ActualBottom += delta;
-
-            RelocateLinesFrom(lines, lineIndex + 1, bottoms);
-        }
-
-        /// <summary>
-        /// Runs the line relocation of <see cref="RelocateLinesAcrossFragmentainers"/> again over the lines
-        /// from <paramref name="from"/> down, at the positions they now hold, and brings their recorded
-        /// bottoms - and the container's - up to date.
-        /// </summary>
-        private void RelocateLinesFrom(IReadOnlyList<IReadOnlyList<CssBox>> lines, int from, List<double> bottoms)
-        {
-            if (from >= lines.Count || _flexBox.HtmlContainer is not { } container) return;
+            if (_flexBox.HtmlContainer is not { } container) return;
 
             // `lines` is in block-axis order; the groups' break-point sides are given in flow order.
             var flowLines = lines.ToList();
             if (_isWrapReverse) flowLines.Reverse();
 
-            var groups = BuildLineGroups(flowLines);
-            var lastBottom = bottoms[^1];
+            var moved = LineRelocation.MoveBelow(container, BuildLineGroups(flowLines), lineIndex, delta);
 
-            LineRelocation.Relocate(container, [.. groups.Skip(from)]);
+            for (var below = lineIndex + 1; below < lines.Count; below++)
+                bottoms[below] = lines[below].Max(box => box.ActualBottom);
 
-            for (var line = from; line < lines.Count; line++)
-                bottoms[line] = lines[line].Max(box => box.ActualBottom);
-
-            if (!CssValueParser.IsValidLength(_flexBox.Height))
-                _flexBox.ActualBottom += bottoms[^1] - lastBottom;
+            if (!CssValueParser.IsValidLength(_flexBox.Height)) _flexBox.ActualBottom += moved;
         }
 
         /// <summary>
@@ -2838,6 +2839,8 @@ namespace PeachBrackets.Html.Dom
                         stillUnfinished = new ColumnLineCursor(lineIndex, itemIndex, token);
                         break;
                     }
+
+                    if (itemResume is not null) GrowCutItem(lines, lineIndex, itemIndex);
                 }
 
                 if (stillUnfinished is not null)
@@ -2853,6 +2856,30 @@ namespace PeachBrackets.Html.Dom
                     _flexBox, resumeSlot, lines, unfinishedLines, finishedLines, placementOrigin));
             }
         }
+
+        /// <summary>
+        /// The column's counterpart of <see cref="GrowCutLine"/>: a finished item that was cut by a page boundary takes the room the boundary left unused,
+        /// and the items below it in its line move down by as much. The container ends below the longest line.
+        /// </summary>
+        private void GrowCutItem(IReadOnlyList<IReadOnlyList<CssBox>> lines, int lineIndex, int itemIndex)
+        {
+            var items = lines[lineIndex];
+            var item = items[itemIndex];
+            var delta = ItemContentCommit.BottomWithBreaks(item) - item.ActualBottom;
+            if (delta <= 0.01) return;
+
+            var end = LowestEdgeOf(lines);
+            ItemContentCommit.EndAt(item, item.ActualBottom + delta);
+
+            // The items of a line are listed in block-axis order; the groups' break-point sides are given in flow order.
+            IReadOnlyList<CssBox> flowItems = _isReverse ? [.. items.Reverse()] : items;
+            LineRelocation.MoveBelow(_flexBox.HtmlContainer!, BuildColumnItemGroups(flowItems, isFirstLine: false), itemIndex, delta);
+
+            if (!CssValueParser.IsValidLength(_flexBox.Height)) _flexBox.ActualBottom += LowestEdgeOf(lines) - end;
+        }
+
+        private static double LowestEdgeOf(IReadOnlyList<IReadOnlyList<CssBox>> lines) =>
+            lines.SelectMany(line => line).Max(box => box.ActualBottom + box.ActualMarginBottom);
 
         /// <summary>
         /// Re-enters exactly the lines an earlier pass's <see cref="FlexColumnBreakToken"/> named as

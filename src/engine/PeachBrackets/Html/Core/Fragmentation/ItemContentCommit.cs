@@ -1,6 +1,7 @@
 using PeachBrackets.Css;
 using PeachDrawing.Core;
 using PeachBrackets.Html.Dom;
+using PeachBrackets.Html.Parse;
 using PeachBrackets.Html.Utils;
 using System;
 using System.Collections.Generic;
@@ -162,6 +163,49 @@ namespace PeachBrackets.Html.Fragmentation
 
             if (savedDisplay is not null)
                 box.Display = savedDisplay;
+        }
+
+        /// <summary>
+        /// Where <paramref name="box"/> ends once all of its content has been laid out: lower than the height it was measured at when a fragmentainer
+        /// boundary in it left room unused above the boundary, since the content after it goes that much further down
+        /// (<see href="https://www.w3.org/TR/css-break-3/#box-splitting">css-break-3 5.1</see>). An item with a height of its own keeps it.
+        /// </summary>
+        /// <remarks>
+        /// Content that reaches past an item for another reason leaves it as it is: an item made to shrink (css-flexbox-1 9.7), one with a
+        /// <c>max-height</c>, one that clips. In a column the coordinates start over, so there is nothing to compare and the item keeps its height.
+        /// </remarks>
+        internal static double BottomWithBreaks(CssBox box)
+        {
+            var bottom = box.ActualBottom;
+            if (!box.ItemContentSizeEverPinned || box.ShrunkByFlexBelowContent || CssValueParser.IsValidLength(box.MaxHeight)) return bottom;
+            if (box.HeightBeforeItemPin is { } authored && CssValueParser.IsValidLength(authored)) return bottom;
+            if (box.HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: false, NestedInAColumn: false }) return bottom;
+
+            return Math.Max(bottom, ContentBottomOf(box));
+        }
+
+        /// <summary>Lets <paramref name="box"/> end at <paramref name="bottom"/>, also when a later pass applies its pinned height again.</summary>
+        internal static void EndAt(CssBox box, double bottom)
+        {
+            if (Math.Abs(bottom - box.ActualBottom) <= 0.01) return;
+
+            box.ActualBottom = bottom;
+            if (box.ItemContentSizeEverPinned)
+                box.Height = FormatLayoutUnits(Math.Max(0, box.ActualBoxSizingHeight - box.ActualBoxSizeIncludedHeight), box);
+        }
+
+        private static double ContentBottomOf(CssBox box)
+        {
+            var bottom = double.MinValue;
+            foreach (var line in box.LineBoxes) bottom = Math.Max(bottom, line.LineBottom);
+
+            foreach (var child in box.Boxes)
+            {
+                if (child.IsOutOfFlow || child.IsInline || child.DerivedStyle.ActualDisplay == Keywords.None) continue;
+                bottom = Math.Max(bottom, child.StaticBottom + child.GetEffectiveBottomMargin());
+            }
+
+            return bottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
         }
 
         // See CssLayoutEngineFlex.FormatLayoutUnits's identical comment: pre-divide by PixelsPerPoint

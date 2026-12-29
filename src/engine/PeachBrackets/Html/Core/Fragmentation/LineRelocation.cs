@@ -3,6 +3,8 @@ using PeachBrackets.Html.Dom;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using PeachDrawing.Core;
 
 namespace PeachBrackets.Html.Fragmentation
 {
@@ -83,6 +85,34 @@ namespace PeachBrackets.Html.Fragmentation
 
             return new Walk(container, lines).Run();
         }
+
+        /// <summary>
+        /// Moves the lines below the one at <paramref name="finished"/> down by <paramref name="delta"/>, that line having become so much taller, and
+        /// decides again which of them go to the next fragmentainer. Returns how much further down the last line ends.
+        /// </summary>
+        /// <remarks>
+        /// A line an earlier walk moved to the next fragmentainer already has room above it, and moving it by the whole of <paramref name="delta"/> would
+        /// leave it that much below the top of its page. So what the walk added is taken back before the lines are walked again. None of them has been
+        /// laid out for real yet.
+        /// </remarks>
+        internal static double MoveBelow(HtmlContainerInt container, IReadOnlyList<LineGroup> lines, int finished, double delta)
+        {
+            if (finished + 1 >= lines.Count) return delta;
+
+            var above = DisplacementOf(lines[finished]);
+            var below = lines.Skip(finished + 1).ToList();
+            var earlier = DisplacementOf(below[^1]) - above;
+
+            foreach (var line in below)
+                ItemContentCommit.RepositionForResume(line.Boxes, new PaintPoint(0, delta - (DisplacementOf(line) - above)));
+
+            return delta - earlier + Relocate(container, below);
+        }
+
+        private static double DisplacementOf(LineGroup line) => Displacements.TryGetValue(line.Boxes[0], out var moved) ? moved.Value : 0;
+
+        // How far the last walk over a container's lines moved each of them, by the line's first box.
+        private static readonly ConditionalWeakTable<CssBox, StrongBox<double>> Displacements = [];
 
         /// <summary>
         /// The side required at the break point immediately above <paramref name="group"/>, or null where
@@ -337,6 +367,9 @@ namespace PeachBrackets.Html.Fragmentation
                     shift = shiftBefore + runDelta;
                     Displace(index, shift);
                 }
+
+                for (var index = 0; index < lines.Count; index++)
+                    Displacements.AddOrUpdate(lines[index].Boxes[0], new StrongBox<double>(_applied[index]));
 
                 return shift;
             }
