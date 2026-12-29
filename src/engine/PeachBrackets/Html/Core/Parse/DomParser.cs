@@ -4562,7 +4562,9 @@ namespace PeachBrackets.Html.Parse
             }
 
             var splitBox = badBox.Boxes[0];
-            if (!ContainsInlinesOnlyDeep(splitBox))
+
+            // Only an inline is split. A block goes to the parent whole, whatever is wrong inside it: that is corrected where its own turn comes.
+            if (splitBox.IsInline && !ContainsInlinesOnlyDeep(splitBox))
             {
                 CorrectBlockSplitBadBox(parentBox, splitBox, leftBlock);
                 splitBox.ParentBox = null;
