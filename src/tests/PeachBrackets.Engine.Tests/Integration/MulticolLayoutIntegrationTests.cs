@@ -827,6 +827,55 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
+        public async Task ColumnSpanAll_KeepsItsMargins_ApartFromThoseOfTheColumns()
+        {
+            var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>p, h1, h2 { margin: 0; height: 10pt }</style><div style='columns: 2'><p id='a' style='margin-bottom: 7pt'>a</p>"
+                + "<h1 id='s' style='column-span: all; margin: 20pt 0 6pt'>s</h1><h2 id='t' style='column-span: all; margin: 4pt 0 15pt'>t</h2>"
+                + "<p id='b' style='margin-top: 5pt'>b</p><p id='c'>c</p></div>"), pageWidth: 300, pageHeight: 400, margin: 20);
+            double Top(string id) => LayoutHarness.FindById(root, id)!.Location.Y;
+
+            Assert.Equal(20 + 10 + 7 + 20, Top("s"), 1);
+            // Two spanning boxes are siblings in the flow of the container, so their margins collapse.
+            Assert.Equal(Top("s") + 10 + 6, Top("t"), 1);
+            Assert.Equal(Top("t") + 10 + 15 + 5, Top("b"), 1);
+            Assert.Equal(Top("t") + 10 + 15, Top("c"), 1);
+        }
+
+        [Theory]
+        [InlineData("", "break-before: page", "", "a", "s")]
+        [InlineData("", "break-after: page", "", "s", "b")]
+        [InlineData("", "", "break-before: page", "s", "b")]
+        [InlineData("break-after: page", "", "", "a", "s")]
+        public async Task ColumnSpanAll_ForcedPageBreakBesideIt_IsTaken(string before, string span, string after, string last, string first)
+        {
+            var (root, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>p, h1 { margin: 0; height: 10pt }</style><div style='columns: 2'>"
+                + $"<p id='a' style='{before}'>a</p><h1 id='s' style='column-span: all; {span}'>s</h1><p id='b' style='{after}'>b</p><p id='c'>c</p></div>"),
+                pageWidth: 300, pageHeight: 200, margin: 20);
+
+            Assert.True(LayoutHarness.FindById(root, last)!.ActualBottom < container.PageBottomOf(0));
+            Assert.Equal(container.PageTopOf(1), LayoutHarness.FindById(root, first)!.Location.Y, 1);
+            Assert.Equal(1, container.PageIndexOf(LayoutHarness.FindById(root, "c")!.Location.Y));
+        }
+
+        // A heading that spans the columns at the foot of a page, with room for itself and for no line behind it.
+        [Theory]
+        [InlineData("break-after: avoid", 1)]
+        [InlineData("break-after: auto", 0)]
+        public async Task ColumnSpanAll_AtThePageFoot_StaysWithTheColumnsBehindIt(string style, int page)
+        {
+            var (root, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>p, h1 { margin: 0 }</style><div style='columns: 2'><p style='height: 125pt'>a</p><p style='height: 125pt'>a</p>"
+                + $"<h1 id='s' style='column-span: all; height: 30pt; {style}'>s</h1><p id='b'>b</p><p id='c'>c</p></div>"),
+                pageWidth: 300, pageHeight: 200, margin: 20);
+
+            Assert.Equal(page, container.PageIndexOf(LayoutHarness.FindById(root, "s")!.Location.Y));
+            Assert.Equal(1, container.PageIndexOf(LayoutHarness.FindById(root, "b")!.Location.Y));
+            Assert.Equal(container.PageTopOf(1) + (page == 1 ? 30 : 0), LayoutHarness.FindById(root, "b")!.Location.Y, 1);
+        }
+
+        [Fact]
         public async Task ColumnSpanAll_WithColumnCount1_DegeneratesToOrdinaryBlockFlow()
         {
             // With only one column region already, spanning is a no-op - the columnCount <= 1 branch

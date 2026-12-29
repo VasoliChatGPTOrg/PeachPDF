@@ -237,6 +237,10 @@ namespace PeachBrackets.Html.Dom
             WritingModeFrame.For(this).BlockStartIsRight ? ClientRight - clientRight : ClientLeft - clientLeft;
 
         /// <summary>States what each of <paramref name="strips"/> holds, for the fragments of the pages, and returns the fragmentainer each of them is.</summary>
+        /// <param name="root">the measured content of the box</param>
+        /// <param name="axis">where the block axis of the box runs</param>
+        /// <param name="strips">the pieces the content is cut into</param>
+        /// <param name="clientTop">the content edge the lines begin at</param>
         /// <param name="contextOf">the fragmentainer a strip is in, or null when it is the page that is being laid out</param>
         private List<(int Slot, (double Top, double Bottom) Band, FragmentainerContext Context)> RecordStrips(
             VerticalColumnFlow.Node root, VerticalColumnFlow.BlockAxis axis, List<VerticalColumnFlow.Strip> strips, double clientTop,

@@ -92,7 +92,7 @@ namespace PeachBrackets.Html.Dom
             CutText();
         }
 
-        /// <summary>Gives <paramref name="page"/> what it has room for of a note that goes on there.</summary>
+        /// <summary>Gives a page what it has room for of a note that goes on there.</summary>
         /// <returns>whether the note ends on the page</returns>
         private bool TakeRest(Note note, double most, List<Part> parts, ref double used)
         {

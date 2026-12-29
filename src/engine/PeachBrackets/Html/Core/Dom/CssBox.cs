@@ -3626,6 +3626,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private double? _resumeTopOverride;
 
+        /// <summary>The child the columns or the spanning box being filled begin with, when it follows a segment of this multi-column box on the same page.</summary>
+        internal CssBox? ColumnSegmentHead;
+
         /// <summary>The layout generation a parent stated <see cref="_resumeTopOverride"/> in for a box not yet reached in it, so that the reset on the box's first pass of the generation keeps it.</summary>
         private int _resumeTopOverrideStatedIn = -1;
 
@@ -7836,6 +7839,13 @@ namespace PeachBrackets.Html.Dom
                     // truncated (only the margin BEFORE a forced break is - already handled above by
                     // bumping previousSiblingForBreak.ActualBottom to the next page's top) - so this
                     // only applies when the child's own placement isn't already forced-break-governed.
+                    // A box that begins a run of columns behind a spanning box, or is the spanning box behind a run, has a place on this page and
+                    // may still have to begin another one: a forced page break falls between the two as between any other siblings.
+                    if (ReferenceEquals(child, ColumnSegmentHead) && !child.PlacedByForcedBreak && ForcedBreakTopFor(child) is not null)
+                    {
+                        child._resumeTopOverride = null;
+                    }
+
                     if (child._resumeTopOverride is { } resumedTop)
                     {
                         // The break before the child was taken on an earlier pass, which already worked
@@ -9707,7 +9717,7 @@ namespace PeachBrackets.Html.Dom
             for (var i = 0; i < Words.Count; i++)
             {
                 // Text that runs from right to left has no letter case, and a word already drawn at another size has been cut for it.
-                if (Words[i] is not CssRectWord { ScaledFontKind: ScaledFontKind.None, IsImage: false } word || word is CssRectLeader || int.IsOddInteger(word.BidiLevel)) continue;
+                if (Words[i] is not CssRectWord { ScaledFontKind: ScaledFontKind.None, IsImage: false } word || int.IsOddInteger(word.BidiLevel)) continue;
 
                 var text = word.FirstLineText ?? word.PreMirrorText;
                 if (text.Length != word.PreMirrorText.Length || !(ContainsLowerLetter(text) || (allSmall && ContainsUpperLetter(text)))) continue;
@@ -11449,7 +11459,7 @@ namespace PeachBrackets.Html.Dom
         /// at once, so the two halves fold into one <see cref="AdjoiningMarginSet"/> rather than being
         /// resolved separately and combined afterwards.
         /// </remarks>
-        private double CollapsedMarginBefore(CssBox child, CssBox? prevSibling)
+        internal double CollapsedMarginBefore(CssBox child, CssBox? prevSibling)
         {
             // Per CSS2.1 8.3.1, floats (and absolutely/fixed-positioned boxes, which never reach this
             // call site - see the Position guard at the call site in CssLayoutEngine) never COLLAPSE

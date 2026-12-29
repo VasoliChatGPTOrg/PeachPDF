@@ -119,9 +119,17 @@ namespace PeachBrackets.Html.TextGeometry
             return word.OwnerBox.Visibility.Value == Visibility.Visible;
         }
 
+        /// <param name="Text">the characters of the word</param>
         /// <param name="Starts">where along the line each character begins: x, or y in a vertical line</param>
         /// <param name="End">where the last one ends</param>
+        /// <param name="Boundaries">the characters a caret can stand before</param>
+        /// <param name="Bounds">the word on its page</param>
         /// <param name="LineStart">the word's edge the places of its characters are measured from: left, or top in a vertical line</param>
+        /// <param name="Baseline">the baseline of the line: y, or x in a vertical line</param>
+        /// <param name="Ascent">how far the font reaches over the baseline</param>
+        /// <param name="Descent">how far it reaches under it</param>
+        /// <param name="Rtl">whether the word runs from right to left</param>
+        /// <param name="Word">the word as the layout holds it</param>
         private readonly record struct WordGeometry(
             string Text, double[] Starts, double End, int[] Boundaries, Rect Bounds, double LineStart, double Baseline, double Ascent, double Descent, bool Rtl, CssRect Word);
 

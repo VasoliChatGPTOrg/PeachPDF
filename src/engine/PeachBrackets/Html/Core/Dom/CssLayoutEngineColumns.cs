@@ -340,11 +340,15 @@ namespace PeachBrackets.Html.Dom
             // naming it, which is exactly what the previous segment's own span-boundary carry already is.
             BreakToken? startAt = null;
 
+            // The first of the spanning boxes right behind one another that ask to stay with what follows them, and what this pass had done before it.
+            (int Index, double Top, double ContentBottom, int Recorded)? keptSpans = null;
+
             for (var segIndex = segmentStartIndex; segIndex < segments.Count; segIndex++)
             {
                 var segment = segments[segIndex];
                 var segmentResume = segIndex == segmentStartIndex ? resume : null;
                 var segmentStartAt = segIndex == segmentStartIndex ? resume : startAt;
+                columnsBox.ColumnSegmentHead = segIndex == segmentStartIndex ? null : segment.Children[0];
 
                 // What is left of this container's own page. A column, or a spanning box standing in for
                 // one, can never be taller than that, so it is the ceiling on every target below.
@@ -378,9 +382,12 @@ namespace PeachBrackets.Html.Dom
 
                 double contentBottom;
                 int filledColumns;
+                var segmentTop = boxTop;
 
                 if (segment.IsSpanning)
                 {
+                    keptSpans = !StaysWithWhatFollows(segments, segIndex) ? null : keptSpans ?? (segIndex, boxTop, contentBottomOverall, recordedSoFar);
+
                     // The run before this span (if any) discovered it was column-span:all only after
                     // laying it out once, at that run's own column width - CssBox.LayoutBlockChildren
                     // checks break-before only once a child has already been placed. That discarded
@@ -408,11 +415,13 @@ namespace PeachBrackets.Html.Dom
                     (carry, contentBottom, filledColumns, runRuleSegments) = await LayoutRunSegment(
                         g, columnsBox, segment.Children, segmentResume, segmentStartAt, boxTop,
                         pageBudget, columnLeft, pitch, columnWidth, containerWidth, columnCount, startSlot,
-                        htmlContainer, originalRight, recordedSoFar, cappedByHeight);
+                        htmlContainer, originalRight, recordedSoFar, cappedByHeight,
+                        segIndex + 1 < segments.Count ? segments[segIndex + 1].Children[0] : null);
 
                     ruleSegments.AddRange(runRuleSegments);
                 }
 
+                columnsBox.ColumnSegmentHead = null;
                 recordedSoFar += filledColumns;
                 boxTop = Math.Max(boxTop, contentBottom);
                 contentBottomOverall = Math.Max(contentBottomOverall, contentBottom);
@@ -425,11 +434,26 @@ namespace PeachBrackets.Html.Dom
                     // forward as that next segment's own traversal start.
                     if (IsColumnSpanBoundary(carry))
                     {
-                        startAt = carry;
+                        (boxTop, var headTop) = MarginsBetweenSegments(columnsBox, segment, segments[segIndex + 1], boxTop);
+                        startAt = ((BlockBreakToken)carry) with { ResumeTopOverride = headTop };
                         carry = null;
                     }
                     else
                     {
+                        // A heading that spans the columns goes to the next page with them when none of their text has room behind it here, unless
+                        // it begins the page: there is no better place for it then.
+                        if (keptSpans is { } spans && segIndex > spans.Index && contentBottom <= segmentTop + 0.01
+                            && htmlContainer.HasRealPageGrid && htmlContainer.CurrentFragmentainer is not { HasOwnBand: true }
+                            && spans.Top > htmlContainer.PageTopOf(startSlot) + 0.01
+                            && carry is BlockBreakToken { EscapesNestedFragmentainer: false })
+                        {
+                            contentBottomOverall = spans.ContentBottom;
+                            boxTop = spans.Top;
+                            htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, spans.Recorded);
+                            carry = new BlockBreakToken(
+                                columnsBox, startSlot, columnsBox.Boxes.IndexOf(segments[spans.Index].Children[0]), null, IsBreakBefore: true, null);
+                        }
+
                         // This segment did not finish, so neither can the ones after it - they are
                         // deferred whole to this container's next resumed pass, exactly as a single run's
                         // own overflow defers past its last column today.
@@ -611,6 +635,32 @@ namespace PeachBrackets.Html.Dom
             return segments;
         }
 
+        /// <summary>Whether no page break should fall between the spanning box at <paramref name="index"/> and the segment behind it (css-break-3 §3.1).</summary>
+        private static bool StaysWithWhatFollows(List<ColumnSegment> segments, int index) =>
+            index + 1 < segments.Count
+            && (BreakValues.AvoidsBreak(segments[index].Children[^1].BreakAfter.Value, FragmentationContext.Page)
+                || BreakValues.AvoidsBreak(segments[index + 1].Children[0].BreakBefore.Value, FragmentationContext.Page));
+
+        /// <summary>
+        /// Where the columns of <paramref name="next"/> begin behind <paramref name="done"/>, which ends at <paramref name="bottom"/>, and where its
+        /// first box does. The margins of a spanning box collapse with those of another one beside it and with no others (css-multicol-1 §6.1): the
+        /// text of the columns before it and after it is in formatting contexts of its own.
+        /// </summary>
+        private static (double Top, double HeadTop) MarginsBetweenSegments(CssBox columnsBox, ColumnSegment done, ColumnSegment next, double bottom)
+        {
+            var last = done.Children[^1];
+            var head = next.Children[0];
+
+            // Text that sticks out of a spanning box of a stated height moves nothing behind it, as in any other flow.
+            if (done.IsSpanning) bottom = last.StaticBottom;
+            if (done.IsSpanning && next.IsSpanning) return (bottom, bottom + columnsBox.CollapsedMarginBefore(head, last));
+
+            // The column the run ends in is not always its longest one.
+            var top = Math.Max(bottom, last.StaticBottom + last.GetEffectiveBottomMargin());
+
+            return (top, top + columnsBox.CollapsedMarginBefore(head, null));
+        }
+
         /// <summary>
         /// Fills one column-span-free run into <paramref name="columnCount"/> columns — the whole of what
         /// a column-span-free container's Phase 1 measurement and Phase 2 balance-retry loop did before
@@ -635,8 +685,11 @@ namespace PeachBrackets.Html.Dom
             Canvas g, CssBox columnsBox, List<CssBox> children, BreakToken? resume, BreakToken? startAt,
             double boxTop, double pageBudget, double columnLeft, double pitch, double columnWidth,
             double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer,
-            double originalRight, int recordedBefore, bool heightCapped)
+            double originalRight, int recordedBefore, bool heightCapped, CssBox? spanAfterTheRun)
         {
+            // The box the run ends before is reached by the fill of the run, too, and a page break forced before it is settled there.
+            List<CssBox> reached = spanAfterTheRun is null ? children : [.. children, spanAfterTheRun];
+
             // A float or inline-block container lays its content out apart from the page (CssLayoutEngine.LayoutContentUnbroken,
             // FlowAtomicBlockContentChild), so no fragmentainer is current when it is reached. Its columns are its own to break
             // and nothing outside reads a break out of them, so the fill is bounded by the continuous band, never by the page (#2341).
@@ -720,7 +773,7 @@ namespace PeachBrackets.Html.Dom
             // let back in - the shared rollback the driver's own pass re-entry uses (#355, #371). On a
             // resumed run this is a no-op past what Layout's own top-level call already did (there was no
             // measurement pass to undo), but on a fresh run this is the call that undoes it.
-            PassRewind.RollBackTo(resume, children);
+            PassRewind.RollBackTo(resume, reached);
 
             BreakToken? carry;
             double contentBottom;
@@ -814,7 +867,7 @@ namespace PeachBrackets.Html.Dom
                     break;
                 }
 
-                PassRewind.RollBackTo(resume, children);
+                PassRewind.RollBackTo(resume, reached);
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ActualSize = actualSizeBeforeTheFill;
 
@@ -830,7 +883,7 @@ namespace PeachBrackets.Html.Dom
             // repeated for ever. A fill that finished is the better answer, so it is made again.
             if (carry is not null && !IsColumnSpanBoundary(carry) && finishedAtTheFullBudget && target < pageBudget)
             {
-                PassRewind.RollBackTo(resume, children);
+                PassRewind.RollBackTo(resume, reached);
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
@@ -846,7 +899,7 @@ namespace PeachBrackets.Html.Dom
             {
                 for (var extra = 0; extra < MaxOverflowColumns && carry is not null && !IsColumnSpanBoundary(carry); extra++)
                 {
-                    PassRewind.RollBackTo(resume, children);
+                    PassRewind.RollBackTo(resume, reached);
                     columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
