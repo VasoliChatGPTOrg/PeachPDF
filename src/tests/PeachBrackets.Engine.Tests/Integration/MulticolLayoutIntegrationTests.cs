@@ -826,6 +826,30 @@ namespace PeachBrackets.Engine.Tests.Integration
             AssertNoOverlaps([span1, span2]);
         }
 
+        // A table that goes on in the next column has its lines in both, each at the cells of that column.
+        [Fact]
+        public async Task CollapsedBordersOfATable_AreInTheColumnOfTheirRows()
+        {
+            var rows = string.Concat(Enumerable.Range(1, 6).Select(row => $"<tr id='r{row}'><td id='c{row}'>{row}</td><td>x</td></tr>"));
+            var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>table { border-collapse: collapse; width: 100% } td { border: 1pt solid black; line-height: 20pt; padding: 0 }</style>"
+                + $"<div style='columns: 2; column-fill: auto; height: 90pt'><table id='t'>{rows}</table></div>"), pageWidth: 300, pageHeight: 400, margin: 20);
+            var lines = LayoutHarness.FindById(root, "t")!.CollapsedBorderSegments!;
+            var (left, right) = (LayoutHarness.FindById(root, "r1")!, LayoutHarness.FindById(root, "r6")!);
+
+            Assert.True(right.Location.X > left.ActualRight);
+            foreach (var row in new[] { left, right })
+            {
+                // Above and below the row, and at both its ends and between its cells.
+                Assert.Contains(lines, line => line.IsHorizontal && Math.Abs(line.Rect.Y - row.Location.Y) < 1 && Math.Abs(line.Rect.X - row.Location.X) < 1);
+                Assert.Contains(lines, line => line.IsHorizontal && Math.Abs(line.Rect.Y - row.ActualBottom) < 1 && Math.Abs(line.Rect.X - row.Location.X) < 1);
+
+                var across = lines.Where(line => !line.IsHorizontal && line.Rect.X > row.Location.X - 2 && line.Rect.X < row.ActualRight + 2).ToList();
+                Assert.Equal(3, across.Count);
+                Assert.All(across, line => Assert.True(line.Rect.Y < row.Location.Y + 1 && line.Rect.Y + line.Rect.Height > row.ActualBottom - 1));
+            }
+        }
+
         [Fact]
         public async Task ColumnSpanAll_KeepsItsMargins_ApartFromThoseOfTheColumns()
         {

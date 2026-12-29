@@ -87,6 +87,9 @@ namespace PeachBrackets.Html.Dom
         // against, matching every other column-axis site in this file.
         private readonly Border _blockStartBorder;
         private readonly Border _blockEndBorder;
+        /// <summary>Whether the first column is the rightmost one: a <c>direction: rtl</c> table in a horizontal writing mode.</summary>
+        private readonly bool _columnsRunFromTheRight;
+
         private readonly Border _inlineStartBorder;
         private readonly Border _inlineEndBorder;
 
@@ -482,8 +485,10 @@ namespace PeachBrackets.Html.Dom
 
             _blockStartBorder = ToBorder(LogicalPropertyResolver.BlockStart(writingMode));
             _blockEndBorder = ToBorder(LogicalPropertyResolver.BlockEnd(writingMode));
-            _inlineStartBorder = ToBorder(LogicalPropertyResolver.InlineStart(writingMode, DirectionMode.Ltr));
-            _inlineEndBorder = ToBorder(LogicalPropertyResolver.InlineEnd(writingMode, DirectionMode.Ltr));
+            _columnsRunFromTheRight = !_isVertical && tableBox.Direction.Value == DirectionMode.Rtl;
+            var columnDirection = _columnsRunFromTheRight ? DirectionMode.Rtl : DirectionMode.Ltr;
+            _inlineStartBorder = ToBorder(LogicalPropertyResolver.InlineStart(writingMode, columnDirection));
+            _inlineEndBorder = ToBorder(LogicalPropertyResolver.InlineEnd(writingMode, columnDirection));
 
             // Cleared before anything can throw, for the reason the setup is: a run that dies part-way
             // must leave no answer rather than the previous run's. A record naming a row of a layout that
@@ -841,7 +846,7 @@ namespace PeachBrackets.Html.Dom
             {
                 _grid = BuildTableGrid();
                 _collapsedBorders = CollapsedBorderModel.Resolve(
-                    _grid, _tableBox, IsColumnCollapsed, IsLeftToRight(),
+                    _grid, _tableBox, IsColumnCollapsed, TieGoesToTheLowerColumn(),
                     _blockStartBorder, _blockEndBorder, _inlineStartBorder, _inlineEndBorder);
             }
             else
@@ -1245,8 +1250,8 @@ namespace PeachBrackets.Html.Dom
             var lineStart = _headerBox != null ? headerRowCount + 1 : 0;
             var lineEnd = _footerBox != null ? grid.RowCount - footerRowCount - 1 : grid.RowCount;
 
-            var rowStart = headerRowCount;
-            var rowEnd = grid.RowCount - footerRowCount;
+            var bodyStart = headerRowCount;
+            var bodyEnd = grid.RowCount - footerRowCount;
 
             // A detached header's/footer's own boundary-to-body line is resolved fresh per page by
             // EmitHeaderFooterBorderSegments, against whichever row starts or ends THAT page - so the
@@ -1257,48 +1262,89 @@ namespace PeachBrackets.Html.Dom
             // centre, which is where it met the boundary segment before joints had owners at all - the
             // two then split that joint square, exactly as two runs of one line meeting there would.
             // These are the same two lines lineStart/lineEnd already hand to that method.
-            var headerBoundaryLine = _headerBox != null ? rowStart : -1;
-            var footerBoundaryLine = _footerBox != null ? rowEnd : -1;
+            var headerBoundaryLine = _headerBox != null ? bodyStart : -1;
+            var footerBoundaryLine = _footerBox != null ? bodyEnd : -1;
 
             CollapsedBorder BodyJointBorderAt(int blockLine, int column) =>
                 blockLine == headerBoundaryLine || blockLine == footerBoundaryLine
                     ? CollapsedBorder.None
                     : model.Horizontal(blockLine, column);
 
-            // Inline-axis lines first, block-axis lines second - see InlineLineOwnsJoint's own remarks
-            // for why that order is half of what settles each joint square.
-            for (var line = 0; line <= grid.ColumnCount; line++)
+            // The rows of each column of a multi-column box have lines of their own, the one they share with the next column in both.
+            foreach (var (rowStart, rowEnd) in RowRunsByColumn(grid, bodyStart, bodyEnd))
             {
-                if (model.VerticalLineWidth[line] <= 0) continue;
-                var colAxisCenter = GetGridLineX(grid, line);
-                if (colAxisCenter is null) continue;
+                if (rowStart > bodyStart || rowEnd < bodyEnd) _gridLineSource = (rowStart, rowEnd, null);
 
-                var jointColumn = JointColumn(grid, line);
-
-                EmitInlineAxisRuns(
-                    segments, grid, line, colAxisCenter.Value, rowStart, rowEnd - rowStart,
-                    row => model.Vertical(row, line),
-                    blockLine => BodyJointBorderAt(blockLine, jointColumn),
-                    // The header is where its last repeat put it, so the row below names the line they share.
-                    blockLine => blockLine == headerBoundaryLine && rowStart < rowEnd
+                // The header is where its last repeat put it, so the row below names the line they share.
+                double LinePosition(int blockLine) =>
+                    blockLine == rowStart && rowStart < rowEnd && (blockLine == headerBoundaryLine || rowStart > bodyStart)
                         ? RowAxisNearEdge(grid.RowAt(rowStart))
-                        : GetGridLineY(grid, blockLine));
-            }
+                        : GetGridLineY(grid, blockLine);
 
-            for (var line = lineStart; line <= lineEnd; line++)
-            {
-                if (model.HorizontalLineWidth[line] <= 0) continue;
+                // Inline-axis lines first, block-axis lines second - see InlineLineOwnsJoint's own remarks
+                // for why that order is half of what settles each joint square.
+                for (var line = 0; line <= grid.ColumnCount; line++)
+                {
+                    if (model.VerticalLineWidth[line] <= 0) continue;
+                    var colAxisCenter = GetGridLineX(grid, line);
+                    if (colAxisCenter is null) continue;
 
-                var jointRow = JointRow(grid, line);
+                    var jointColumn = JointColumn(grid, line);
 
-                EmitBlockAxisRuns(
-                    segments, grid, line, GetGridLineY(grid, line),
-                    column => model.Horizontal(line, column),
-                    inlineLine => model.Vertical(jointRow, inlineLine));
+                    EmitInlineAxisRuns(
+                        segments, grid, line, colAxisCenter.Value, rowStart, rowEnd - rowStart,
+                        row => model.Vertical(row, line),
+                        blockLine => BodyJointBorderAt(blockLine, jointColumn),
+                        blockLine => LinePosition(blockLine));
+                }
+
+                for (var line = Math.Max(lineStart, rowStart); line <= Math.Min(lineEnd, rowEnd); line++)
+                {
+                    if (model.HorizontalLineWidth[line] <= 0) continue;
+
+                    var jointRow = JointRow(grid, line);
+
+                    EmitBlockAxisRuns(
+                        segments, grid, line, LinePosition(line),
+                        column => model.Horizontal(line, column),
+                        inlineLine => model.Vertical(jointRow, inlineLine));
+                }
+
+                _gridLineSource = null;
             }
 
             _tableBox.CollapsedBorderSegments = segments;
         }
+
+        /// <summary>
+        /// The rows whose cells say where the column lines are, and the geometry to read them from when it is not that of the cells now;
+        /// null for the first row that has a cell there.
+        /// </summary>
+        private (int First, int End, BoxGeometrySnapshot? Snapshot)? _gridLineSource;
+
+        /// <summary>
+        /// The body rows by the column of a multi-column box they are in: a row beside the one before it, or above it, is in another column.
+        /// One run for a table that is in one column, or in none.
+        /// </summary>
+        private List<(int Start, int End)> RowRunsByColumn(TableGrid grid, int first, int end)
+        {
+            var runs = new List<(int Start, int End)>();
+            var start = first;
+
+            for (var row = first + 1; !_isVertical && row < end; row++)
+            {
+                if (grid.RowAt(row - 1) is not { } above || grid.RowAt(row) is not { } below || SharesColumn(above, below)) continue;
+
+                runs.Add((start, row));
+                start = row;
+            }
+
+            runs.Add((start, end));
+            return runs;
+        }
+
+        /// <summary>Whether two rows or groups of the table begin at the same place along the lines, as all in one column do.</summary>
+        private bool SharesColumn(CssBox one, CssBox other) => _isVertical || Math.Abs(one.Location.X - other.Location.X) < 1;
 
         /// <summary>
         /// Whether inline-axis grid line <paramref name="inlineLine"/> paints the whole <i>joint square</i>
@@ -1356,7 +1402,7 @@ namespace PeachBrackets.Html.Dom
             var blockPriority = CollapsedBorderResolver.StylePriority(blockBorder.Style);
             if (inlinePriority != blockPriority) return inlinePriority > blockPriority;
 
-            return blockLine == 0 && inlineLine != (IsLeftToRight() ? 0 : inlineLineCount);
+            return blockLine == 0 && inlineLine != (TieGoesToTheLowerColumn() ? 0 : inlineLineCount);
         }
 
         /// <summary>
@@ -1384,7 +1430,7 @@ namespace PeachBrackets.Html.Dom
         /// <c>direction</c> is rtl)" tiebreak's winner, the inline-axis twin of <see cref="JointRow"/>.
         /// </summary>
         private int JointColumn(TableGrid grid, int inlineLine) =>
-            Math.Clamp(IsLeftToRight() ? inlineLine - 1 : inlineLine, 0, Math.Max(grid.ColumnCount - 1, 0));
+            Math.Clamp(TieGoesToTheLowerColumn() ? inlineLine - 1 : inlineLine, 0, Math.Max(grid.ColumnCount - 1, 0));
 
         /// <summary>
         /// Emits every run of one block-axis (row) grid line, reaching outward over the joint square at
@@ -1470,8 +1516,9 @@ namespace PeachBrackets.Html.Dom
                     var colAxisEnd = GetGridLineX(grid, to);
                     if (colAxisStart is null || colAxisEnd is null) return;
 
-                    var runStart = colAxisStart.Value + BoundaryOffset(from, atRunStart: true);
-                    var runEnd = colAxisEnd.Value + BoundaryOffset(to, atRunStart: false);
+                    var (runStart, runEnd) = _columnsRunFromTheRight
+                        ? (colAxisEnd.Value - BoundaryOffset(to, atRunStart: false), colAxisStart.Value - BoundaryOffset(from, atRunStart: true))
+                        : (colAxisStart.Value + BoundaryOffset(from, atRunStart: true), colAxisEnd.Value + BoundaryOffset(to, atRunStart: false));
 
                     // Both ends cut back past each other - a column narrower than the two joint squares
                     // bracketing it, which between them already cover every point of it.
@@ -1497,8 +1544,8 @@ namespace PeachBrackets.Html.Dom
                 // How far this run's own end moves along the column axis from the inline-axis line it
                 // stops at: inward clear of a joint it has to cut out, outward over the whole square
                 // otherwise, and not at all when another run of this same block-axis line continues past
-                // the boundary and the two split the square between them. GetGridLineX is always given
-                // in increasing physical order, so no direction flip here.
+                // the boundary and the two split the square between them. Counted in the order of the
+                // columns; EmitPiece turns it around for columns that run from the right.
                 double BoundaryOffset(int line, bool atRunStart)
                 {
                     var half = inlineBorderAt(line).UsedWidth / 2;
@@ -1798,8 +1845,11 @@ namespace PeachBrackets.Html.Dom
                 // row topologically after the header" is the first row whose own far edge has fallen
                 // *below* (not risen above) the header's own far edge.
                 var adjacentRowIndex = isHeader
-                    ? _bodyRows.FindIndex(r => _rowAxisStartIsAtMax ? RowAxisFarEdge(r) <= proxyFar + 0.5 : RowAxisFarEdge(r) >= proxyFar - 0.5)
-                    : _bodyRows.FindLastIndex(r => _rowAxisStartIsAtMax ? RowAxisNearEdge(r) >= proxyNear - 0.5 : RowAxisNearEdge(r) <= proxyNear + 0.5);
+                    ? _bodyRows.FindIndex(r => SharesColumn(r, proxy) && (_rowAxisStartIsAtMax ? RowAxisFarEdge(r) <= proxyFar + 0.5 : RowAxisFarEdge(r) >= proxyFar - 0.5))
+                    : _bodyRows.FindLastIndex(r => SharesColumn(r, proxy) && (_rowAxisStartIsAtMax ? RowAxisNearEdge(r) >= proxyNear - 0.5 : RowAxisNearEdge(r) <= proxyNear + 0.5));
+
+                // The live cells are where the last copy of the group is, which may be another column of a multi-column box.
+                if (!_isVertical) _gridLineSource = (sourceStart, sourceStart + sourceCount, snapshot);
 
                 // Resolved before anything is emitted, not at the boundary's own turn below: the
                 // inline-axis loop's runs reach this same line, and the joint they compete for there has
@@ -1811,7 +1861,7 @@ namespace PeachBrackets.Html.Dom
                 var boundaryResolved = adjacentRowIndex >= 0
                     ? CollapsedBorderModel.ResolveRepeatedGroupBoundary(
                         grid, groupRow, groupRowGroup, HeaderRowCountInGrid + adjacentRowIndex,
-                        groupIsAbove: isHeader, IsLeftToRight(), _blockStartBorder, _blockEndBorder)
+                        groupIsAbove: isHeader, TieGoesToTheLowerColumn(), _blockStartBorder, _blockEndBorder)
                     : null;
 
                 CollapsedBorder BlockBorderAt(int line, int column) =>
@@ -1888,6 +1938,7 @@ namespace PeachBrackets.Html.Dom
                     }
                 }
 
+                _gridLineSource = null;
                 KeepOnThePageOf(proxy, segments, before);
                 for (var i = before; i < segments.Count; i++) segments[i] = segments[i] with { ShownBy = proxy };
             }
@@ -1992,13 +2043,30 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private double? GetGridLineX(TableGrid grid, int line)
         {
-            for (var r = 0; r < grid.RowCount; r++)
+            var (first, end, snapshot) = _gridLineSource ?? (0, grid.RowCount, null);
+
+            for (var r = first; r < end; r++)
             {
-                if (line < grid.ColumnCount && grid.CellAt(r, line) is { } right)
-                    return _isVertical ? right.Location.Y : right.Location.X;
-                if (line > 0 && grid.CellAt(r, line - 1) is { } left)
-                    return _isVertical ? left.ActualBottom : left.ActualRight;
+                // A cell that began in the column before this one is there, and says nothing about the lines here.
+                var rowLeft = _gridLineSource is not null && snapshot is null ? grid.RowAt(r)?.Location.X : null;
+                bool IsHere(CssBox cell) => rowLeft is not { } edge || cell.Location.X >= edge - 1;
+
+                if (line < grid.ColumnCount && grid.CellAt(r, line) is { } right && IsHere(right))
+                {
+                    if (snapshot is not null && snapshot.TryGetGeometry(right, out var shown)) return _columnsRunFromTheRight ? shown.ActualRight : shown.Location.X;
+                    return _isVertical ? right.Location.Y : _columnsRunFromTheRight ? right.ActualRight : right.Location.X;
+                }
+
+                if (line > 0 && grid.CellAt(r, line - 1) is { } left && IsHere(left))
+                {
+                    if (snapshot is not null && snapshot.TryGetGeometry(left, out var shown)) return _columnsRunFromTheRight ? shown.Location.X : shown.ActualRight;
+                    return _isVertical ? left.ActualBottom : _columnsRunFromTheRight ? left.Location.X : left.ActualRight;
+                }
             }
+
+            // Only the outer line of cells that all began in an earlier column has none here, and the rows end there.
+            if (_gridLineSource is { Snapshot: null } && first < end && grid.RowAt(first) is { } row && line == (_columnsRunFromTheRight ? grid.ColumnCount : 0))
+                return row.Location.X;
 
             return null;
         }
@@ -2475,8 +2543,12 @@ namespace PeachBrackets.Html.Dom
             _columnPlacementsColumnCount = columnCount;
         }
 
-        /// <summary>The table's own <c>direction</c> (not any cell's) - CSS 2.1 §17.6.2's position tiebreak reads this, not the writing direction of whatever happens to be adjacent.</summary>
-        private bool IsLeftToRight() => _tableBox.Direction.Value == DirectionMode.Ltr;
+        /// <summary>
+        /// Whether a tie between two columns goes to the one with the lower number (CSS 2.1 §17.6.2: the one further to the left, or to the right if the
+        /// table's own <c>direction</c> is rtl). Columns are numbered in the order of the cells, so that is the lower one in both directions. The columns of
+        /// a vertical table are not mirrored yet, and there the direction still turns the tie around.
+        /// </summary>
+        private bool TieGoesToTheLowerColumn() => !_isVertical || _tableBox.Direction.Value == DirectionMode.Ltr;
 
         /// <summary>
         /// Determines <see cref="_columnCount"/> alone - split out from column-width calculation so the
@@ -5751,7 +5823,7 @@ namespace PeachBrackets.Html.Dom
             {
                 var above = grid.RowAt(row);
                 var below = grid.RowAt(row + 1);
-                if (above is null || below is null) continue;
+                if (above is null || below is null || !SharesColumn(above, below)) continue;
 
                 var end = RowAxisFarEdge(above);
                 var start = RowAxisNearEdge(below);
@@ -7225,7 +7297,7 @@ namespace PeachBrackets.Html.Dom
         /// <param name="startX">where the columns begin, after the table's leading border and spacing</param>
         private double MirrorColumnAxis(double x, double width, double startX)
         {
-            if (_isVertical || _tableBox.Direction.Value != DirectionMode.Rtl) return x;
+            if (!_columnsRunFromTheRight) return x;
 
             var span = 0.0;
 
@@ -7521,7 +7593,7 @@ namespace PeachBrackets.Html.Dom
                 var cellColumnAxisEdge = _isVertical ? cell.ActualBottom : cell.ActualRight;
                 rowMaxRight = Math.Max(rowMaxRight, cellColumnAxisEdge);
                 // In an rtl table the cell sits mirrored, but the cursor runs along the columns from where they begin.
-                currentX = !_isVertical && _tableBox.Direction.Value == DirectionMode.Rtl
+                currentX = _columnsRunFromTheRight
                     ? logicalStartX + width + spacingAfterCell
                     : cellColumnAxisEdge + spacingAfterCell;
             }

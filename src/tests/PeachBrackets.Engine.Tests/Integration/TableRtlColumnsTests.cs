@@ -46,6 +46,34 @@ public class TableRtlColumnsTests
         Assert.True(LayoutHarness.FindById(root, "a")!.Location.X < LayoutHarness.FindById(root, "b")!.Location.X);
     }
 
+    // The lines of a table that runs from the right are those of the same table mirrored: every row line over the whole width, the outer
+    // ones included, and a border of one cell on its own side.
+    [Theory]
+    [InlineData("", "border-left: 3pt solid blue")]
+    [InlineData(" dir='rtl'", "border-right: 3pt solid blue")]
+    public async Task CollapsedBorders_AreOnTheirSidesOfTheMirroredCells(string direction, string outerSide)
+    {
+        var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+            "<style>table { border-collapse: collapse; width: 200pt } td { border: 1pt solid black; width: 50% }</style>"
+            + $"<table id='t'{direction}><tr><td style='{outerSide}'>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>"), pageHeight: 600);
+        var table = LayoutHarness.FindById(root, "t")!;
+        var (left, right) = (table.Location.X, table.ActualRight);
+        var lines = table.CollapsedBorderSegments!;
+
+        // Three row lines from edge to edge, but for the joint squares.
+        var rows = lines.Where(line => line.IsHorizontal && line.Rect.Width > 150).ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, line => Assert.True(line.Rect.X < left + 4 && line.Rect.X + line.Rect.Width > right - 4, $"{line.Rect.X}..{line.Rect.X + line.Rect.Width} in {left}..{right}"));
+
+        // Both outer lines and the one between the cells, and the wide one beside the first cell.
+        var across = lines.Where(line => !line.IsHorizontal && line.Rect.Height > 8).ToList();
+        Assert.Contains(across, line => line.Rect.X < left + 4);
+        Assert.Contains(across, line => line.Rect.X + line.Rect.Width > right - 4);
+        Assert.Contains(across, line => Math.Abs(line.Rect.X - (left + right) / 2) < 4);
+        var wide = Assert.Single(across, line => line.Width > 2);
+        Assert.Equal(direction.Length > 0, wide.Rect.X > (left + right) / 2);
+    }
+
     [Fact]
     public async Task ACollapsedBorderRtlTableWithSpansAndAHeader_LaysOut()
     {
