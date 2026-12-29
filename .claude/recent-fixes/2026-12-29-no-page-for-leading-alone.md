@@ -6,3 +6,6 @@ A document whose last line stood at the very foot of a page had an empty page af
 
 The leading below such a line reaches further, so a paragraph with a background had a strip across the top of the next page.
 `CssBox.OnlyLeadingReachesInto` leaves that part out. Padding and a border below the text are still on the next page, as something is painted there.
+
+Two things had leaned on the empty page. A forced break behind a paragraph with a relative offset went past it, so its number was skipped; `SlotItsTextEndsIn`
+now looks at where the offset put the text. The documents of `BandMembershipToleranceTests` had their second page from it and hold more text now.

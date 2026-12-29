@@ -196,9 +196,11 @@ namespace PeachBrackets.Engine.Tests.Integration
                              + container.SlotStartingAt(c.Key.Top)));
         }
 
+        // Enough text for a second page. With 600 words it all stood on the first one, and the page behind it was only there because the last line overhung
+        // the first (TextThatFillsTheLastPageTests).
         private static string Document(string template) =>
             LayoutHarness.Wrap(template.Replace(
-                "{F}", string.Join(" ", Enumerable.Range(0, 600).Select(i => $"w{i}"))));
+                "{F}", string.Join(" ", Enumerable.Range(0, 1600).Select(i => $"w{i}"))));
 
         private static List<CssRect> WordsIn(CssBox box) =>
             [.. LayoutHarness.Descendants(box).SelectMany(b => b.Words)];

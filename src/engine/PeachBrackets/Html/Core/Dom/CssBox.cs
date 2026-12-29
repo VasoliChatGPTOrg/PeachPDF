@@ -7547,10 +7547,14 @@ namespace PeachBrackets.Html.Dom
                 last = child;
             }
 
-            if (last.RelativeOffsetY != 0 || last.ActualPaddingBottom + last.ActualBorderBottomWidth > 0) return slot;
+            if (last.ActualPaddingBottom + last.ActualBorderBottomWidth > 0) return slot;
 
-            var textBottom = last.LineBoxes[^1].LineBottom;
-            return bottom - textBottom < last.ActualLineHeight ? container.SlotEndingAt(Math.Min(bottom, textBottom)) : slot;
+            // A relative offset has moved the lines already: the text is on the page it was moved to, and it was laid out on that of the place it left.
+            var drawnBottom = last.LineBoxes[^1].LineBottom;
+            var textBottom = drawnBottom - last.RelativeOffsetY;
+            return bottom - textBottom < last.ActualLineHeight
+                ? Math.Max(container.SlotEndingAt(Math.Min(bottom, textBottom)), last.RelativeOffsetY == 0 ? 0 : container.SlotEndingAt(drawnBottom))
+                : slot;
         }
 
         /// <summary>
@@ -7559,7 +7563,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal static bool OnlyLeadingReachesInto(CssBox box, int slot) =>
             box.PlacesItselfAsBlockBox && !box.WritingMode.Value.IsVertical()
-            && box.HtmlContainer!.SlotEndingAt(box.ActualBottom) == slot && SlotItsTextEndsIn(box, box.ActualBottom) < slot;
+            && box.HtmlContainer!.SlotEndingAt(box.ActualBottom) == slot && SlotItsTextEndsIn(box, box.StaticBottom) < slot;
 
         /// <summary>
         /// Steps <paramref name="child"/> past any slot on the wrong side for its directional forced break
