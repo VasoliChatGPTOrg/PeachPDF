@@ -294,6 +294,15 @@ namespace PeachBrackets.Html.Utils
         }
 
         /// <summary>
+        /// Whether a justified line may give or take room beside the codepoint though no space is there: the ideographs, kana, bopomofo and CJK symbols of Chinese and Japanese text
+        /// (css-text-3 section 6.4.5, block scripts). Hangul is not one of them, because Korean is set with spaces between its words and browsers stretch those.
+        /// </summary>
+        /// <param name="rune">the codepoint to check</param>
+        /// <returns>whether it is</returns>
+        public static bool ExpandsWhenJustified(Rune rune) => rune.Value is >= 0x2E80 and <= 0x312F or >= 0x3190 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
+            or >= 0xF900 and <= 0xFAFF or >= 0xFE30 and <= 0xFE4F or >= 0xFF01 and <= 0xFF60 or >= 0x1F200 and <= 0x1F2FF or >= 0x20000 and <= 0x3FFFF;
+
+        /// <summary>
         /// Whether a codepoint starts an emoji cluster that Unicode 17 permits to break ordinarily:
         /// an ideographic or emoji-base character, or a regional indicator paired into a flag grapheme.
         /// Callers still advance by an extended grapheme cluster so variation selectors, modifiers,

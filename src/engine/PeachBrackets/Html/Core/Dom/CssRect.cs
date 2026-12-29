@@ -506,12 +506,7 @@ namespace PeachBrackets.Html.Dom
             // next. The same "fits nowhere" exemption applies one size down — a word too tall for any column
             // overflows the one it is in rather than breaking to a fresh column for every column there is.
             if (container.CurrentFragmentainer is { HasOwnBand: true } columnBand)
-            {
-                return CrossesThePageFootButFitsAFreshPage(container, columnBand, Height, clonedTop, reservedEnd)
-                       || (MonolithicContent.FitsInBand(Height, clonedTop, reservedEnd,
-                               columnBand.FreshPageBandHeight ?? columnBand.BandHeight)
-                           && HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd, columnBand.Band));
-            }
+                return StraddlesColumn(container, columnBand, BottomWithinLine, Height, clonedTop, reservedEnd);
 
             // The band this word's own top falls in, asked of the fragmentainer the pass is actually
             // filling rather than merely of the page grid.
@@ -521,6 +516,12 @@ namespace PeachBrackets.Html.Dom
 
             return HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd, band);
         }
+
+        /// <summary>Whether something of a line that ends at <paramref name="bottom"/> crosses the foot of the column being filled and, <paramref name="depth"/> deep, would fit a fresh one.</summary>
+        internal static bool StraddlesColumn(HtmlContainerInt container, Fragmentation.FragmentainerContext columnBand, double bottom, double depth, double clonedTop, double reservedEnd) =>
+            CrossesThePageFootButFitsAFreshPage(container, columnBand, bottom, depth, clonedTop, reservedEnd)
+            || (MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd, columnBand.FreshPageBandHeight ?? columnBand.BandHeight)
+                && HtmlContainerInt.FallsPast(bottom + reservedEnd, columnBand.Band));
 
         /// <summary>
         /// The top that says which page this word is on. Where the word's line begins, not the word: a word taller than its line box (a heading set
@@ -567,14 +568,14 @@ namespace PeachBrackets.Html.Dom
             var depth = Bottom - lineTop;
 
             return container.CurrentFragmentainer is { HasOwnBand: true } columnBand
-                ? !CrossesThePageFootButFitsAFreshPage(container, columnBand, depth, clonedTop, reservedEnd)
+                ? !CrossesThePageFootButFitsAFreshPage(container, columnBand, BottomWithinLine, depth, clonedTop, reservedEnd)
                   && !MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd,
                       columnBand.FreshPageBandHeight ?? columnBand.BandHeight)
                 : MonolithicContent.FitsNoFragmentainer(depth, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container);
         }
 
         /// <summary>
-        /// Whether this word's bottom is past the foot of the page the column sits on while <paramref name="depth"/>
+        /// Whether <paramref name="bottom"/> is past the foot of the page the column sits on while <paramref name="depth"/>
         /// would fit a fresh page, which makes it a break rather than an overflow.
         /// </summary>
         /// <remarks>
@@ -584,8 +585,8 @@ namespace PeachBrackets.Html.Dom
         /// page's foot counts, so a short trial band inside the page still overflows rather than breaking for every
         /// attempt there is.
         /// </remarks>
-        private bool CrossesThePageFootButFitsAFreshPage(
-            HtmlContainerInt container, Fragmentation.FragmentainerContext columnBand, double depth,
+        private static bool CrossesThePageFootButFitsAFreshPage(
+            HtmlContainerInt container, Fragmentation.FragmentainerContext columnBand, double bottom, double depth,
             double clonedTop, double reservedEnd)
         {
             if (!container.HasRealPageGrid) return false;
@@ -593,7 +594,7 @@ namespace PeachBrackets.Html.Dom
             var pageSlot = columnBand.SlotIndex;
             var footReservation = container.TotalBandEndReservationFor(pageSlot);
 
-            return HtmlContainerInt.FallsPast(BottomWithinLine + reservedEnd + footReservation, container.BandOfSlot(pageSlot))
+            return HtmlContainerInt.FallsPast(bottom + reservedEnd + footReservation, container.BandOfSlot(pageSlot))
                    && MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd,
                        container.PageBandHeightOf(pageSlot) - footReservation);
         }

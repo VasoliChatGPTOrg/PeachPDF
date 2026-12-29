@@ -977,6 +977,9 @@ namespace PeachBrackets.Html
         /// </summary>
         internal bool HasCloneDecorations { get; private set; }
 
+        /// <summary>Whether the document has a <c>ruby</c> element with an annotation, so that text without any never looks for one beside it.</summary>
+        internal bool HasRuby { get; set; }
+
         /// <summary>
         /// Whether any box in the current document establishes a <c>@container</c> size query container
         /// (<c>container-type: size</c>/<c>inline-size</c>). Gates the container-query convergence loop

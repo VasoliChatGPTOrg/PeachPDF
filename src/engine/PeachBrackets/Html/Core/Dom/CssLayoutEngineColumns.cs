@@ -1421,6 +1421,11 @@ namespace PeachBrackets.Html.Dom
             return beyond;
         }
 
+        /// <summary>Whether the break inside the child <paramref name="link"/> names left nothing of it here: its flow resumes at its very first word.</summary>
+        private static bool MovesOnWhole(BlockBreakToken link) =>
+            link.ChildToken is InlineBreakToken { ResumeWordIndex: 0, CompletedLineCount: 0, Box: { } movedOn }
+            && link.ResumeChildIndex < link.Box.Boxes.Count && ReferenceEquals(link.Box.Boxes[link.ResumeChildIndex], movedOn);
+
         private static void AddBoxesBeyond(BreakToken? token, BoxesBeyondColumn beyond)
         {
             while (token is not null)
@@ -1429,7 +1434,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     case BlockBreakToken link:
                     {
-                        var from = link.IsBreakBefore ? link.ResumeChildIndex : link.ResumeChildIndex + 1;
+                        var from = link.IsBreakBefore || MovesOnWhole(link) ? link.ResumeChildIndex : link.ResumeChildIndex + 1;
 
                         // Only deferred floats are owed (every child was placed in this column): what follows the float in the source is here, not beyond.
                         if (!link.OwesOnlyDeferredFloats) beyond.AddFrom(link.Box.Boxes, from);
@@ -1448,11 +1453,11 @@ namespace PeachBrackets.Html.Dom
                             foreach (var floated in floats) beyond.Add(floated);
                         }
 
-                        // And the floats the flow has not reached: it stopped before them, so they still hold the measurement
-                        // pass's geometry (a float wider than the column puts that over this column), and the next column places them.
+                        // And the floats and atomic inline boxes the flow has not reached: it stopped before them, so they still hold the
+                        // measurement pass's geometry (which can lie over this column), and a later column places them.
                         if (link.ChildToken is InlineBreakToken stoppedFlow)
                         {
-                            AddFloatsAfter(stoppedFlow.Box, stoppedFlow.ResumeWordIndex, beyond);
+                            AddBoxesNotReached(stoppedFlow.Box, stoppedFlow.ResumeWordIndex, beyond);
                         }
 
                         token = link.ChildToken;
@@ -1492,13 +1497,14 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Adds the floats of <paramref name="flowBox"/>'s inline flow that come after its <paramref name="resumeOrdinal"/>th word.
+        /// Adds the floats of <paramref name="flowBox"/>'s inline flow that come after its <paramref name="resumeOrdinal"/>th word, and the
+        /// boxes with lines of their own from that place on.
         /// </summary>
         /// <remarks>
-        /// Ordinals count words only: a float has the ordinal of the word that follows it. One at the resume ordinal itself is not
+        /// Ordinals count words, and a box with lines of its own as one word: a float has the ordinal of the word that follows it. One at the resume ordinal itself is not
         /// added: the flow placed it, on the line it kept or on the one it discarded (<c>FloatsOfTheDiscardedLine</c>).
         /// </remarks>
-        private static void AddFloatsAfter(CssBox flowBox, int resumeOrdinal, BoxesBeyondColumn beyond)
+        private static void AddBoxesNotReached(CssBox flowBox, int resumeOrdinal, BoxesBeyondColumn beyond)
         {
             var ordinal = 0;
             Walk(flowBox);
@@ -1514,6 +1520,13 @@ namespace PeachBrackets.Html.Dom
                     }
 
                     if (child.IsExcludedFromFlow || child.IsBlock) continue;
+
+                    if (CssLayoutEngine.IsPlacedAsOneWord(child))
+                    {
+                        if (ordinal >= resumeOrdinal) beyond.Add(child);
+                        ordinal++;
+                        continue;
+                    }
 
                     ordinal += child.Words.Count;
                     Walk(child);
@@ -1611,7 +1624,7 @@ namespace PeachBrackets.Html.Dom
             var boundary = block.Box.Boxes[block.ResumeChildIndex];
             var index = children.IndexOf(boundary);
 
-            if (index >= 0) return block.IsBreakBefore ? index : index + 1;
+            if (index >= 0) return block.IsBreakBefore || MovesOnWhole(block) ? index : index + 1;
 
             // The boxes this engine filtered out - out-of-flow, display:none - are exactly the ones that
             // cannot be found here. Counting them as "everything" would measure children the fill never

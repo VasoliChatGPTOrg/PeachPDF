@@ -285,6 +285,9 @@ namespace PeachBrackets.Html.Paint
             // descendants of the decorating box, so a table that decorates itself is not left out.)
             if (fragment.Box is { HtmlTag.Name: "table" } table && table.HtmlContainer?.DocumentMode == DocumentMode.Quirks) return;
 
+            // A line runs on under the base of a ruby column, on the baseline the base shares with the text around it, and leaves the annotation alone.
+            if (fragment.Box.IsRubyColumn) return;
+
             // A replaced element that is not inline - an <svg> or <img> blockified as a flex or grid item - is no atomic inline, but it
             // has no inline content for the decoration to land on either, and its own rectangle is not a line of text (§2.4).
             // An inline one is atomic, and is left out of the line like any other atomic inline.

@@ -328,6 +328,9 @@ namespace PeachBrackets.Html.Parse
             // Before the first pass that reads a box's text (it would parse words nobody will see): what content-visibility: hidden skips is not generated.
             SkipHiddenContents(root);
 
+            // Before the words are made: the spaces around a base are those of the element's layout in the source, and end with it.
+            WrapRubyColumns(root);
+
             CorrectTextBoxes(root);
 
             WrapDetailsContents(root);
@@ -2222,6 +2225,7 @@ namespace PeachBrackets.Html.Parse
         private static void RunCorrectionPasses(CssBox owner)
         {
             SkipHiddenContents(owner);
+            WrapRubyColumns(owner);
             CorrectTextBoxes(owner);
             WrapDetailsContents(owner);
             CorrectReplacedElementBoxes(owner);

@@ -3730,6 +3730,44 @@
       }
     },
     {
+      "name": "ruby-align",
+      "comment": "css-ruby-1 section 4.3: how the shorter of a base and its annotation fills the ruby column (CssLayoutEngine.ApplyRubyAlignment).",
+      "inherited": true,
+      "cssom": {"converter": "Converters.RubyAlignConverter"},
+      "initialValue": "space-around",
+      "cssDataType": {
+        "type": "enum-keyword",
+        "enumType": "RubyAlignMode",
+        "keywordMap": "Map.RubyAlignModes",
+        "fallback": "RubyAlignMode.SpaceAround"
+      },
+      "html": {
+        "propertyPath": "RubyAlign",
+        "csharpDataType": "CssProperty<RubyAlignMode>",
+        "area": "TextArea",
+        "getterExpression": "{box}.RubyAlign.ToString()"
+      }
+    },
+    {
+      "name": "ruby-position",
+      "comment": "css-ruby-1 section 4.1, with the two keywords browsers read: the side of the line the annotation is on (CssLayoutEngine.ArrangeRubyColumn).",
+      "inherited": true,
+      "cssom": {"converter": "Converters.RubyPositionConverter"},
+      "initialValue": "over",
+      "cssDataType": {
+        "type": "enum-keyword",
+        "enumType": "RubyPositionMode",
+        "keywordMap": "Map.RubyPositionModes",
+        "fallback": "RubyPositionMode.Over"
+      },
+      "html": {
+        "propertyPath": "RubyPosition",
+        "csharpDataType": "CssProperty<RubyPositionMode>",
+        "area": "TextArea",
+        "getterExpression": "{box}.RubyPosition.ToString()"
+      }
+    },
+    {
       "name": "caption-side",
       "inherited": true,
       "cssom": {"converter": "Converters.CaptionSideConverter"},

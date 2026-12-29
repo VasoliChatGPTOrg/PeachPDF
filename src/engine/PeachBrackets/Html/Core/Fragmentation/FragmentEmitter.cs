@@ -3539,7 +3539,12 @@ namespace PeachBrackets.Html.Fragmentation
             // subtree for this layout generation. Width/intrinsic measurement can still touch the box
             // tree, and an unplaced decorated box has non-zero default border/padding bounds at (0, 0),
             // so ordinary geometric membership alone would manufacture a decoration-only fragment.
-            if (box.FragmentEmissionSuppressedForCurrentLayout) return null;
+            if (box.FragmentEmissionSuppressedForCurrentLayout)
+            {
+                // It may be on its way to a later page.
+                subtreePrunable = false;
+                return null;
+            }
 
             // A layout that is run again (per-page widths, footnotes, target counters) finds every block where the
             // layout before it put the block, and until this layout comes to it, that place says nothing about this
@@ -3661,6 +3666,9 @@ namespace PeachBrackets.Html.Fragmentation
             // in one place. Membership is the other half and cannot ride on it: the region test below is
             // asked of where the geometry *lands*, so it takes the displaced rectangle explicitly.
             var originY = isFixed ? 0 : slot.LocalOriginY - shift;
+
+            // An annotation is drawn where its base is, though it stands above the line and so above the page or column the line begins: only the question of where it lands is asked lower.
+            shift += CssLayoutEngine.RubyRiseOf(box);
 
             // A fixed box belongs to the page rather than to any captured instance inside it: it is
             // emitted in every fragmentainer at identical coordinates, so a column's own extent says
@@ -5701,14 +5709,15 @@ namespace PeachBrackets.Html.Fragmentation
 
             if (word.AwaitsTheNextFragmentainer || !TryGetWordRect(box, wordIndex, instance.Geometry, out var rect)) return false;
 
+            var shift = CssLayoutEngine.RubyRiseOf(box);
             if (word.Line is { } line && RectanglesOf(box, instance.Geometry).TryGetValue(line, out var lineRect))
             {
-                var lineTop = lineRect.Top + InkRiseAboveLineTop(box, line, lineRect, instance.Geometry);
+                var lineTop = lineRect.Top + shift + InkRiseAboveLineTop(box, line, lineRect, instance.Geometry);
 
-                return ClaimsLine(lineRect, AggregateLineRect(line, instance.Geometry, lineRect), slotIndex, region, false, lineTop);
+                return ClaimsLine(Displaced(lineRect, shift), Displaced(AggregateLineRect(line, instance.Geometry, lineRect), shift), slotIndex, region, false, lineTop);
             }
 
-            return ClaimsWord(rect, slotIndex, region, false, InkRiseAboveOwnLine(box, word));
+            return ClaimsWord(Displaced(rect, shift), slotIndex, region, false, InkRiseAboveOwnLine(box, word));
         }
 
         /// <summary>

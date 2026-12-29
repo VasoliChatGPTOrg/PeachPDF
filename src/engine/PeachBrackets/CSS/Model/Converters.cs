@@ -913,6 +913,10 @@ namespace PeachBrackets.Css
 
         public static readonly IValueConverter TableLayoutConverter = Toggle(Keywords.Fixed, Keywords.Auto);
         public static readonly IValueConverter EmptyCellsConverter = Toggle(Keywords.Show, Keywords.Hide);
+        public static readonly IValueConverter RubyAlignConverter = Map.RubyAlignModes.ToConverter();
+
+        public static readonly IValueConverter RubyPositionConverter = Map.RubyPositionModes.ToConverter();
+
         public static readonly IValueConverter CaptionSideConverter = Toggle(Keywords.Top, Keywords.Bottom);
         public static readonly IValueConverter BackfaceVisibilityConverter = Toggle(Keywords.Visible, Keywords.Hidden);
         public static readonly IValueConverter BorderCollapseConverter = Toggle(Keywords.Separate, Keywords.Collapse);

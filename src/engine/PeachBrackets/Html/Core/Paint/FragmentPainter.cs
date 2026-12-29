@@ -169,7 +169,7 @@ namespace PeachBrackets.Html.Paint
             var statsStarted = PaintStatistics.Start();
             var reach = MeasurePaintReach(g, fragmentainer.Root, pageClip);
             var reachMs = PaintStatistics.Enabled ? PaintStatistics.MillisecondsSince(statsStarted) : 0;
-            if (reach.Outline > 0 || reach.MarkerLeft > 0)
+            if (reach.Outline > 0 || reach.MarkerLeft > 0 || reach.RubyTop > 0)
             {
                 // The page's ordinary content clip starts at the content-area edge. An outline is
                 // explicitly allowed to paint outside the border box and therefore into the page
@@ -183,7 +183,7 @@ namespace PeachBrackets.Html.Paint
                 // ancestor/own overflow clips pushed below still constrain all of it normally.
                 pageClip = Rect.FromLTRB(
                     pageClip.Left - reach.Outline - reach.MarkerLeft,
-                    pageClip.Top - reach.Outline,
+                    pageClip.Top - Math.Max(reach.Outline, reach.RubyTop),
                     pageClip.Right + reach.Outline,
                     pageClip.Bottom + reach.Outline);
             }
@@ -211,11 +211,12 @@ namespace PeachBrackets.Html.Paint
         /// laid out on the left of its item (<c>CssBoxMarker.PerformLayoutImp</c> does not mirror it for
         /// <c>direction: rtl</c>), so nothing hangs past the right edge.
         /// </summary>
-        private readonly record struct PaintReach(double Outline, double MarkerLeft)
+        private readonly record struct PaintReach(double Outline, double MarkerLeft, double RubyTop = 0)
         {
             internal PaintReach Union(PaintReach other) => new(
                 Math.Max(Outline, other.Outline),
-                Math.Max(MarkerLeft, other.MarkerLeft));
+                Math.Max(MarkerLeft, other.MarkerLeft),
+                Math.Max(RubyTop, other.RubyTop));
         }
 
         private static PaintReach MeasurePaintReach(Canvas g, BoxFragment fragment, Rect pageClip)
@@ -234,6 +235,10 @@ namespace PeachBrackets.Html.Paint
                 // of points would let everything else that overhangs the margin on this page paint too.
                 reach = reach with { MarkerLeft = Math.Min(pageClip.Left, Math.Max(0, pageClip.Left - ink.Left)) };
             }
+
+            // The annotations of a page's first line stand over the text area, as the ones of any other line do over the line.
+            if (fragment.Box.IsRubyColumn && fragment.Children is [var rubyBase, var annotation] && rubyBase.PrimaryRect.Top >= pageClip.Top - 0.01)
+                reach = reach with { RubyTop = Math.Clamp(pageClip.Top - annotation.PrimaryRect.Top, 0, annotation.PrimaryRect.Height) };
 
             foreach (var child in fragment.Children)
                 reach = reach.Union(MeasurePaintReach(g, child, pageClip));

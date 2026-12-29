@@ -129,6 +129,7 @@ namespace PeachBrackets.Html
             input, select   { display: inline-block; line-height: normal }
             big             { font-size: 1.2em }
             small, sub, sup { font-size: .83em }
+            rt              { font-size: 50%; line-height: 1; text-align: center; text-indent: 0; white-space: nowrap; text-emphasis: none }
             sub             { vertical-align: sub }
             sup             { vertical-align: super }
             /* HTML Standard 4.9.1 "Tables": a real table element's own `width`/`height` are border-box,

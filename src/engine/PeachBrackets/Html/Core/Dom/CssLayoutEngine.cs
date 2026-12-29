@@ -34,7 +34,7 @@ namespace PeachBrackets.Html.Dom
     /// <summary>
     /// Helps on CSS Layout.
     /// </summary>
-    internal static class CssLayoutEngine
+    internal static partial class CssLayoutEngine
     {
         /// <summary>
         /// Slack, in layout units, a word (or a whole <c>nowrap</c> run) may overshoot the line's limit by
@@ -612,6 +612,7 @@ namespace PeachBrackets.Html.Dom
 
             blockBox.HangingFirstWidth = MeasureHangingFirst(g, blockBox);
 
+            seedLine.StartOrdinal = resume?.ResumeWordIndex ?? 0;
             CssLineBoxCoordinates coordinates = new()
             {
                 Line = seedLine,
@@ -623,6 +624,8 @@ namespace PeachBrackets.Html.Dom
                 MaxBottom = startY,
                 Fragmentainer = fragmenting ? context : null,
                 ResumeOrdinal = resume?.ResumeWordIndex ?? 0,
+                // Until a word says so itself: the line may begin with a box.
+                LineStartOrdinal = resume?.ResumeWordIndex ?? 0,
                 BalanceInset = balanceInset,
                 EmptyInlinesBeforeResume = lineBeforeResume?.EmptyInlines,
                 SuppressLeadingWrap = resume is not null,
@@ -700,6 +703,7 @@ namespace PeachBrackets.Html.Dom
                     word.AwaitsTheNextFragmentainer = true;
                 }
 
+                SetAsideAtomicLineUnitsOf(coordinates.Line);
                 AnchorSetAsideBoxes(coordinates);
                 FinalizeLineBoxes(g, blockBox, completedLines, blockFinished: false);
 
@@ -1427,6 +1431,21 @@ namespace PeachBrackets.Html.Dom
                 : words[index].HasSpaceBefore ? words[index].FirstLineStyle ?? words[index].OwnerBox
                 : inlineEvents.SeparatorBefore(index);
 
+            // How far along the column the words after one reach that the line may not end before; no further than a column holds.
+            double GluedRunLengthAfter(int index)
+            {
+                var length = 0d;
+                for (var next = index + 1; next < words.Count && length <= wrapLimit; next++)
+                {
+                    if (words[next].IsSpaces || words[next].IsLineBreak || HasOrdinaryWrapOpportunityBefore(words[next - 1], words[next])) break;
+
+                    var (open, close) = InlineSpacingAt(next);
+                    length += open + NaturalWordSize(g, words[next]).Width + close;
+                }
+
+                return length;
+            }
+
             for (var i = 0; i < words.Count; i++)
             {
                 currentWordIndex = i;
@@ -1498,7 +1517,7 @@ namespace PeachBrackets.Html.Dom
                 var (openSpacing, closeSpacing) = InlineSpacingAt(i);
                 var spaceBefore = BoxOfSpaceBefore(i) is { } spaceBox ? spaceBox.ActualWordSpacing + spaceBox.ActualLetterSpacing : 0;
                 var wordDoesNotFit = permitsOverflowWrap
-                    && inlineOffset + spaceBefore + openSpacing + naturalWidth + closeSpacing > effectiveWrapLimit + LineFitTolerance;
+                    && inlineOffset + spaceBefore + openSpacing + naturalWidth + closeSpacing + RubyOverhangAtLineEnd(word, frame) > effectiveWrapLimit + LineFitTolerance;
 
                 // hyphens:auto/manual: before giving up and wrapping the whole word, see if a cached
                 // candidate break point (from CssBox.ParseToWords - either an explicit soft hyphen or an
@@ -1589,8 +1608,12 @@ namespace PeachBrackets.Html.Dom
                 // guard FlowBox's own wrap check already applies. inlineOffset > 0 (a real word already
                 // placed in this column) avoids wrapping a column that is still empty - the same
                 // unavoidable-overflow fallback FlowBox's own first-word-of-a-line case gets.
+                // A word the line may end before takes with it the ones after it that the line may not end before, as in a horizontal line.
+                var gluedRunDoesNotFit = !wordDoesNotFit && permitsOverflowWrap && hasOrdinaryWrapBefore && !word.IsSpaces && inlineOffset > columnStartInset
+                    && GluedRunLengthAfter(i) is > 0d and var gluedRunLength
+                    && inlineOffset + spaceBefore + openSpacing + wordAdvance + gluedRunLength + closeSpacing > effectiveWrapLimit + LineFitTolerance;
                 var startedNewLine = inlineOffset > columnStartInset
-                    && ((hasOrdinaryWrapBefore && wordDoesNotFit)
+                    && ((hasOrdinaryWrapBefore && (wordDoesNotFit || gluedRunDoesNotFit))
                         || (!hasOrdinaryWrapBefore && wordDoesNotFit
                             && isGraphemeBoundary && AllowsOverflowWrapAtBoundary(previousWord, word))
                         || (!word.SuppressWrapBefore && wrapsWholeNoWrapRun));
@@ -1609,6 +1632,13 @@ namespace PeachBrackets.Html.Dom
                     wordAdvance = naturalWidth + word.ActualWordSpacing;
                     wordBlock = naturalHeight;
                     (openSpacing, closeSpacing) = InlineSpacingAt(i);
+                }
+
+                if (line.Words.TrueForAll(static w => w.IsLineBreak) && EndRubyOverhangAtLineStart(word, frame))
+                {
+                    (naturalWidth, naturalHeight) = NaturalWordSize(g, word);
+                    wordRectInline = naturalWidth;
+                    wordAdvance = naturalWidth + word.ActualWordSpacing;
                 }
 
                 // The boxes opening here begin on this column, after the space before them and the room their inline-start side takes.
@@ -2385,6 +2415,7 @@ namespace PeachBrackets.Html.Dom
             atomic.ClearRectangles();
             atomic.RelativeOffsetX = 0;
             atomic.RelativeOffsetY = 0;
+            if (atomic.IsRubyColumn) await LetRubyOverhang(g, atomic, vertical: true);
 
             var containingBlock = atomic.ContainingBlock;
             atomic.Location = new PaintPoint(
@@ -2411,6 +2442,11 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 await LayoutContentUnbroken(g, atomic);
+                if (atomic.IsRubyColumn)
+                {
+                    await EvenOutVerticalRubyColumn(g, atomic);
+                    ArrangeRubyColumn(atomic, line: null);
+                }
             }
 
             // The box's own lines left one rectangle each on it; its border box is the single rectangle registered on the parent's column.
@@ -2597,9 +2633,52 @@ namespace PeachBrackets.Html.Dom
                 ExtendInlineBlockRectanglesToLineHeight(lineBox);
                 ApplyVerticalAlignment(lineBox);
                 HeightenAtomicInlineRectangles(lineBox);
+                CoverAtomicLineUnits(lineBox);
                 ApplyInlineRelativeOffsets(blockBox, lineBox);
                 ComputeInlineSplitPieces(lineBox);
                 lineBox.AssignRectanglesToBoxes();
+            }
+        }
+
+        /// <summary>
+        /// Takes the boxes that stand on the line as a whole into the rectangles of the inline boxes around them, whose content they are: the words an inline box's rectangle is made
+        /// from are none of theirs, so a link around an inline-block had no background or underline there. The height stays that of the inline box's own content area (CSS 2.1 section 10.6.1).
+        /// </summary>
+        private static void CoverAtomicLineUnits(CssLineBox line)
+        {
+            if (line.BaselineY is not { } baseline) return;
+
+            List<CssBox>? units = null;
+            foreach (var box in line.Rectangles.Keys)
+            {
+                if (box.ParentBox is { IsInline: true } && IsAtomicLineUnit(line, box)) (units ??= []).Add(box);
+            }
+
+            if (units is null) return;
+
+            foreach (var unit in units)
+            {
+                var left = unit.Location.X - unit.ActualMarginLeft;
+                var right = unit.ActualRight + unit.ActualMarginRight;
+                for (var around = unit.ParentBox; around is { IsInline: true } && !ReferenceEquals(around, line.OwnerBox) && !DomUtils.IsAtomicInline(around); around = around.ParentBox)
+                {
+                    if (ReferenceEquals(around.FirstHostingLineBox, line)) left -= around.ActualBorderLeftWidth + around.ActualPaddingLeft;
+                    if (ReferenceEquals(around.LastHostingLineBox, line)) right += around.ActualBorderRightWidth + around.ActualPaddingRight;
+
+                    if (line.Rectangles.TryGetValue(around, out var own))
+                    {
+                        line.Rectangles[around] = Rect.FromLTRB(Math.Min(own.Left, left), own.Top, Math.Max(own.Right, right), own.Bottom);
+                    }
+                    else
+                    {
+                        var top = baseline - CumulativeRaiseOf(around, line.OwnerBox) - around.ActualFont.Ascent;
+                        line.Rectangles[around] = Rect.FromLTRB(left, top - around.ActualPaddingTop - around.ActualBorderTopWidth,
+                            right, top + around.ActualFont.Height + around.ActualPaddingBottom + around.ActualBorderBottomWidth);
+                    }
+
+                    left -= around.ActualMarginLeft;
+                    right += around.ActualMarginRight;
+                }
             }
         }
 
@@ -5792,7 +5871,8 @@ namespace PeachBrackets.Html.Dom
             }
 
             var borderLeft = coordinates.CurrentX - b.ActualPaddingLeft - b.ActualBorderLeftWidth;
-            var outerRight = borderLeft + outerContentWidth + b.ActualMarginRight + clonedTrailing;
+            // An annotation hangs over text of its line, never out of the line.
+            var outerRight = borderLeft + outerContentWidth + (b.IsRubyColumn ? 0 : b.ActualMarginRight) + clonedTrailing;
             var blockPermitsWrap = blockBox.WhiteSpacePermitsWrapping;
 
             if (blockPermitsWrap && IsAtLineStart(coordinates) && outerRight > actualLimitRight + 0.01
@@ -5879,6 +5959,13 @@ namespace PeachBrackets.Html.Dom
             // Reaching real placement is the authoritative point at which it becomes fragment-visible.
             b.AllowFragmentEmissionForCurrentLayout();
             b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !IsAtLineStart(coordinates);
+            if (b.IsRubyColumn && b.ActualMarginLeft < 0 && IsAtLineStart(coordinates))
+            {
+                // Nothing on this line is there to hang over.
+                coordinates.CurrentX -= b.ActualMarginLeft;
+                b.MarginLeft = MarginOf(0);
+            }
+
             await PrepareAtomicBlockContentChild(g, b, coordinates, resolvedInlineBlockWidth);
             b.ActualBottom = b.Location.Y;
             b.FirstHostingLineBox = coordinates.Line;
@@ -5903,6 +5990,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             await LayoutContentUnbroken(g, b);
+            if (b.IsRubyColumn) ArrangeRubyColumn(b, coordinates.Line);
 
             // A box whose own content is inlines-only just laid out line boxes of its own, and came back
             // out of that machinery carrying one rectangle per line - the shape an INLINE box needs, so
@@ -6177,22 +6265,21 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Takes a break before the line <paramref name="atomic"/> sits on when the box, now placed, crosses the foot of the page being
+        /// Takes a break before the line <paramref name="atomic"/> sits on when the box, now placed, crosses the foot of the page or column being
         /// filled and would fit a fresh one. Returns whether it did. Only for an inline-block or inline-table, which css-break-3 §4.1 names as
         /// boxes that may be treated as monolithic.
         /// </summary>
         /// <remarks>
         /// The break is at the start of the line, as for a word that straddles: a line box is unbreakable (css-break-3 §4.1), so the box
         /// goes with whatever else is on it. A box too deep for any fragmentainer is left to be sliced, since moving it would repeat the
-        /// question on every page; and the box's own words are marked as awaiting the next fragmentainer, as the discarded line's are,
-        /// because they are not on the line and would otherwise stay claimed by the page the break leaves.
+        /// question on every page.
         /// </remarks>
         private static bool BreaksBeforeAnAtomicInlineThatStraddles(
             CssBox blockBox, CssBox box, CssBox atomic, CssLineBoxCoordinates coordinates)
         {
             if (box.IsFixed || coordinates.Fragmentainer is null
                 || atomic.DerivedStyle.ActualDisplay is not (Keywords.InlineBlock or Keywords.InlineTable)
-                || blockBox.HtmlContainer is not { HasRealPageGrid: true, SuppressWordPageBreaks: false, CurrentFragmentainer: { HasOwnBand: false } } container)
+                || blockBox.HtmlContainer is not { HasRealPageGrid: true, SuppressWordPageBreaks: false, CurrentFragmentainer: { } filling } container)
             {
                 return false;
             }
@@ -6205,11 +6292,12 @@ namespace PeachBrackets.Html.Dom
 
             if (MonolithicContent.FitsNoFragmentainer(bottom - lineTop, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container)) return false;
 
-            if (!HtmlContainerInt.FallsPast(bottom + reservedEnd, container.BandBeingFilled(lineTop, container.BandStartingAt(lineTop)))) return false;
+            // Every column shares one page band, so in a column the question is that of its own band, as it is for a word.
+            if (!(filling.HasOwnBand
+                ? CssRect.StraddlesColumn(container, filling, bottom, bottom - lineTop, clonedTop, reservedEnd)
+                : HtmlContainerInt.FallsPast(bottom + reservedEnd, container.BandBeingFilled(lineTop, container.BandStartingAt(lineTop))))) return false;
 
             var resumeSlot = HtmlContainerInt.FallsPast(bottom + reservedEnd, container.BandOfSlot(slot)) ? slot + 1 : slot;
-
-            MarkAwaitingTheNextFragmentainer(atomic);
 
             coordinates.Break = new InlineBreakToken(
                 blockBox, resumeSlot, [], coordinates.LineStartOrdinal, CompletedLineCount: 0,
@@ -6219,11 +6307,19 @@ namespace PeachBrackets.Html.Dom
             return true;
         }
 
-        private static void MarkAwaitingTheNextFragmentainer(CssBox box)
+        /// <summary>
+        /// Leaves out of the fragmentainer being filled the boxes on the discarded <paramref name="line"/> that keep their content in lines of their own: their words are not among
+        /// the line's, and they were drawn both where the line was tried and where it went. Placing one again brings it back.
+        /// </summary>
+        internal static void SetAsideAtomicLineUnitsOf(CssLineBox line)
         {
-            foreach (var word in box.Words) word.AwaitsTheNextFragmentainer = true;
+            foreach (var box in line.Rectangles.Keys)
+            {
+                if (!IsAtomicLineUnit(line, box)) continue;
 
-            foreach (var child in box.Boxes) MarkAwaitingTheNextFragmentainer(child);
+                box.AwaitPlacement();
+                box.SuppressFragmentEmissionForCurrentLayout();
+            }
         }
 
         /// <summary>The nearest multi-column container at or above <paramref name="box"/>.</summary>
@@ -7987,6 +8083,7 @@ namespace PeachBrackets.Html.Dom
                 // Nor is a block that holds its words itself, generated content with `display: block`: its line begins at its own content edge.
                 var excludedFromLineSpacing = b.Position.Value is PositionMode.Absolute or PositionMode.Fixed || b.IsFloated
                                               || (ReferenceEquals(b, box) && b.IsGeneratedBlockOfText);
+                if (b.IsRubyColumn) await LetRubyOverhang(g, b, vertical: false);
                 var leftSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft;
                 var rightSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight;
 
@@ -8332,9 +8429,10 @@ namespace PeachBrackets.Html.Dom
                         // A word the line may end before takes with it the words after it that the line may not end before (css-text-3 section 5: a
                         // line breaks only at a soft wrap opportunity), so `中⦘`, where the ⦘ cannot start a line, wraps as a pair when the pair does
                         // not fit, rather than the ⦘ overflowing the line it was glued to.
+                        var rubyGluedAfter = wordIndex == b.Words.Count - 1 ? await RubyWidthGluedAfter(g, b, word) : 0d;
                         var gluedRunOverflows = !overflows && hasOrdinaryWrapBefore && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
                             && !word.IsSpaces && word.HungEndWidth == 0d && !IsAtLineStart(coordinates) && !word.SuppressWrapBefore
-                            && GluedRunWidthAfter(g, b, wordIndex) is > 0d and var gluedRunWidth
+                            && GluedRunWidthAfter(g, b, wordIndex) + rubyGluedAfter is > 0d and var gluedRunWidth
                             && coordinates.CurrentX + word.Width + gluedRunWidth + rightSpacing + clonedTrailing
                                 > actualLimitRight + LineFitTolerance;
                         var wrapping = (!word.SuppressWrapBefore
@@ -8492,10 +8590,10 @@ namespace PeachBrackets.Html.Dom
                                 coordinates.CurrentX += DomUtils.ClonedInlineStart(b, blockBox);
                             }
                         }
-                        else if (coordinates.Line.Words.Count == 0)
+                        else if (coordinates.Line.Words.Count == 0 && !LineHoldsOnlyAnAtomicInline(coordinates.Line))
                         {
                             // First word of the flow's opening line, which was created by the caller
-                            // rather than by a wrap.
+                            // rather than by a wrap. A line that begins with a box begins at the box: taken to the next page from the word after it, it left the box behind.
                             coordinates.LineStartOrdinal = wordOrdinal;
                             coordinates.Line.StartOrdinal = wordOrdinal;
 
@@ -8840,7 +8938,7 @@ namespace PeachBrackets.Html.Dom
                             g, b, coordinates.CurrentY);
 
                         var fitResult = await FitAtomicInlineOnLine(g, blockBox, box, b,
-                            resolvedInlineBlockWidth.Value, coordinates, lineSpacing, lineStartX,
+                            resolvedInlineBlockWidth.Value + await WordWidthGluedAfterRuby(g, b), coordinates, lineSpacing, lineStartX,
                             leftSpacing, clonedTrailing, clonesDecorations, isRtl);
 
                         if (fitResult == AtomicInlineLineFit.ClampedStop) return;
@@ -8994,10 +9092,9 @@ namespace PeachBrackets.Html.Dom
                 // where the box already reserved it: this only ever moves the cursor forward, and
                 // FinalizeFlowBoxExit has already put it exactly here for a box that went through the
                 // inline-flow path instead.
-                if (childDeclaredContentWidth is { } declaredContentWidth)
+                // Not for a box an earlier page or column holds: a line that began here after a few of them began past the edge of the sheet, and its first box was not printed.
+                if (childDeclaredContentWidth is { } declaredContentWidth && (childOpensHere || coordinates.PlacedSince(childStartOrdinal)))
                 {
-                    // A box that kept to its line advances the line by its declared width exactly: its content wider than that overflows the box
-                    // (css 2.1 section 10.3.9) and does not push what follows it along.
                     // A box that kept to its line and holds words advances the line by its declared width exactly: its content wider than that
                     // overflows the box (css 2.1 section 10.3.9) and does not push what follows it along.
                     coordinates.CurrentX = b.Words.Count > 0 && ReferenceEquals(lineBeforeChild, coordinates.Line)
@@ -9334,6 +9431,10 @@ namespace PeachBrackets.Html.Dom
         {
             if (word.SuppressWrapBefore || previous is null || previous.IsLineBreak)
                 return false;
+
+            // A ruby column of vertical text is a word of the line: its base says what may stand apart from it.
+            if (previous is CssRectAtomicInline before) previous = EdgeWordOfRubyBase(before.OwnerBox, last: true) ?? previous;
+            if (word is CssRectAtomicInline after) word = EdgeWordOfRubyBase(after.OwnerBox, last: false) ?? word;
 
             if (previous is not CssRectWord previousWord || word is not CssRectWord currentWord)
                 return true;
@@ -10529,6 +10630,12 @@ namespace PeachBrackets.Html.Dom
             // instead of re-centering/re-flushing it a second, spec-unsupported way (issue #1176).
             if (lineBox.OwnerBox.IsReplacedBlockWrapper) return;
 
+            if (lineBox.OwnerBox.ParentBox is { IsRubyColumn: true })
+            {
+                ApplyRubyAlignment(lineBox);
+                return;
+            }
+
             // text-align-all's initial/logical values, start/end (css-text-3 §6.1), resolve against the
             // owning box's own direction - the CSS-OM-visible value (box.TextAlignAll) stays exactly as
             // authored/defaulted; only this *used*-value resolution is direction-aware. ActualTextAlignAll
@@ -11042,6 +11149,12 @@ namespace PeachBrackets.Html.Dom
                 // towardStart itself is derived.
                 ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: finalFrame.InlineStartIsBottom,
                     clientTop, clientBottom);
+                return;
+            }
+
+            if (lineBox.OwnerBox.ParentBox is { IsRubyColumn: true })
+            {
+                ApplyVerticalRubyAlignment(lineBox, finalFrame, clientTop, clientBottom);
                 return;
             }
 
@@ -11827,6 +11940,8 @@ namespace PeachBrackets.Html.Dom
                 if (child.DerivedStyle.ActualDisplay == Keywords.None) continue;
                 if (child.Position.Value is PositionMode.Absolute or PositionMode.Fixed) continue;
                 if (child.Float.Value is not Floating.None) continue;
+                // A ruby column is on the line by its base, not by the annotation after it.
+                if (box.IsRubyColumn && i > 0) continue;
 
                 if (LastOwnLineBaselineOf(child) is { } nested) return nested;
             }
@@ -11954,9 +12069,8 @@ namespace PeachBrackets.Html.Dom
             // An inline-flex, inline-grid or inline-table box is such a unit even when none of its
             // items holds text (so it has no baseline to recognise it by): its in-flow items and
             // out-of-flow children are positioned against its Location and have to travel with it.
-            if (!ReferenceEquals(lineBox.OwnerBox, box)
-                && (box.DerivedStyle.ActualDisplay is Keywords.InlineFlex or Keywords.InlineGrid or Keywords.InlineTable
-                    || LastOwnLineBaselineOf(box) is not null))
+            // An inline box around such a unit is not one: the unit is a box of this line and is moved on its own turn.
+            if (IsAtomicLineUnit(lineBox, box))
             {
                 box.OffsetTop(delta);
 
@@ -12338,8 +12452,16 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool IsJustificationOpportunityBetween(LineItem previous, LineItem item)
         {
-            if (item.Word is not { } word) return item.Unit!.IsPrecededByWordSeparator || previous.Word is { } before && EndsWithBlockScriptLetter(before);
+            // A ruby column is text by its base.
+            if (item.Word is not { } word)
+            {
+                return item.Unit!.IsPrecededByWordSeparator || previous.Word is { } before && EndsWithBlockScriptLetter(before)
+                    || EdgeWordOfRubyBase(item.Unit, last: false) is { } first && StartsWithBlockScriptLetter(first)
+                    || EdgeWordOfRubyBase(previous.Unit, last: true) is { } end && EndsWithBlockScriptLetter(end);
+            }
+
             if (previous.Word is { } previousWord) return IsJustificationOpportunity(previousWord, word);
+            if (EdgeWordOfRubyBase(previous.Unit, last: true) is { } last && EndsWithBlockScriptLetter(last)) return true;
 
             return word.HasSpaceBefore || word is CssRectWord textWord && HasInterElementWhitespaceBefore(textWord) || StartsWithBlockScriptLetter(word);
         }
@@ -12408,13 +12530,13 @@ namespace PeachBrackets.Html.Dom
         private static bool EndsWithBlockScriptLetter(CssRect word) =>
             word.Text is { Length: > 0 } text
             && Rune.DecodeLastFromUtf16(text.AsSpan(), out var rune, out _) == OperationStatus.Done
-            && CommonUtils.IsAsianCharacter(rune);
+            && CommonUtils.ExpandsWhenJustified(rune);
 
         /// <summary>Whether <paramref name="word"/>'s first character belongs to a block script.</summary>
         private static bool StartsWithBlockScriptLetter(CssRect word) =>
             word.Text is { Length: > 0 } text
             && Rune.DecodeFromUtf16(text.AsSpan(), out var rune, out _) == OperationStatus.Done
-            && CommonUtils.IsAsianCharacter(rune);
+            && CommonUtils.ExpandsWhenJustified(rune);
 
         /// <summary>
         /// Whether <paramref name="box"/> is an atomic inline-level box that keeps its content in line boxes
@@ -12427,6 +12549,11 @@ namespace PeachBrackets.Html.Dom
             !ReferenceEquals(box, line.OwnerBox)
             && (box.DerivedStyle.ActualDisplay is Keywords.InlineFlex or Keywords.InlineGrid or Keywords.InlineTable
                 || (box.DerivedStyle.ActualDisplay == Keywords.InlineBlock && LastOwnLineBaselineOf(box) is not null));
+
+        /// <summary>Whether the flow <paramref name="box"/> is in counts it as one word: a box laid out with lines, rows or items of its own.</summary>
+        internal static bool IsPlacedAsOneWord(CssBox box) =>
+            box.DerivedStyle.ActualDisplay is Keywords.InlineFlex or Keywords.InlineGrid or Keywords.InlineTable
+            || (box.DerivedStyle.ActualDisplay == Keywords.InlineBlock && (HasBlockLevelDescendant(box) || LastOwnLineBaselineOf(box) is not null));
 
         private static bool HasAtomicLineUnit(CssLineBox line)
         {

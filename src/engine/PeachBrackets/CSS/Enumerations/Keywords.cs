@@ -533,6 +533,7 @@
         public const string Clip = "clip";
         public const string Ellipsis = "ellipsis";
         public const string FromFont = "from-font";
+        public const string Over = "over";
         public const string Under = "under";
         public const string Smooth = "smooth";
         public const string HighQuality = "high-quality";

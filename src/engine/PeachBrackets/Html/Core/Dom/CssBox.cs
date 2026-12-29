@@ -756,6 +756,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         /// <summary>The anonymous block around everything in a <c>details</c> element but its first <c>summary</c>: the box the HTML Standard calls the details content slot (<c>::details-content</c>), whose contents are not rendered while the element is closed.</summary>
         internal bool IsDetailsContent { get => _rare is null ? default(bool) : _rare.IsDetailsContent; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsDetailsContent = value; } }
+        /// <summary>The anonymous box of a base of a <c>ruby</c> element, its first child, and the annotation over it, its second (<c>DomParser.WrapRubyColumns</c>).</summary>
+        internal bool IsRubyColumn { get => _rare is null ? default(bool) : _rare.IsRubyColumn; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsRubyColumn = value; } }
         internal bool IsInlineRunWrapper { get => _rare is null ? default(bool) : _rare.IsInlineRunWrapper; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsInlineRunWrapper = value; } }
         /// <summary>A table cell that a <see cref="CssSpacingBox"/> stands in for in each later row it spans, so the fragment walk reaches it more than once.</summary>
         internal bool IsRowSpanningCell { get => _rare is null ? default(bool) : _rare.IsRowSpanningCell; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsRowSpanningCell = value; } }
@@ -3463,6 +3465,7 @@ namespace PeachBrackets.Html.Dom
             for (var i = LineBoxes.Count - 1; i >= first; i--)
             {
                 var line = LineBoxes[i];
+                CssLayoutEngine.SetAsideAtomicLineUnitsOf(line);
 
                 foreach (var hosted in line.Rectangles.Keys)
                 {

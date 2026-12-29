@@ -65,6 +65,7 @@ namespace PeachBrackets.Html.Dom
         internal bool IsTableGridDecorationBox;
         internal bool IsInlineRunWrapper;
         internal bool IsDetailsContent;
+        internal bool IsRubyColumn;
         internal bool IsRowSpanningCell;
         internal bool IsReplacedBlockWrapper;
         internal bool IsInlineBoxSplitByBlock;

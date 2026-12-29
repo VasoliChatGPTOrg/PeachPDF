@@ -150,7 +150,8 @@ namespace PeachBrackets.Html.Fragments
             {
                 if (excluded is not null && excluded.Contains(childBox)) continue;
 
-                CaptureBox(childBox, excluded);
+                // A box on a line that goes to the next column is still where this one had it.
+                if (!childBox.FragmentEmissionSuppressedForCurrentLayout) CaptureBox(childBox, excluded);
             }
         }
 

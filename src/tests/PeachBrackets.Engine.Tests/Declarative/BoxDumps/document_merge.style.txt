@@ -1,5 +1,5 @@
 ## page 1
-full-sha256: 0CEE76919E67236CDBA1D6F4EC0FB550
+full-sha256: 4BC30BBC66781BB0185DAD0582C515A6
 CssBox -
  column-rule-color: black
  outline-color: black
@@ -166,7 +166,7 @@ CssBox -
     display: inline
     outline-color: black
 ## page 2
-full-sha256: 817FEEC91D21F3D3365BF5EF6F1A3C10
+full-sha256: B98D0A349C83C53F1A035753B0B3E05B
 CssBox -
  column-rule-color: black
  outline-color: black
@@ -405,7 +405,7 @@ CssBox -
     display: inline
     outline-color: black
 ## page 3
-full-sha256: 0CEE76919E67236CDBA1D6F4EC0FB550
+full-sha256: 4BC30BBC66781BB0185DAD0582C515A6
 CssBox -
  column-rule-color: black
  outline-color: black
@@ -572,7 +572,7 @@ CssBox -
     display: inline
     outline-color: black
 ## page 4
-full-sha256: 817FEEC91D21F3D3365BF5EF6F1A3C10
+full-sha256: B98D0A349C83C53F1A035753B0B3E05B
 CssBox -
  column-rule-color: black
  outline-color: black

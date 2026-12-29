@@ -648,6 +648,22 @@ namespace PeachBrackets.Css
                 {Keywords.Show, EmptyCellsMode.Show},
                 {Keywords.Hide, EmptyCellsMode.Hide}
             }.Freeze();
+        public static readonly KeywordMap<RubyAlignMode> RubyAlignModes =
+            new KeywordMap<RubyAlignMode>(StringComparer.OrdinalIgnoreCase)
+            {
+                {Keywords.SpaceAround, RubyAlignMode.SpaceAround},
+                {Keywords.SpaceBetween, RubyAlignMode.SpaceBetween},
+                {Keywords.Center, RubyAlignMode.Center},
+                {Keywords.Start, RubyAlignMode.Start}
+            }.Freeze();
+
+        public static readonly KeywordMap<RubyPositionMode> RubyPositionModes =
+            new KeywordMap<RubyPositionMode>(StringComparer.OrdinalIgnoreCase)
+            {
+                {Keywords.Over, RubyPositionMode.Over},
+                {Keywords.Under, RubyPositionMode.Under}
+            }.Freeze();
+
         public static readonly KeywordMap<CaptionSideMode> CaptionSideModes =
             new KeywordMap<CaptionSideMode>(StringComparer.OrdinalIgnoreCase)
             {
