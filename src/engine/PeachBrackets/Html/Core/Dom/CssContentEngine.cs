@@ -61,7 +61,48 @@ namespace PeachBrackets.Html.Dom
             }
 
             var quoteDepth = GetQuoteDepthAtStart(cssBox);
-            cssBox.Text = ResolveContentTokens(cssBox, tokens, ref quoteDepth);
+            var text = ResolveContentTokens(cssBox, tokens, ref quoteDepth);
+
+            if ((cssBox.IsBeforePseudoElement || cssBox.IsAfterPseudoElement)
+                && cssBox.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.InlineFlex or Keywords.Grid or Keywords.InlineGrid)
+            {
+                SetTextOfTheItem(cssBox, text);
+            }
+            else
+            {
+                cssBox.Text = text;
+            }
+        }
+
+        /// <summary>
+        /// Puts the text of generated content that is a flex or grid container into a box inside it: such a container lays out the boxes in it, and the text it
+        /// holds is one of them (css-flexbox-1 section 4, css-grid-1 section 6). Applied again, it changes the text of the same box.
+        /// </summary>
+        private static void SetTextOfTheItem(CssBox container, string text)
+        {
+            var item = TextIn(container);
+
+            if (item is null)
+            {
+                if (text.Length == 0) return;
+
+                item = new CssBox(container, null);
+                item.InheritStyle();
+            }
+
+            item.Text = text;
+            CssBidiParagraphResolver.ResolveParagraph(item);
+            item.ParseToWords();
+
+            static CssBox? TextIn(CssBox box)
+            {
+                foreach (var child in box.Boxes)
+                {
+                    if ((child.Text is not null ? child : TextIn(child)) is { } found) return found;
+                }
+
+                return null;
+            }
         }
 
         private static bool ContainsLeader(List<Token> tokens)

@@ -78,6 +78,9 @@ namespace PeachBrackets.Html.Paint
             // much "the content the line covers" as a descendant's are.
             content.CollectWords(fragment);
 
+            // Those of a generated block are the content the line covers as well: there is no box in it that would be collected for them.
+            if (collectSpans && fragment.Box.IsGeneratedBlockOfText) content.CollectSpansOfWords(fragment);
+
             if ((skip & (DecorationSkips.Spaces | DecorationSkips.LeadingSpaces | DecorationSkips.TrailingSpaces)) != 0)
                 content.RecordSpaceExclusions();
 
@@ -306,15 +309,7 @@ namespace PeachBrackets.Html.Paint
 
                 if (!contributesSpan) continue;
 
-                if (_spans.TryGetValue(lineBox, out var existing))
-                {
-                    _spans[lineBox] = Rect.Union(existing, lineFragment.Rect);
-                }
-                else
-                {
-                    _spans.Add(lineBox, lineFragment.Rect);
-                    _order.Add(lineBox);
-                }
+                AddSpan(lineBox, lineFragment.Rect);
             }
 
             CollectWords(fragment);
@@ -343,6 +338,27 @@ namespace PeachBrackets.Html.Paint
             {
                 var end = box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
                 if (end > 0) AddExclusion(line, new DecorationInterval(rect.Right - box.ActualBorderRightWidth - box.ActualPaddingRight, rect.Right + box.ActualMarginRight));
+            }
+        }
+
+        private void CollectSpansOfWords(BoxFragment fragment)
+        {
+            foreach (var word in fragment.Words)
+            {
+                if (word.Word is { IsLineBreak: false, Line: { } line }) AddSpan(line, word.Rect);
+            }
+        }
+
+        private void AddSpan(CssLineBox line, Rect rect)
+        {
+            if (_spans.TryGetValue(line, out var existing))
+            {
+                _spans[line] = Rect.Union(existing, rect);
+            }
+            else
+            {
+                _spans.Add(line, rect);
+                _order.Add(line);
             }
         }
 

@@ -124,7 +124,7 @@ namespace PeachBrackets.Html.Dom
         private static bool ParticipatesInParentParagraph(CssBox box) =>
             box.DerivedStyle.ActualDisplay is (Keywords.Inline or Keywords.Contents) && box is not CssBoxMarker && !MonolithicContent.IsReplaced(box);
 
-        private static void ResolveParagraph(CssBox paragraphRoot)
+        internal static void ResolveParagraph(CssBox paragraphRoot)
         {
             var text = new StringBuilder();
             var ranges = new List<(CssBox Box, int Start, int Length)>();

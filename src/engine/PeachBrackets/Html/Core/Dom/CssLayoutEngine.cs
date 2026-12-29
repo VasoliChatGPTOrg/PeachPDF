@@ -3732,7 +3732,7 @@ namespace PeachBrackets.Html.Dom
 
             var width = availableRight - box.ContainingBlock.ClientLeft - box.ActualMarginLeft - box.ActualMarginRight;
 
-            if (box.Words.Count > 0)
+            if (box.Words.Count > 0 && !box.IsGeneratedBlockOfText)
             {
                 // FullWidth carries each word's own trailing inter-word gap, which is right for
                 // every word but the last: nothing of this box follows it, so that gap is the space
@@ -4010,7 +4010,7 @@ namespace PeachBrackets.Html.Dom
                 height = Math.Max(height, box.HtmlContainer.FirstPageBandHeight ?? 0);
             }
 
-            if (box.Words.Count > 0)
+            if (box.Words.Count > 0 && !box.IsGeneratedBlockOfText)
             {
                 // A box that holds its words itself (the anonymous box around a flex item's loose text, once it is blockified) is at least as tall as its
                 // tallest word. Not the sum of them: words share a line, and the lines' own height is already in ActualBoxSizingHeight, so a sum took five
@@ -6958,7 +6958,7 @@ namespace PeachBrackets.Html.Dom
 
             // Content aligned within the box, or flowing right to left, is placed against the box's own edges, which the lines of its parent do not know. And in text of
             // both directions the box is one character of the paragraph around it (UAX#9 section 3.3.2), so its words are put in order among themselves.
-            if (child.Boxes.Count > 0 && (AlignsItsOwnLines(child) || child.PlaceholderLevel > 0 || HoldsRightToLeftText(child) || child.Boxes.Any(static b => b is CssBoxMath))) return true;
+            if ((child.Boxes.Count > 0 || child.IsGeneratedBlockOfText) && (AlignsItsOwnLines(child) || child.PlaceholderLevel > 0 || HoldsRightToLeftText(child) || child.Boxes.Any(static b => b is CssBoxMath))) return true;
 
             var available = PageAwareWidthBasis(child.ContainingBlock, blockTop);
 
@@ -6992,6 +6992,8 @@ namespace PeachBrackets.Html.Dom
         /// <summary>Whether the inline content of <paramref name="box"/>, down to the atomic inlines in it, has a character that is not of plain left-to-right text.</summary>
         private static bool HoldsRightToLeftText(CssBox box)
         {
+            if (box.IsGeneratedBlockOfText && box.BidiLevels is { } own && Array.Exists(own, static level => level != 0)) return true;
+
             foreach (var child in box.Boxes)
             {
                 if (child.BidiLevels is { } levels && Array.Exists(levels, static level => level != 0)) return true;
@@ -7900,7 +7902,10 @@ namespace PeachBrackets.Html.Dom
                 // untouched, which can make GetIntersectingInlineFloat's point-collision test wrongly
                 // conclude the float has already been passed, dropping the space the next sibling should
                 // reserve for it (CSS 2.1 §9.5.1 rule 6).
-                var excludedFromLineSpacing = b.Position.Value is PositionMode.Absolute or PositionMode.Fixed || b.IsFloated;
+                //
+                // Nor is a block that holds its words itself, generated content with `display: block`: its line begins at its own content edge.
+                var excludedFromLineSpacing = b.Position.Value is PositionMode.Absolute or PositionMode.Fixed || b.IsFloated
+                                              || (ReferenceEquals(b, box) && b.IsGeneratedBlockOfText);
                 var leftSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft;
                 var rightSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight;
 
@@ -8046,7 +8051,7 @@ namespace PeachBrackets.Html.Dom
                     continue;
                 }
 
-                if (b.Words.Count > 0)
+                if (b.Words.Count > 0 && !(laysOutAsAtomicBox && b.IsGeneratedBlockOfText))
                 {
                     var wrapNoWrapBox = false;
 
@@ -12347,7 +12352,9 @@ namespace PeachBrackets.Html.Dom
             if (line.Words.Count > 0)
             {
                 var lastWord = line.Words[^1];
-                end = lastWord.Right - lastWord.HungEndWidth + lastWord.OwnerBox.ActualBorderRightWidth + lastWord.OwnerBox.ActualPaddingRight;
+                // The edges of the box the word is in are on the line, unless the line is inside that box.
+                end = lastWord.Right - lastWord.HungEndWidth;
+                if (!ReferenceEquals(lastWord.OwnerBox, line.OwnerBox)) end += lastWord.OwnerBox.ActualBorderRightWidth + lastWord.OwnerBox.ActualPaddingRight;
             }
 
             foreach (var box in line.Rectangles.Keys)

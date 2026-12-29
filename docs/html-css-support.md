@@ -1540,7 +1540,7 @@ Any other at-rule inside a style rule is skipped.
 
 | Pseudo-element | Notes |
 |----------------|-------|
-| `::before` | Full support; use with the `content` property |
+| `::before` | Full support; use with the `content` property. One that is a box of its own (`display: block`, `inline-block`, `flex` or `grid`, a float, `position: absolute`) is sized, aligned and painted as an element with the same style; `display: table` is not |
 | `::after` | Full support; use with the `content` property |
 | `::marker` | Full support for every property the spec allows on markers — see below |
 | `::first-letter` | Full support — see below |

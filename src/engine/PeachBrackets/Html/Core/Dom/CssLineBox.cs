@@ -315,6 +315,10 @@ namespace PeachBrackets.Html.Dom
         /// <param name="b"></param>
         internal void UpdateRectangle(CssBox box, double x, double y, double r, double b)
         {
+            // Generated content that is a block holds its words itself. Its background and borders are those of its border box, as any block's are, and not
+            // of the text on each of its lines.
+            if (ReferenceEquals(box, OwnerBox) && box.IsGeneratedBlockOfText) return;
+
             var leftSpacing = box.ActualBorderLeftWidth + box.ActualPaddingLeft;
             var rightSpacing = box.ActualBorderRightWidth + box.ActualPaddingRight;
             var topSpacing = box.ActualBorderTopWidth + box.ActualPaddingTop;

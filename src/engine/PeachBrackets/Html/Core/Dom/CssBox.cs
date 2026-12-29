@@ -9710,6 +9710,13 @@ namespace PeachBrackets.Html.Dom
         /// <summary>A box with no element of its own, that is not a generated pseudo-element or a text run: what layout wraps content in, whether or not it holds any yet.</summary>
         internal bool IsAnonymousBox => HtmlTag is null && !IsPseudoElement && Text is null;
 
+        /// <summary>
+        /// Whether this is generated content that is a box of its own (a block, a float, an inline-block) and holds its text itself, where an element would have
+        /// a child for it. Its lines are inside it: its size, edges and background are those of any such box.
+        /// </summary>
+        internal bool IsGeneratedBlockOfText =>
+            (IsBeforePseudoElement || IsAfterPseudoElement) && Boxes.Count == 0 && Words.Count > 0 && !IsImage && DerivedStyle.ActualDisplay != Keywords.Inline;
+
         IReadOnlyList<ICssDomNode> ICssDomNode.Children => SelectorChildren;
 
         /// <summary>

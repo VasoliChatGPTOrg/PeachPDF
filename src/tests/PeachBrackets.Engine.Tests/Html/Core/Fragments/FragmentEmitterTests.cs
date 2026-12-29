@@ -546,9 +546,10 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Fragments
         [Fact]
         public async Task BoxOwningItsOwnLines_IsNotTreatedAsAnInlineSlice()
         {
-            // A box that lays out its own line boxes gets one rectangle per line - stacked down the block axis,
-            // not slices along the inline one. Concatenating their widths would describe a box that does not
-            // exist and resolve a gradient or corner radii against it.
+            // A box that lays out its own line boxes is not sliced along the inline axis. Concatenating the widths of
+            // its lines would describe a box that does not exist and resolve a gradient or corner radii against it.
+            // It once had a rectangle for each line here; it is a block, so what it paints is its border box
+            // (CSS 2.1 section 8.1), once.
             //
             // Only a box that owns its lines qualifies. A `display: inline-block` generated-content box does
             // NOT: PeachPDF flows its text into the parent block's own line boxes, so it really is one inline
@@ -563,14 +564,14 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Fragments
                 .First(b => b.IsBeforePseudoElement);
 
             var lines = LinesOf(container.FragmentTree!, generated);
-            Assert.True(lines.Count > 1, $"fixture must produce several rectangles, got {lines.Count}");
+            Assert.True(generated.LineBoxes.Count > 1, $"fixture must wrap, got {generated.LineBoxes.Count}");
 
-            Assert.All(lines, line =>
-            {
-                Assert.Equal(line.Rect, line.Slice.UnbrokenStrip);
-                Assert.True(line.Slice.HasLeftEdge);
-                Assert.True(line.Slice.HasRightEdge);
-            });
+            var line = Assert.Single(lines);
+            Assert.Equal(100, line.Rect.Width, 0.01);
+            Assert.Equal(generated.Bounds.Height, line.Rect.Height, 0.01);
+            Assert.Equal(line.Rect, line.Slice.UnbrokenStrip);
+            Assert.True(line.Slice.HasLeftEdge);
+            Assert.True(line.Slice.HasRightEdge);
         }
 
         [Fact]
