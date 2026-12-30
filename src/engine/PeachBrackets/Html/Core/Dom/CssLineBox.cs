@@ -213,13 +213,6 @@ namespace PeachBrackets.Html.Dom
         internal Dictionary<CssBox, List<InlineSplitPiece>>? SplitPieces { get; set; }
 
         /// <summary>
-        /// The right margin edge of the furthest inline-block whose content flows into this line placed on it so far, or negative infinity when
-        /// there is none. A float placed after it cannot move it aside as it moves the line's words, so it has to know it is there. (One that
-        /// holds block-level content, an inline-flex, -grid or -table has a box of its own that the float scan finds instead.)
-        /// </summary>
-        public double AtomicInlineRight { get; set; } = double.NegativeInfinity;
-
-        /// <summary>
         /// Get the height of this box line (the max height of all the words)
         /// </summary>
         public double LineHeight
@@ -409,7 +402,8 @@ namespace PeachBrackets.Html.Dom
             // a line of its own (an absolutely positioned or flex-item <img>, which is blockified) is not,
             // and bubbling its word's rectangle into an inline-level parent — an inline-flex container —
             // gave that container a stray second rectangle at the image's position.
-            if (box.IsInline && box.ParentBox is { IsInline: true })
+            // Nor does the box these lines are in hand them on: an inline-block is on its parent's line as one box.
+            if (!ReferenceEquals(box, OwnerBox) && box.IsInline && box.ParentBox is { IsInline: true })
             {
                 UpdateRectangle(box.ParentBox, x, y, r, b);
             }

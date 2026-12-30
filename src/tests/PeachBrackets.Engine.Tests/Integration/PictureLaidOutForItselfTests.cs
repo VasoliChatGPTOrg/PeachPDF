@@ -21,7 +21,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData(Img, "float: left; margin: 10pt 8pt 4pt 6pt", 26, 30)]
         [InlineData(Svg, "float: left; margin: 10pt 8pt 4pt 6pt", 26, 30)]
         [InlineData(Img, "float: left; margin: 2pt 8pt 4pt 0; vertical-align: middle", 20, 22)]
-        [InlineData(Img, "float: left; margin: 10pt 8pt 4pt 6pt; border: 3pt solid; padding: 2pt", 31, 35)]
+        // The word is as tall as the picture with its border and padding, so it begins where they do (it was 5pt lower, and so was the drawing); its left edge is the picture's own.
+        [InlineData(Img, "float: left; margin: 10pt 8pt 4pt 6pt; border: 3pt solid; padding: 2pt", 31, 30)]
         [InlineData(Img, "float: right; margin: 10pt 0 4pt 6pt", 220, 30)]
         [InlineData(Img, "display: block; margin: 5pt 0", 20, 25)]
         [InlineData(Svg, "display: block; margin: 0", 20, 20)]

@@ -42,7 +42,7 @@ namespace PeachBrackets.Html.Dom
         /// passes, before the item's line boxes have been through
         /// <c>CssLayoutEngine.ApplyVerticalAlignment</c> and had a baseline resolved, so the stored value
         /// would be missing (or, on a re-laid-out box tree, left over from an earlier pass). The word is
-        /// positioned by the flow itself and is available either way.
+        /// positioned by the flow itself and is available either way. A line that begins with a box or a picture is asked for the baseline it was made around.
         /// </remarks>
         public static double? GetItemBaselineOffset(CssBox box)
         {
@@ -50,7 +50,7 @@ namespace PeachBrackets.Html.Dom
             if (lineBox == null) return null;
 
             var word = CssBox.FirstWordOccurence(lineBox.OwnerBox, lineBox);
-            if (word == null) return null;
+            if (word is null or { IsImage: true }) return lineBox.BaselineY - box.Location.Y;
 
             return (word.Top - box.Location.Y) + word.OwnerBox.ActualFont.Ascent;
         }

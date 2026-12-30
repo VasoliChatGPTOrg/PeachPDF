@@ -343,8 +343,6 @@ namespace PeachBrackets.Html.Parse
 
             CorrectInlineBoxesParent(root);
 
-            CorrectAbsolutelyPositionedInlineElements(root);
-
             CorrectBlockInsideInline(root);
 
             CorrectInlineBoxesParent(root);
@@ -439,7 +437,6 @@ namespace PeachBrackets.Html.Parse
                     CorrectReplacedElementBoxes(child);
                     CorrectLineBreaksBlocks(child);
                     CorrectInlineBoxesParent(child);
-                    CorrectAbsolutelyPositionedInlineElements(child);
                     CorrectBlockInsideInline(child);
                     CorrectInlineBoxesParent(child);
                     CollapseWhitespaceAcrossInlineBoundaries(child);
@@ -460,7 +457,6 @@ namespace PeachBrackets.Html.Parse
                     CorrectReplacedElementBoxes(child);
                     CorrectLineBreaksBlocks(child);
                     CorrectInlineBoxesParent(child);
-                    CorrectAbsolutelyPositionedInlineElements(child);
                     CorrectBlockInsideInline(child);
                     CorrectInlineBoxesParent(child);
                     CollapseWhitespaceAcrossInlineBoundaries(child);
@@ -2235,7 +2231,6 @@ namespace PeachBrackets.Html.Parse
             CorrectReplacedElementBoxes(owner);
             CorrectLineBreaksBlocks(owner);
             CorrectInlineBoxesParent(owner);
-            CorrectAbsolutelyPositionedInlineElements(owner);
             CorrectBlockInsideInline(owner);
             CorrectInlineBoxesParent(owner);
             CollapseWhitespaceAcrossInlineBoundaries(owner);
@@ -4436,9 +4431,17 @@ namespace PeachBrackets.Html.Parse
             for (int i = box.Boxes.Count - 1; i >= 0; i--)
             {
                 var childBox = box.Boxes[i];
-                if (childBox is CssBoxImage or CssBoxSvg && childBox.DerivedStyle.ActualDisplay == Keywords.Block
+                if (childBox is CssBoxImage or CssBoxSvg or CssBoxFrame or CssBoxCanvas or CssBoxFormField && childBox.DerivedStyle.ActualDisplay == Keywords.Block
                     && !IsFlexOrGridContainer(box))
                 {
+                    // One that is absolutely positioned leaves the flow, and the text it stands in goes on around its place: the box around it is the
+                    // positioned one (CSS 2.1 section 9.7), not a block of the flow that would end the line.
+                    if (childBox.IsAbsolutelyPositioned)
+                    {
+                        WrapPositionedReplacedElement(childBox);
+                        continue;
+                    }
+
                     // A float is out of the flow and goes among the text as any other float does (CSS 2.1 section 9.5). A block around it would end the line.
                     if (childBox.IsFloated && IsAmongInlineContent(childBox))
                     {
@@ -4457,6 +4460,39 @@ namespace PeachBrackets.Html.Parse
                     CorrectReplacedElementBoxes(childBox);
                 }
             }
+        }
+
+        /// <summary>
+        /// Puts an absolutely positioned replaced element, which this engine lays out as one word of a line, into a block that takes its place among the
+        /// positioned boxes: the block has the element's position, its offsets, its margins and its level in the stacking order, and the element fills it.
+        /// </summary>
+        private static void WrapPositionedReplacedElement(CssBox element)
+        {
+            var block = CssBox.CreateBlock(element.ParentBox!, null, element);
+            var none = block.MarginLeft;
+            block.IsReplacedBlockWrapper = true;
+            block.Position = element.Position;
+            block.Left = element.Left;
+            block.Top = element.Top;
+            block.Right = element.Right;
+            block.Bottom = element.Bottom;
+            block.MarginLeft = element.MarginLeft;
+            block.MarginTop = element.MarginTop;
+            block.MarginRight = element.MarginRight;
+            block.MarginBottom = element.MarginBottom;
+            block.ZIndex = element.ZIndex;
+            block.WasBlockLevelBeforeBlockification = element.WasBlockLevelBeforeBlockification;
+
+            element.MarginLeft = element.MarginTop = element.MarginRight = element.MarginBottom = none;
+            element.SetGeneratedPosition(CssProperty<PositionMode>.FromValue(Keywords.Static, PositionMode.Static));
+            element.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Inline, DisplayMode.Inline));
+
+            // It is not a piece of a line, so its own vertical-align (Tailwind's preflight gives every image `vertical-align: middle`) must not lift it off
+            // the top of the block that stands for it.
+            element.VerticalAlign = CssProperty<CssKeywordOrValue<VerticalAlignment, LengthOrCalc>>.FromValue(
+                Keywords.Baseline, new CssKeywordOrValue<VerticalAlignment, LengthOrCalc>(VerticalAlignment.Baseline, null));
+
+            element.ParentBox = block;
         }
 
         /// <summary>
@@ -5232,48 +5268,6 @@ namespace PeachBrackets.Html.Parse
             box.ParseToWords();
 
             return box.Text.Length == 0;
-        }
-
-        private static void CorrectAbsolutelyPositionedInlineElements(CssBox box)
-        {
-            // An inline <svg>/<math> is a replaced element like an <img>, and takes the same absolute wrapper below; it is only its descendants that
-            // the walk must not enter (see the end of this method).
-            if (box is { DerivedStyle.ActualDisplay: Keywords.Inline, Position.Value: PositionMode.Absolute })
-            {
-                var blockBox = new CssBox(box.ParentBox, null);
-                blockBox.Display = CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block);
-                blockBox.Position = CssProperty<PositionMode>.FromValue(Keywords.Absolute, PositionMode.Absolute);
-                blockBox.Left = box.Left;
-                blockBox.Top = box.Top;
-                blockBox.Bottom = box.Bottom;
-                blockBox.Right = box.Right;
-                blockBox.Width = box.Width;
-                blockBox.Height = box.Height;
-                blockBox.TextAlignAll = box.TextAlignAll;
-
-                box.SetGeneratedPosition(CssProperty<PositionMode>.FromValue(Keywords.Static, PositionMode.Static));
-
-                // An absolutely positioned box is blockified (CSS 2.1 section 9.7): the element is not a piece of a line, so its own vertical-align
-                // (Tailwind's preflight gives every image `vertical-align: middle`) must not lift it off the top of the wrapper that stands for it.
-                if (box is CssBoxImage)
-                {
-                    box.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block));
-                    box.VerticalAlign = CssProperty<CssKeywordOrValue<VerticalAlignment, LengthOrCalc>>.FromValue(
-                        Keywords.Baseline, new CssKeywordOrValue<VerticalAlignment, LengthOrCalc>(VerticalAlignment.Baseline, null));
-                }
-
-                box.ParentBox = blockBox;
-            }
-
-            // Inline <svg>/<math> are foreign content: their descendants are read directly by
-            // SvgTreeBuilder/MathTreeBuilder and are never laid out as HTML boxes, so HTML box-tree
-            // normalization must not descend into (and restructure) them. See CssBoxSvg / issue #159.
-            if (box is CssBoxSvg or CssBoxMath) return;
-
-            foreach (var childBox in box.Boxes.ToArray())
-            {
-                CorrectAbsolutelyPositionedInlineElements(childBox);
-            }
         }
 
         /// <summary>

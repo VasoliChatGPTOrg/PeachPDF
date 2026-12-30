@@ -102,9 +102,10 @@ public class FloatAfterAnInlineBlockTests
         var block = Find(root, "d")!;
         var span = Find(root, "b")!;
         var word = AllWords(span).First(w => w.Text?.Trim() == "bbb");
-        var line = block.LineBoxes.First(l => l.Rectangles.ContainsKey(span));
+        var line = Find(root, "ib")!.LineBoxes.Single();
 
-        Assert.Equal(word.Left, line.Rectangles[span].X, 0.5);
+        Assert.Equal(word.Left, span.Rectangles[line].X, 0.5);
+        Assert.Equal(block.LineBoxes[0].Rectangles[Find(root, "ib")!].Right, word.Right, 0.5);
         Assert.True(word.Left >= 60 * Px - 0.5, $"the text is at {word.Left / Px:0.#}px, beside the 60px float");
     }
 }

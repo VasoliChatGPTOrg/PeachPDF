@@ -144,7 +144,7 @@ namespace PeachBrackets.Html.Paint
                 else
                 {
                     DrawWordGlyphs(g, box, word, wordFragment.Rect, text, new Size(word.Width, word.Height), snapsThroughTranslation: SnapsThroughTranslation, logicalText: logicalText,
-                        precededBySeparator: word.PrecededByWordSeparator, separatorEdge: separatorEdge);
+                        precededBySeparator: word.DrawsASpaceBefore, separatorEdge: separatorEdge);
                 }
                 RememberPaintedWord(g, word, wordFragment.Rect);
             }

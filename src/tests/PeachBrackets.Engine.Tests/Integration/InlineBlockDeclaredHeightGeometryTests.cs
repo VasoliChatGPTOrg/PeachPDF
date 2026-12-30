@@ -344,7 +344,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             var naturalRect = PaintedRectOf(FindById(natural, "box")!);
             var grownRect = PaintedRectOf(FindById(grown, "box")!);
 
-            Assert.Equal(naturalRect.Bottom, grownRect.Bottom, 3);
+            // Below the baseline, that is: the line is made taller above it, for the whole of the box (CSS 2.1 section 10.8.1).
+            Assert.Equal(naturalRect.Bottom - BaselineOfTheLineIn(natural), grownRect.Bottom - BaselineOfTheLineIn(grown), 3);
             Assert.Equal(80.0, grownRect.Height, 3);
         }
 
@@ -371,7 +372,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             var naturalCenter = naturalRect.Top + naturalRect.Height / 2;
             var grownCenter = grownRect.Top + grownRect.Height / 2;
 
-            Assert.Equal(naturalCenter, grownCenter, 3);
+            // From the baseline: the taller box makes the line taller on both sides of it (CSS 2.1 section 10.8.1).
+            Assert.Equal(naturalCenter - BaselineOfTheLineIn(natural), grownCenter - BaselineOfTheLineIn(grown), 3);
             Assert.Equal(80.0, grownRect.Height, 3);
         }
 
@@ -471,6 +473,13 @@ namespace PeachBrackets.Engine.Tests.Integration
         /// which is where an inline box's real geometry lives. Asserting a single one also states that
         /// the box did not wrap, which every fixture here depends on.
         /// </summary>
+        /// <summary>The baseline of the line the text "Tall" is on, which the box stands beside.</summary>
+        private static double BaselineOfTheLineIn(CssBox root)
+        {
+            var word = FindById(root, "tall")!.Boxes.SelectMany(box => box.Words).First();
+            return word.Top + word.OwnerBox.ActualFont.Ascent;
+        }
+
         private static Rect PaintedRectOf(CssBox box) => Assert.Single(box.Rectangles).Value;
     }
 }

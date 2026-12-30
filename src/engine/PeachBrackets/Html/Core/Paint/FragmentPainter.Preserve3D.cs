@@ -164,7 +164,7 @@ namespace PeachBrackets.Html.Paint
 
         /// <summary>The perspective the context's root is viewed through: the one its parent gives it, or the identity.</summary>
         private Matrix4x4 RootPerspective(BoxFragment root) =>
-            root.Box.ParentBox is { ActualPerspective: > 0 } parent && _pageRoot is not null && FindFragment(_pageRoot, parent) is { } parentFragment
+            root.Box.ElementAround is { ActualPerspective: > 0 } parent && _pageRoot is not null && FindFragment(_pageRoot, parent) is { } parentFragment
                 ? PerspectiveOf(parentFragment)
                 : Matrix4x4.Identity;
 

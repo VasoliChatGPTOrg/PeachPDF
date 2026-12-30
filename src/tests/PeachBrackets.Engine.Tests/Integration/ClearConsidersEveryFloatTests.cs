@@ -78,7 +78,8 @@ public class ClearConsidersEveryFloatTests
         Assert.Equal(c.Location.Y + below, b.Location.Y, 1);
     }
 
-    // A float outside a box that is a formatting context of its own is not a float of that context (CSS 2.1 §9.4.1).
+    // A float outside a box that is a formatting context of its own is not a float of that context (CSS 2.1 §9.4.1): the box is where it is without the float. (An
+    // inline-block that has no text sits on the baseline of its line, and this one is not as tall as the line is above it.)
     [Theory]
     [InlineData("overflow:hidden")]
     [InlineData("display:flow-root")]
@@ -88,7 +89,11 @@ public class ClearConsidersEveryFloatTests
         var (c, b, _) = await LayoutAsync(
             $"<div id='c' style='width:300pt'>{Float}<div style='{style}'><div id='b' style='clear:left;height:7.5pt'></div></div></div>");
 
-        Assert.Equal(c.Location.Y, b.Location.Y, 1);
+        var (alone, without, _) = await LayoutAsync(
+            $"<div id='c' style='width:300pt'><div style='{style}'><div id='b' style='height:7.5pt'></div></div></div>");
+
+        Assert.Equal(without.Location.Y - alone.Location.Y, b.Location.Y - c.Location.Y, 1);
+        Assert.InRange(b.Location.Y - c.Location.Y, 0, 5);
     }
 
     // The floats before an ancestor are measured as they are laid out, not as they are drawn (CSS 2.1 §9.4.3).

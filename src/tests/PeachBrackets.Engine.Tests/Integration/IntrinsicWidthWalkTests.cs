@@ -601,10 +601,7 @@ namespace PeachBrackets.Engine.Tests.Integration
                 await FloatWidthAsync("<span style='float:left;width:50pt;padding:0 10pt'>Z</span>XY"), 3);
             // And it REPLACES the measured content rather than flooring it — a non-auto width IS the
             // used width (CSS 2.1 §10.3.5), so content wider than it overflows instead of widening the
-            // float. Asserted through an auto table column, which takes the walk's answer directly;
-            // a shrink-to-fit box's own used width would not show it, because
-            // CssLayoutEngine.GetLargestChildWidth separately maxes in every descendant's own width
-            // and the overflowing run wins there.
+            // float.
             Assert.Equal(
                 await ColumnStartAsync("<span style='float:left;width:10pt'>Z</span>"),
                 await ColumnStartAsync("<span style='float:left;width:10pt'>ZZZZZZZZ</span>"), 3);

@@ -2391,10 +2391,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             // item arrives here needing a genuine stretch up to the line's full cross size. Also asserts
             // the main-axis Height lock (the column-direction counterpart of the row test's Width-lock
             // assertion) survived the same raw-padding+border bug.
+            //
+            // `min-height: 0` lets the picture shrink to the container: its automatic minimum is the 172pt its ratio makes of the stretched width (css-flexbox-1
+            // sections 4.5 and 9.8.1), see FlexColumnReplacedMinimumTests.
             const string svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='48'%3E%3Crect width='96' height='48' fill='red'/%3E%3C/svg%3E";
             var html = Wrap($@"
                 <div style='display:flex; flex-direction:column; width:300pt; height:100pt;'>
-                    <img id='a' src=""{svg}"" style='box-sizing:border-box; padding:20pt; border:2pt solid black;' />
+                    <img id='a' src=""{svg}"" style='box-sizing:border-box; min-height:0; padding:20pt; border:2pt solid black;' />
                 </div>");
             var (root, _) = await BuildAndLayout(html);
             var a = FindById(root, "a")!;
@@ -3087,11 +3090,12 @@ namespace PeachBrackets.Engine.Tests.Integration
             // the row's items over-subscribe their container, and flex-shrink takes the difference
             // out of the item that can least afford it.
             //
-            // max-width forces the wrap, so the intrinsic per-line measurement is what sizes the
-            // item; flex-shrink:0 keeps the shrink pass from resizing it afterwards.
+            // The lines end at forced breaks here. The item had a max-width before, but one whose text wraps for want of room is as wide as that room, not
+            // as its widest line (css-flexbox-1 section 9.2.3 E: the base size is that of the unwrapped content; Chromium: exactly the max-width).
             var html = Wrap(@"
                 <div style='display:flex; width:200pt;'>
-                    <div id='item' style='flex-shrink:0; max-width:80pt;'>alpha bravo charlie delta echo foxtrot</div>
+                    <div id='item' style='flex-shrink:0;'>alpha bravo <br>charlie delta echo <br>foxtrot </div>
+                    <div id='held' style='flex-shrink:0; max-width:80pt;'>alpha bravo charlie delta echo foxtrot</div>
                 </div>");
 
             var (root, _) = await BuildAndLayout(html);
@@ -3104,7 +3108,9 @@ namespace PeachBrackets.Engine.Tests.Integration
                 .Max();
 
             Assert.True(LayoutHarness.Descendants(item).Sum(b => b.LineBoxes.Count) > 1,
-                "fixture must actually wrap, or it says nothing about a line's trailing space");
+                "fixture must have several lines, or it says nothing about a line's trailing space");
+            var held = FindById(root, "held")!;
+            Assert.Equal(80, held.ActualRight - held.Location.X, 0.1);
 
             // The item's box tracks what it draws, to within the deliberate 0.01 anti-rounding
             // epsilon added at the measurement site. Counting the hanging space instead leaves a

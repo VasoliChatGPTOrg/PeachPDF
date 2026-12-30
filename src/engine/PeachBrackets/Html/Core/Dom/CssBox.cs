@@ -1576,6 +1576,12 @@ namespace PeachBrackets.Html.Dom
         internal bool IsPrecededByWordSeparator { get; set; }
 
         /// <summary>
+        /// Whether this <c>inline-block</c> was laid out as a box with lines of its own, which stands on the line of its parent as one unit, and not with its words among those
+        /// of that line (<c>CssLayoutEngine.LaysOutAsAnAtomicBox</c>).
+        /// </summary>
+        internal bool IsLaidOutByItself { get; set; }
+
+        /// <summary>
         /// One resolved Unicode <c>Script</c> value (already run-resolved against surrounding text - see
         /// <see cref="Scripts"/> - never <c>Common</c>/<c>Inherited</c>) per character of
         /// <see cref="Text"/>, set alongside <see cref="BidiLevels"/> by the same
@@ -1867,7 +1873,7 @@ namespace PeachBrackets.Html.Dom
             if (Left.Value.IsKeyword && Right.Value.IsValue)
             {
                 var right = CssValueParser.ParseLength(Right.Value.Value!.Value, AbsoluteContainingBlockWidth(nearestPositionedAncestor), this);
-                var delta = inlineContainingBlock.Right - right - ActualRight;
+                var delta = inlineContainingBlock.Right - right - ActualMarginRight - ActualRight;
                 if (Math.Abs(delta) > 0.01) OffsetLeft(delta);
             }
 
@@ -8445,11 +8451,106 @@ namespace PeachBrackets.Html.Dom
                       ?? nearestPositionedAncestor.ActualBottom - nearestPositionedAncestor.Location.Y)
                    - nearestPositionedAncestor.ActualBorderBottomWidth;
 
-            var actualBottom = (area?.Bottom ?? ancestorPaddingBoxBottom) - bottom;
+            var actualBottom = (area?.Bottom ?? ancestorPaddingBoxBottom) - bottom - ActualMarginBottom;
 
             var delta = actualBottom - ActualBottom;
 
             OffsetTop(delta);
+        }
+
+        /// <summary>Moves an absolutely positioned box whose <c>left</c> is <c>auto</c> to where its <c>right</c> puts its right margin edge.</summary>
+        private void PlaceAbsoluteRightEdge()
+        {
+            var nearestPositionedAncestor = DomUtils.GetNearestPositionedAncestor(this);
+            var inlineContainingBlock = DomUtils.InlineContainingBlockOf(nearestPositionedAncestor);
+
+            var area = ReferenceEquals(nearestPositionedAncestor, ParentBox) ? GridContainingArea : null;
+            var right = CssValueParser.ParseLength(Right.Value.Value!.Value, area?.Width ?? AbsoluteContainingBlockWidth(nearestPositionedAncestor), this);
+            var actualRight = (area?.Right
+                               ?? inlineContainingBlock?.Right
+                               ?? nearestPositionedAncestor.ClientRight + nearestPositionedAncestor.ActualPaddingRight) - right - ActualMarginRight;
+
+            OffsetLeft(actualRight - ActualRight);
+        }
+
+        /// <summary>
+        /// Whether this is the block the parser put around an absolutely positioned <c>&lt;img&gt;</c> or inline <c>&lt;svg&gt;</c>: it has the element's
+        /// position, offsets and margins, and its size is the element's (<c>DomParser.WrapPositionedReplacedElement</c>).
+        /// </summary>
+        internal bool HoldsAPositionedReplacedElement => IsReplacedBlockWrapper && IsAbsolutelyPositioned && Boxes.Count == 1;
+
+        /// <summary>
+        /// Whether this is a replaced element that is sized as one word (<c>CssLayoutEngine.MeasureIntrinsicSize</c>), whose height is that of the border
+        /// box. Laid out by itself (a float, a flex or grid item), it has that word on a line of its own, which begins at the top of the border box.
+        /// </summary>
+        internal bool IsLaidOutAsItsOwnWord =>
+            this is CssBoxImage or CssBoxSvg or CssBoxFrame or CssBoxCanvas or CssBoxFormField || this is CssBoxObject && Words.Count > 0;
+
+        /// <summary>
+        /// The narrowest and the widest a replaced element with a percentage in its <c>width</c>, <c>min-width</c> or <c>max-width</c> asks a box to be that is
+        /// sized to its content (css-sizing-3 section 5.2), without its borders, padding and margins; null for one whose width does not depend on that box.
+        /// </summary>
+        internal (double MinContent, double MaxContent)? ContributionOfAPercentageSizedElement
+        {
+            get => _rare?.ContributionOfAPercentageSizedElement;
+            set
+            {
+                if (_rare is null && value is null) return;
+                (_rare ??= new BoxRareState()).ContributionOfAPercentageSizedElement = value;
+            }
+        }
+
+        /// <summary>
+        /// The box of the element this box's element is in: its parent box, less the block the parser put around a block-level or positioned replaced
+        /// element (<see cref="IsReplacedBlockWrapper"/>), which stands for the element and not for one around it.
+        /// </summary>
+        internal CssBox? ElementAround => ParentBox is { IsReplacedBlockWrapper: true } holder ? holder.ParentBox : ParentBox;
+
+        /// <summary>The size of the border box of the element this block holds (<see cref="HoldsAPositionedReplacedElement"/>), as it was last measured.</summary>
+        internal Size HeldReplacedElementSize
+        {
+            get
+            {
+                var held = Boxes[0];
+                var word = held.FirstWord;
+                return new Size(word.Width + held.ActualPaddingLeft + held.ActualPaddingRight + held.ActualBorderLeftWidth + held.ActualBorderRightWidth, word.Height);
+            }
+        }
+
+        /// <summary>Measures the element this block holds (<see cref="HoldsAPositionedReplacedElement"/>) and returns the width of its border box.</summary>
+        internal async ValueTask<double> MeasureHeldReplacedElementAsync(Canvas g)
+        {
+            await Boxes[0].MeasureWordsSize(g);
+            return HeldReplacedElementSize.Width;
+        }
+
+        /// <summary>
+        /// Gives a positioned image whose height refers to its containing block the size it has now that the height of that block is known; when it was laid
+        /// out, the block around it had only the content before it.
+        /// </summary>
+        private async ValueTask RefitHeldReplacedElementAsync(Canvas g)
+        {
+            if (!HoldsAPositionedReplacedElement) return;
+
+            var held = Boxes[0];
+            if (!CssValueParser.DependsOnPercentage(held.Height) && !CssValueParser.DependsOnPercentage(held.MaxHeight) && !CssValueParser.DependsOnPercentage(held.MinHeight)) return;
+
+            var before = Size;
+            var marginBefore = ActualMarginLeft;
+            var width = await MeasureHeldReplacedElementAsync(g);
+            var height = HeldReplacedElementSize.Height;
+            if (Math.Abs(before.Width - width) < 0.01 && Math.Abs(before.Height - height) < 0.01) return;
+
+            Size = new Size(width, height);
+            foreach (var line in LineBoxes)
+            {
+                line.Rectangles[held] = new Rect(Location.X, Location.Y, width, height);
+                held.Rectangles[line] = line.Rectangles[held];
+            }
+
+            if (Left.Value.IsKeyword && Right.Value.IsValue) PlaceAbsoluteRightEdge();
+            else if (Left.Value.IsValue) OffsetLeft(ActualMarginLeft - marginBefore);
+            if (Top.Value.IsKeyword && Bottom.Value.IsValue) PlaceAbsoluteBottomEdge(null);
         }
 
         /// <summary>
@@ -8936,7 +9037,7 @@ namespace PeachBrackets.Html.Dom
         /// across (left-to-right flow) and the previous in-flow sibling's margin edge down, or the parent's content top for the first. A box among inline
         /// content has its position on a line, which <see cref="InlineStaticPosition"/> carries.
         /// </summary>
-        private (double? Left, double? Top, double? RightEdge, double? BottomEdge)? StaticPositionIn(CssBox child)
+        internal (double? Left, double? Top, double? RightEdge, double? BottomEdge)? StaticPositionIn(CssBox child)
         {
             if (!ReferenceEquals(child.ParentBox, this)) return null;
 
@@ -9221,7 +9322,7 @@ namespace PeachBrackets.Html.Dom
             // because a box that never reaches here (its containing block is the page) still needs an answer.
             if (DomUtils.FormsAbsoluteContainingBlock(this) || IsRoot)
             {
-                ResolveAbsolutelyPositionedDescendantAutoBlockMargins();
+                await ResolveAbsolutelyPositionedDescendantAutoBlockMargins(g);
             }
 
             // avoid / avoid-page, but not avoid-column or avoid-region: this mover is a page-context
@@ -9377,18 +9478,7 @@ namespace PeachBrackets.Html.Dom
 
                 if (Left.Value.IsKeyword && Right.Value.IsValue)
                 {
-                    var nearestPositionedAncestor = DomUtils.GetNearestPositionedAncestor(this);
-                    var inlineContainingBlock = DomUtils.InlineContainingBlockOf(nearestPositionedAncestor);
-
-                    var rightArea = ReferenceEquals(nearestPositionedAncestor, ParentBox) ? GridContainingArea : null;
-                    var right = CssValueParser.ParseLength(Right.Value.Value!.Value, rightArea?.Width ?? AbsoluteContainingBlockWidth(nearestPositionedAncestor), this);
-                    var actualRight = (rightArea?.Right
-                                       ?? inlineContainingBlock?.Right
-                                       ?? nearestPositionedAncestor.ClientRight + nearestPositionedAncestor.ActualPaddingRight) - right;
-
-                    var delta = actualRight - ActualRight;
-
-                    OffsetLeft(delta);
+                    PlaceAbsoluteRightEdge();
                 }
 
                 // Symmetric vertical-axis counterpart to the right-edge fallback just above: `top` was
@@ -9497,19 +9587,21 @@ namespace PeachBrackets.Html.Dom
         /// Revises the auto block-axis margins of absolutely-positioned descendants whose containing block
         /// is this box, now that this box's content-driven height is final.
         /// </summary>
-        private void ResolveAbsolutelyPositionedDescendantAutoBlockMargins()
+        private async ValueTask ResolveAbsolutelyPositionedDescendantAutoBlockMargins(Canvas g)
         {
-            VisitStaticDescendants(this);
+            await VisitStaticDescendants(this);
+            return;
 
-            void VisitStaticDescendants(CssBox parent)
+            async ValueTask VisitStaticDescendants(CssBox parent)
             {
                 foreach (var child in parent.Boxes)
                 {
                     if (child.Position.Value == PositionMode.Absolute)
                     {
+                        await child.RefitHeldReplacedElementAsync(g);
                         child.RevisePercentageInsets(ActualHeight);
                         child.ResolvePositionedAutoBlockMargins(ActualHeight);
-                        child.ResolveAbsolutelyPositionedDescendantAutoBlockMargins();
+                        await child.ResolveAbsolutelyPositionedDescendantAutoBlockMargins(g);
 
                         // This is the box's final position, and it can be on a fragmentainer already emitted
                         // that its provisional one, from its own epilogue, did not reach (#1349).
@@ -9521,7 +9613,7 @@ namespace PeachBrackets.Html.Dom
                     // this containing-block walk.
                     if (!DomUtils.FormsAbsoluteContainingBlock(child))
                     {
-                        VisitStaticDescendants(child);
+                        await VisitStaticDescendants(child);
                     }
                 }
             }
@@ -10998,6 +11090,13 @@ namespace PeachBrackets.Html.Dom
             paddingSum += boxDecoration + tableSpacing;
             var descendantDecoration = inheritedDecoration + boxDecoration + tableSpacing;
 
+            // The indent of the box's first line is part of that line, whichever of its boxes begins it (css-text-3 section 8.1).
+            if (OwnsTheLinesItIsMeasuredIn(box) && IntrinsicTextIndentOf(box, isFirstLine: true) is not 0d and var indent)
+            {
+                maxSum += indent;
+                unbreakableRunWidth += indent;
+            }
+
             // A flex ROW's items sit side by side, so the row's intrinsic width is the SUM
             // of theirs, and each item's own content is measured in isolation. The flat walk below
             // cannot express either: it carries ONE running line total across the whole subtree, so a
@@ -11167,11 +11266,11 @@ namespace PeachBrackets.Html.Dom
                         // heading beside it.
                         widestLine = Math.Max(widestLine, maxSum - trailingSpace + paddingSum);
                         UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                        maxSum = marginSum;
+                        unbreakableRunWidth = IndentAfterAForcedBreakIn(box);
+                        maxSum = marginSum + unbreakableRunWidth;
                         paddingSum = descendantDecoration;
                         trailingSpace = 0;
                         atLineStart = true;
-                        unbreakableRunWidth = 0;
                         previousWord = null;
                         trailingRegionalIndicatorCount = 0;
                         trailingGraphemeContext = string.Empty;
@@ -11183,7 +11282,9 @@ namespace PeachBrackets.Html.Dom
                     // so the two agree. They did not: measurement claimed 2.6pt per line more than
                     // that same address block draws, over-subscribed the flex row it shares with the
                     // document heading, and wrapped the heading to get the space back.
-                    maxSum += word.FullWidth
+                    // An element sized by a percentage of the width being measured counts as it is without it.
+                    var contribution = word.IsImage || box.IsLaidOutAsItsOwnWord ? box.ContributionOfAPercentageSizedElement : null;
+                    maxSum += word.FullWidth + (contribution is { } sized ? sized.MaxContent - word.Width : 0)
                               + (word.HasSpaceBefore && !atLineStart ? word.OwnerBox.ActualWordSpacing : 0);
                     // CSS Text 3 §5.4: anywhere's emergency opportunities participate in min-content
                     // sizing, but only where white-space permits wrapping. Measure the widest indivisible
@@ -11198,13 +11299,13 @@ namespace PeachBrackets.Html.Dom
                             CssLayoutEngine.MeasureOverflowWrapMinWidth(g, anywhereWord)
                         : word is CssRectWord { HyphenationCandidates: not null } hyphenatedWord
                             ? word.OverflowWrapMinWidth ??= CssLayoutEngine.MeasureHyphenatedParts(g, hyphenatedWord).Widest
-                            : word.Width;
+                            : contribution?.MinContent ?? word.Width;
                     var previousAnywhereAffectsMinContent = previousWord is not null
                         && previousWord.OwnerBox.OverflowWrap.Value == PeachBrackets.Css.OverflowWrap.Anywhere
                         && previousWord.OwnerBox.WhiteSpacePermitsWrapping;
                     var isGraphemeBoundary = CssLayoutEngine.IsGraphemeBoundaryBefore(
                         previousWord, word, trailingRegionalIndicatorCount, trailingGraphemeContext);
-                    if ((anywhereAffectsMinContent || previousAnywhereAffectsMinContent)
+                    if (previousWord is not null && (anywhereAffectsMinContent || previousAnywhereAffectsMinContent)
                             && isGraphemeBoundary
                         || (CssLayoutEngine.HasOrdinaryWrapOpportunityBefore(
                             previousWord, word,
@@ -11427,13 +11528,14 @@ namespace PeachBrackets.Html.Dom
 
                         // The atomic box is itself an unbreakable unit on the line, so the run of words
                         // before it ends here rather than continuing through it - same treatment as the
-                        // float branch above.
+                        // float branch above. The indent of the line it begins stands before it.
+                        var indentBefore = atLineStart && previousWord is null ? unbreakableRunWidth : 0;
                         UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
                         unbreakableRunWidth = 0;
                         previousWord = null;
                         trailingRegionalIndicatorCount = 0;
                         trailingGraphemeContext = string.Empty;
-                        UpdateMinWidth(ref min, ref minDecoration, itemMin + itemMargins, paddingSum);
+                        UpdateMinWidth(ref min, ref minDecoration, indentBefore + itemMin + itemMargins, paddingSum);
 
                         // Unlike a float, this box is in-flow: the space before it is an ordinary
                         // inter-word gap already folded into maxSum by the preceding word, not a hanging
@@ -11623,6 +11725,25 @@ namespace PeachBrackets.Html.Dom
             }
 
             return false;
+        }
+
+        /// <summary>Whether <paramref name="box"/> holds the lines of its content itself, so that its <c>text-indent</c> applies to them.</summary>
+        private static bool OwnsTheLinesItIsMeasuredIn(CssBox box) =>
+            (!box.IsInline || DomUtils.IsAtomicInline(box)) && box.Boxes.Count > 0 && DomUtils.ContainsInlinesOnly(box);
+
+        /// <summary>
+        /// The <c>text-indent</c> of a line of <paramref name="box"/> as its intrinsic widths count it: a percentage is of a width that is being asked for, and is zero
+        /// (css-text-3 section 8.1).
+        /// </summary>
+        private static double IntrinsicTextIndentOf(CssBox box, bool isFirstLine) =>
+            box.TextIndent.Contains('%') ? 0d : CssLayoutEngine.GetLineTextIndent(box, isFirstLine, followsForcedBreak: !isFirstLine);
+
+        /// <summary>The indent of the line that begins after the forced break <paramref name="lineBreak"/>, of the box the line is in.</summary>
+        private static double IndentAfterAForcedBreakIn(CssBox lineBreak)
+        {
+            var owner = lineBreak;
+            while (owner is { IsInline: true, ParentBox: { } parent } && !DomUtils.IsAtomicInline(owner)) owner = parent;
+            return IntrinsicTextIndentOf(owner, isFirstLine: false);
         }
 
         private static void UpdateMinWidth(ref double min, ref double minDecoration,
@@ -11957,16 +12078,11 @@ namespace PeachBrackets.Html.Dom
                    !current.DerivedStyle.IsFlowRoot && !current.EstablishesMultiColumnContext && (current.ParentBox is null || !DomUtils.EstablishesIndependentFormattingContext(current)) &&
                    current.PhysicalBorderWidth(side) < 0.1 && current.PhysicalPadding(side) < 0.1)
             {
-                // A captioned table's grid decoration box (TableGridDecorationBox, issue #721) is a
-                // synthetic Boxes[0] with a margin that is always 0 and no children of its own - without
-                // this exclusion it would end the chain right there with a 0 fold, instead of reaching
-                // the table's real first-in-flow child (its caption) and that caption's own block-start
-                // margin.
                 // An outside ::marker is Boxes[0] of its list item but is not in the item's flow (CSS 2.1 §12.5.1,
                 // CSS Lists 3 §3.1: it sits beside the principal block box), so it must not stand in for the item's
                 // first child: otherwise it ends the chain here and a paragraph's top margin never collapses
                 // through the item (§8.3.1), leaving the marker a margin above its paragraph's first line.
-                var firstInFlowChild = current.Boxes.FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !b.IsTableGridDecorationBox && !IsOutsideMarker(b)
+                var firstInFlowChild = current.Boxes.FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(b)
                     && !IsBlockAroundAnOutOfFlowBox(b));
                 if (firstInFlowChild == null || firstInFlowChild.Clear.Value != ClearMode.None || firstInFlowChild == current) break;
 

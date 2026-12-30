@@ -6,7 +6,8 @@ using PeachPDF.Tests.TestSupport;
 namespace PeachPDF.Tests.Integration
 {
     /// <summary>
-    /// A replaced item of an overflowing column flex container floors at its natural height (CSS Flexbox 1 section 4.5), and the flexible rows of
+    /// A replaced item of an overflowing column flex container floors at the height its ratio gives its width, which for a stretched one is the width of
+    /// the container (CSS Flexbox 1 sections 4.5 and 9.8.1; the natural height was expected here first, Chromium has these), and the flexible rows of
     /// a grid with no definite height share by their flex fraction (CSS Grid 1 section 12.7.1), read back from the fills a saved PDF paints, in
     /// points. The box-by-box rules are asserted in <c>PeachBrackets.Engine.Tests</c>; these drive the same engine through a document.
     /// </summary>
@@ -46,11 +47,11 @@ namespace PeachPDF.Tests.Integration
         // ─── a replaced column item ─────────────────────────────────────────────────────────────
 
         [Fact]
-        public async Task AStretchedPictureStopsShrinkingAtItsNaturalHeight()
+        public async Task AStretchedPictureDoesNotShrinkBelowTheHeightOfItsWidth()
         {
             var fills = await FillsAsync(Column($"<img src=\"{Svg}\" style='STYLE'>", "", "60pt"));
 
-            Assert.True(CountWithHeight(fills, 36) == 3, Describe(fills));
+            Assert.True(CountWithHeight(fills, 100) == 3, Describe(fills));
             Assert.Equal(0, CountWithHeight(fills, 20));
         }
 
@@ -72,11 +73,11 @@ namespace PeachPDF.Tests.Integration
         }
 
         [Fact]
-        public async Task APaddedPictureFloorsAtItsOuterNaturalHeight()
+        public async Task APaddedPictureFloorsAtItsOuterHeight()
         {
             var fills = await FillsAsync(Column($"<img src=\"{Svg}\" style='STYLE'>", "padding:5pt", "60pt"));
 
-            Assert.True(CountWithHeight(fills, 46) == 3, Describe(fills));
+            Assert.True(CountWithHeight(fills, 105) == 3, Describe(fills));
         }
 
         [Fact]

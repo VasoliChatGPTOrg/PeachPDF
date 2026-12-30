@@ -1438,7 +1438,8 @@ namespace PeachBrackets.Html.Utils
                 return true;
             }
 
-            if (box.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.TableCell
+            // The box around the grid and the captions of a table is one too (CSS 2.1 section 17.4): the margins of a caption stay between it and the table's edge.
+            if (box.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.TableCell or Keywords.Table or Keywords.InlineTable
                 or Keywords.TableCaption or Keywords.Flex or Keywords.InlineFlex
                 or Keywords.Grid or Keywords.InlineGrid)
             {
@@ -1606,7 +1607,7 @@ namespace PeachBrackets.Html.Utils
             }
 
             var boxesVisited = 0;
-            var narrowest = FindNarrowestRightFloatBox(box, coordinates.CurrentY, coordinates.Line.ContentLeft, ref boxesVisited);
+            var narrowest = FindNarrowestRightFloatBox(box, coordinates.CurrentY, coordinates.Line.ContentLeft, coordinates.PlacesTheOwner, ref boxesVisited);
             container.RecordFloatScanBoxVisits(boxesVisited);
             return narrowest;
         }
@@ -1617,7 +1618,7 @@ namespace PeachBrackets.Html.Utils
         /// first hit - the wrap-limit query needs the binding constraint among every float:right box
         /// covering this row, not merely the first one the traversal order happens to reach.
         /// </summary>
-        private static CssBox? FindNarrowestRightFloatBox(CssBox reference, double top, double lineLeft, ref int boxesVisited)
+        private static CssBox? FindNarrowestRightFloatBox(CssBox reference, double top, double lineLeft, bool isPlaced, ref int boxesVisited)
         {
             CssBox? narrowest = null;
             var narrowestLeft = double.PositiveInfinity;
@@ -1637,10 +1638,11 @@ namespace PeachBrackets.Html.Utils
                 // FindIntersectingFloatBox is called from FloatBoxLeft/FloatBoxRight with a float
                 // itself as `reference`, and a float always establishes one — breaking at its
                 // starting level would stop it being positioned against its own siblings, which is
-                // the whole job. Same rule, different starting box.
+                // the whole job. Same rule, different starting box. A box that is itself being placed
+                // beside the floats (ExtentBesideFloats) is the same case here.
                 // A multi-column container that was narrowed to clear a float is a formatting context root that has
                 // already kept out of it (CssLayoutEngineColumns), so the float must not narrow the lines inside again.
-                if (EstablishesIndependentFormattingContext(reference) || reference.ColumnsBesideFloats is not null) break;
+                if (!(isPlaced && ReferenceEquals(reference, reader)) && (EstablishesIndependentFormattingContext(reference) || reference.ColumnsBesideFloats is not null)) break;
 
                 var currentBoxIdx = reference.ParentBox.IndexOfChild(reference);
 

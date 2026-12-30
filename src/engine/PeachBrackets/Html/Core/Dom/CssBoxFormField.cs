@@ -110,18 +110,20 @@ namespace PeachBrackets.Html.Dom
 
         internal override ValueTask MeasureWordsSize(Canvas g)
         {
-            if (_wordsSizeMeasured)
-                return ValueTask.CompletedTask;
+            if (!_wordsSizeMeasured)
+            {
+                MeasureWordSpacing(g);
+                _wordsSizeMeasured = true;
+            }
 
-            MeasureWordSpacing(g);
-            _wordsSizeMeasured = true;
+            // Asked each time, as for a picture: a flex or grid container states the width of its items after they were measured.
 
             var kind = FormFieldMapper.Classify(this).Kind;
             var (intrinsicWidth, intrinsicHeight) = kind is FormFieldKind.Checkbox or FormFieldKind.Radio
                 ? (13.0, 13.0)
                 : IsTextArea ? TextAreaSize(g) : (170.0, 20.0);
 
-            CssLayoutEngine.MeasureIntrinsicSize(_word, intrinsicWidth, intrinsicHeight);
+            CssLayoutEngine.MeasureIntrinsicSize(_word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio: false);
             return ValueTask.CompletedTask;
         }
     }

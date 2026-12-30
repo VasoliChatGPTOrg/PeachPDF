@@ -179,7 +179,7 @@ namespace PeachBrackets.Html.Paint
             if (changing.Count == 0)
             {
                 DrawWordGlyphs(g, box, word, rect, text, size, logicalText: logicalText,
-                    precededBySeparator: word.PrecededByWordSeparator, separatorEdge: separatorEdge);
+                    precededBySeparator: word.DrawsASpaceBefore, separatorEdge: separatorEdge);
             }
             else
             {
@@ -240,7 +240,7 @@ namespace PeachBrackets.Html.Paint
             try
             {
                 DrawWordGlyphs(g, box, word, rect, text, size, logicalText: logicalText,
-                    precededBySeparator: word.PrecededByWordSeparator, separatorEdge: separatorEdge, colorOverride: color, effectsStyle: effects);
+                    precededBySeparator: word.DrawsASpaceBefore, separatorEdge: separatorEdge, colorOverride: color, effectsStyle: effects);
             }
             finally
             {

@@ -16,6 +16,9 @@ namespace PeachBrackets.Html.Entities
 
         public required double MaxBottom { get; set; }
 
+        /// <summary>Whether the floats are asked for the place of the line's owner itself, not for a line in it: those beside a box that is a formatting context of its own count then.</summary>
+        public bool PlacesTheOwner { get; init; }
+
         /// <summary>
         /// The fragmentainer this flow is filling, or null when nothing may break — an unpaginated
         /// pass, or inline content inside monolithic content.

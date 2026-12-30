@@ -37,7 +37,7 @@ namespace PeachBrackets.Html.Dom
             if (!last) return BaselineAlignment.GetItemBaselineOffset(box);
 
             var line = FindLastLineBox(box);
-            if (line is null || line.Words.Count == 0) return null;
+            if (line is null || line.Words.Count == 0 || line.Words[^1].IsImage) return line?.BaselineY - box.Location.Y;
 
             var word = line.Words[^1];
             return word.Top - box.Location.Y + word.OwnerBox.ActualFont.Ascent;
@@ -45,6 +45,8 @@ namespace PeachBrackets.Html.Dom
 
         private static CssLineBox? FindLastLineBox(CssBox box)
         {
+            if (box.LineBoxes.Count > 0) return box.LineBoxes[^1];
+
             for (var i = box.Boxes.Count - 1; i >= 0; i--)
             {
                 var child = box.Boxes[i];
@@ -52,7 +54,7 @@ namespace PeachBrackets.Html.Dom
                 if (FindLastLineBox(child) is { } found) return found;
             }
 
-            return box.LineBoxes.Count > 0 ? box.LineBoxes[^1] : null;
+            return null;
         }
 
         /// <summary>

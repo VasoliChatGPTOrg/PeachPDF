@@ -153,6 +153,15 @@ namespace PeachBrackets.Html.Dom
         internal bool PrecededByWordSeparator { get; set; }
 
         /// <summary>
+        /// Whether this is the first word of an atomic inline-level box that has a space before it on its line. The word opens a line of its own, so nothing of
+        /// <see cref="PrecededByWordSeparator"/> is true of it, but the glyph of that space is drawn with it.
+        /// </summary>
+        internal bool FollowsASpaceBeforeItsBox { get; set; }
+
+        /// <summary>Whether the glyph of a space is drawn before this word.</summary>
+        internal bool DrawsASpaceBefore => PrecededByWordSeparator || FollowsASpaceBeforeItsBox;
+
+        /// <summary>
         /// The advance of the stop, comma, closing bracket or closing quote that <c>hanging-punctuation</c>
         /// (CSS Text 3 §8) hangs outside the end edge of the line this word ends, or 0 when nothing hangs.
         /// The character is still painted in place; line alignment and justification leave it out of the

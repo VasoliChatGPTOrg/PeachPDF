@@ -50,7 +50,7 @@ namespace PeachBrackets.Html.Paint
             var hasPerspective = false;
             var position = (X: fragment.WholeBoxRect.X, Y: fragment.WholeBoxRect.Y);
 
-            if (box.ParentBox is { ActualPerspective: > 0 } parent && _pageRoot is not null &&
+            if (box.ElementAround is { ActualPerspective: > 0 } parent && _pageRoot is not null &&
                 FindFragment(_pageRoot, parent) is { } parentFragment)
             {
                 // The vanishing point in the element's own coordinates (its border box's top-left is the local origin).

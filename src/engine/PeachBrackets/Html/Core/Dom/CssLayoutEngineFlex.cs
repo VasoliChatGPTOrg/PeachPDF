@@ -47,6 +47,9 @@ namespace PeachBrackets.Html.Dom
         // this XOR) rather than re-derived at each call site, so the two can't drift out of sync.
         private bool _effectiveMainStartIsAtMax;
 
+        /// <summary>The cross size a stretched item of a single-line container has from the start (CSS Flexbox 1 section 9.8.1), its margins included, or null when the container's is not known.</summary>
+        private double? _crossSizeOfStretchedItems;
+
         private CssLayoutEngineFlex(CssBox flexBox)
         {
             _flexBox = flexBox;
@@ -265,6 +268,8 @@ namespace PeachBrackets.Html.Dom
                 ? (hasDefiniteHeight ? _flexBox.ClientBottom - _flexBox.ClientTop : 0)
                 : widthIsThatOfContent ? 0 : _flexBox.ClientRight - _flexBox.ClientLeft;
 
+            _crossSizeOfStretchedItems = _isWrap || containerCrossSize <= 0 ? null : containerCrossSize;
+
             // Whether the main axis has indefinite size (auto height, with main landing on physical Y = no
             // grow/shrink). A main axis on physical X never is: GetBoxWidth above always resolves Width
             // definitely (explicit, or fill-available), for both horizontal-tb row and a vertical-writing-
@@ -337,9 +342,12 @@ namespace PeachBrackets.Html.Dom
                 // For column with indefinite main size, mainSize = sum of hypothetical sizes (no grow/shrink) + gaps
                 if (mainSizeIndefinite)
                 {
+                    // Nothing in it is stretched or shrunk, and the smallest height an item may have still counts: `flex: 1` starts from nothing.
+                    await ResolveColumnAutoMinimums(g, new FlexLine(items), 0, itemsFlex: false, overflows: false);
+
                     double mainGapCol = ParseMainGap(0);
                     int nc = items.Count;
-                    mainSize = items.Sum(i => i.HypotheticalMainSize + i.MarginBefore + i.MarginAfter)
+                    mainSize = items.Sum(i => Math.Max(i.FlexBaseSize, i.AutoMinMainSize) + i.MarginBefore + i.MarginAfter)
                         + (nc > 1 ? mainGapCol * (nc - 1) : 0);
 
                     // An auto-height column is as tall as its items - unless its `min-height` is taller (CSS Flexbox 1 section 9.2 step 3 clamps
@@ -381,7 +389,7 @@ namespace PeachBrackets.Html.Dom
                     foreach (var line in lines)
                         foreach (var item in line.Items)
                         {
-                            double final = ClampMainAxis(item.Box, item.HypotheticalMainSize, mainSize);
+                            double final = Math.Max(ClampMainAxis(item.Box, item.FlexBaseSize, mainSize), item.AutoMinMainSize);
                             item.FinalMainSize = final;
 
                             // Same reasoning as the ResolveFlexibleLengths branch below: a column-direction
@@ -578,7 +586,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private async ValueTask<FlexItem> MeasureFlexItem(Canvas g, CssBox box, double mainSize, bool mainSizeIndefinite)
         {
-            var item = await MeasureItem(g, box, mainSize, mainSizeIndefinite);
+            FlexItem item;
+            using (StateTheStretchedSizeOf(box))
+                item = await MeasureItem(g, box, mainSize, mainSizeIndefinite);
 
             // Resolve main-axis margins up front: 0 for "auto" until Phase 7 distributes
             // free space into it, otherwise the item's actual parsed margin.
@@ -589,6 +599,37 @@ namespace PeachBrackets.Html.Dom
             item.MeasuredMainSize = mainSize;
 
             return item;
+        }
+
+        /// <summary>
+        /// States the width (the height in a row) a picture is stretched to for as long as the result is not disposed of: what its aspect ratio makes of that size is
+        /// how tall (wide) it is, not its natural size (CSS Flexbox 1 sections 9.8.1 and 9.2.3 B). Does nothing for any other item.
+        /// </summary>
+        private StatedCrossSize StateTheStretchedSizeOf(CssBox box)
+        {
+            if (_crossSizeOfStretchedItems is not { } crossSize || !box.IsLaidOutAsItsOwnWord || !StretchesToItsLine(box)) return default;
+
+            var stated = new StatedCrossSize(box, _mainAxisIsPhysicalX);
+            var size = FormatLayoutUnits(Math.Max(0, crossSize - CrossMarginBefore(box) - CrossMarginAfter(box) - CrossBoxSizeIncluded(box)), box);
+            if (_mainAxisIsPhysicalX) box.Height = size;
+            else box.Width = size;
+
+            return stated;
+        }
+
+        /// <summary>Gives an item back the cross size its author wrote.</summary>
+        private readonly struct StatedCrossSize(CssBox box, bool isHeight) : IDisposable
+        {
+            private readonly CssBox? _box = box;
+            private readonly string? _authored = isHeight ? box.Height : box.Width;
+
+            public void Dispose()
+            {
+                if (_box is null) return;
+
+                if (isHeight) _box.Height = _authored!;
+                else _box.Width = _authored!;
+            }
         }
 
         private const int MaxPerPageAttempts = 3;
@@ -718,11 +759,11 @@ namespace PeachBrackets.Html.Dom
                 // size) for border-box, where MainBoxSizeIncluded is 0.
                 hypothetical = CssValueParser.ParseLength(flexBasis.Value!.Value, mainSize, box) + MainBoxSizeIncluded(box);
             }
-            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && _mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Width))
+            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && !isIndefinitePercentageBasis && _mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Width))
             {
                 hypothetical = CssValueParser.ParseLength(box.Width, mainSize, box) + MainBoxSizeIncluded(box);
             }
-            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && !_mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Height))
+            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && !isIndefinitePercentageBasis && !_mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Height))
             {
                 hypothetical = CssValueParser.ParseLength(box.Height, mainSize, box) + MainBoxSizeIncluded(box);
             }
@@ -750,35 +791,9 @@ namespace PeachBrackets.Html.Dom
                 // basis of its own, so it never gets here.
                 if (_mainAxisIsPhysicalX)
                 {
-                    // Main axis physical X, no flex-grow: derive max-content width from inline word measurements.
-                    // Block items fill the container on layout, so naturalMain = container width.
-                    // For inline-only boxes the actual content width is the sum of word widths per line.
+                    // Main axis physical X. A block item fills the container on layout, so naturalMain is the container's width.
                     double maxContent;
-                    // The line's words are the whole of its width only when nothing on it is an atomic inline box (an inline-flex or inline-grid button,
-                    // say): such a box is on the line as a box, not as words, so an item holding only one measured 0 here, and a nav item
-                    // `<li><a class=btn>Connect With Us</a></li>` collapsed and let its button overlap the item before it. Those items are measured
-                    // from their content, as a block child is below.
-                    // Nor are the words the whole of it when an inline box on the line carries horizontal margin, border or padding (css-sizing-3 §5.2,
-                    // CSS 2.1 §8.3): those sit on the line without being part of any word, so `<img style="margin-right: 8pt">Invoice request` measured
-                    // 8pt short of what it lays out and its last word wrapped. The intrinsic walk below counts them.
-                    if (DomUtils.ContainsInlinesOnly(box) && box.LineBoxes.Count > 0 && !box.Boxes.Any(IsAtomicInlineBox)
-                        && !HasInlineHorizontalDecoration(box))
-                    {
-                        // Trailing white space at the end of a line does not contribute to
-                        // max-content (css-text-3 §4.1.2 -- it hangs). Counted, an item measures wider
-                        // than it draws, the line's items over-subscribe their container and flex-shrink
-                        // takes the difference out of the item that can least afford it. A header with a
-                        // logo beside an address block, a newline between the two in the source,
-                        // wrapped the address on that one space.
-                        double lineWidth = box.LineBoxes.Max(lb => LineContentWidth(lb));
-                        // Add a sub-pixel epsilon so that when this width is used as the explicit
-                        // content size in ResizeItem, the same words don't spuriously wrap due to
-                        // IEEE 754 rounding differences between (a+b)+c and (a+c)+b.
-                        maxContent = lineWidth + 0.01
-                            + box.ActualPaddingLeft + box.ActualPaddingRight
-                            + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-                    }
-                    else if (box.Boxes.Count == 0
+                    if ((box.Boxes.Count == 0 && box.LineBoxes.Count == 0)
                              || (box.DerivedStyle.ActualDisplay is Keywords.Grid or Keywords.InlineGrid
                                  && !CssLayoutEngineGrid.TryMeasureIntrinsicWidth(g, box, out _, out _)))
                     {
@@ -799,54 +814,14 @@ namespace PeachBrackets.Html.Dom
                     }
                     else
                     {
-                        // Block children get the same intrinsic measurement everything else
-                        // does, rather than the container-fill width. An auto-width block child fills
-                        // its container on layout, so naturalMain is the CONTAINER's width, not the
-                        // item's content -- every item measured the full container and
-                        // justify-content then had no free space to distribute, which reads as an
-                        // equal split. A document with two address blocks in a
-                        // space-between row had each one land on half the page instead of hugging
-                        // its own edge.
+                        // The content of an auto-width item is measured, not read off its layout: laid out it fills the container, and text longer than the
+                        // container has wrapped there. The flex base size is the width of the unwrapped content even where that is more than the container
+                        // has (css-flexbox-1 section 9.2.3 E), because what the items give up is shared in proportion to their base sizes.
                         //
-                        // CSS 2.1 §10.3.5's shrink-to-fit: min(max(min-content, available),
-                        // max-content) -- min-content is the LOWER bound, so an item whose own
-                        // min-content is wider than the row keeps its min-content and overflows,
-                        // rather than being sized below what it can draw. Clamping the other way
-                        // round (max first, then min against the available width) collapses to
-                        // min(max-content, available) and silently under-sizes exactly that case.
-                        //
-                        // Not CssLayoutEngine.GetFitContentWidth: that is
-                        // min(GetLargestChildWidth(max-content), available), which has no
-                        // min-content floor either. Both of these return outer widths, which is
-                        // what `hypothetical` is.
-                        var minContent = await CssLayoutEngine.GetMinContentWidth(g, box);
-                        // Add the same sub-pixel epsilon the inline-only branch above uses (see its
-                        // comment) and for the same reason: this max-content value is computed by
-                        // CssBox.GetMinMaxWidth/GetMinMaxSumWords, a recursive per-descendant walk that
-                        // resets and re-accumulates its running sum at every block boundary in the
-                        // subtree - a different floating-point addition order/grouping than
-                        // LineContentWidth's flat per-line loop, even though both sum the same cached
-                        // per-word widths. That sum is written back as this item's real CSS width a few
-                        // lines below and re-laid-out for real; the real line-wrap fit-check (FlowBox,
-                        // CssLayoutEngine.cs) uses a strict `>` with zero tolerance, so a shortfall of
-                        // even a few ULPs wraps text that fits (#1154).
-                        var maxIntrinsicWidth = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
-                        maxContent = Math.Max(
-                            minContent,
-                            Math.Min(maxIntrinsicWidth, naturalMain));
+                        // The sub-pixel epsilon is for the layout at this very width: the measure adds the widths of the words in another order than the line
+                        // does, and a shortfall of a few ULPs wrapped text that fits (#1154).
+                        maxContent = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
                     }
-                    // min-width constrains content width; outer minimum = min-width + padding + border. An item that grows keeps
-                    // its content size as the flex base size, however small: the minimum is applied to the size it ends up
-                    // with (ClampMainAxis in DistributeFlex), not to what the free space is shared on top of (§9.2 and §9.7).
-                    if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth) && ParseFloat(box.FlexGrow) <= 0)
-                    {
-                        double minOuter = CssValueParser.ParseLength(box.MinWidth, mainSize, box) + MainBoxSizeIncluded(box);
-                        maxContent = Math.Max(maxContent, minOuter);
-                    }
-                    // A growing item whose content is wider than its max-width is that wide (its hypothetical size, §9.2), which is what
-                    // decides that the line grows rather than shrinks; the loop in GrowAgainstAutoMinimums then holds it there.
-                    if (ParseFloat(box.FlexGrow) > 0 && CssValueParser.IsValidLength(box.MaxWidth))
-                        maxContent = Math.Min(maxContent, CssValueParser.ParseLength(box.MaxWidth, mainSize, box) + MainBoxSizeIncluded(box));
                     hypothetical = maxContent;
                 }
                 else
@@ -857,6 +832,9 @@ namespace PeachBrackets.Html.Dom
 
                 return new FlexItem(box, naturalMain, hypothetical);
             }
+
+            // The content of a box is not smaller than nothing: what `box-sizing: border-box` leaves of a small basis are its borders and padding.
+            hypothetical = Math.Max(hypothetical, MainEdges(box));
 
             // Layout at hypothetical size so we get an accurate cross-axis dimension. hypothetical is
             // always an outer size (see each branch above); box.Width/Height must hold whatever
@@ -884,13 +862,6 @@ namespace PeachBrackets.Html.Dom
 
             // NaturalMainSize = what PerformLayout actually produced (used to detect resize need)
             double naturalMain2 = _mainAxisIsPhysicalX ? box.ActualBoxSizingWidth : box.ActualBoxSizingHeight;
-
-            // An item that grows and was given a zero basis (`flex: 1 1 0px`) in a column of auto height is still floored at its content height by
-            // `min-height: auto` (CSS Flexbox 1 section 4.5): the container is as tall as its items, so nothing else would size it.
-            if (mainSizeIndefinite && !_mainAxisIsPhysicalX && hypothetical < naturalMain2 && ParseFloat(box.FlexGrow) > 0
-                && string.Equals(box.MinHeight, Keywords.Auto, StringComparison.OrdinalIgnoreCase)
-                && box.Overflow.Value == Css.Overflow.Visible && !box.IsImage)
-                hypothetical = naturalMain2;
 
             return new FlexItem(box, naturalMain2, hypothetical);
         }
@@ -944,24 +915,11 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private async ValueTask<double> LineBreakingSize(Canvas g, FlexItem item)
         {
-            if (!_mainAxisIsPhysicalX) return item.HypotheticalMainSize;
-            var minimum = await AutomaticMinimumWidth(g, item.Box, item.MeasuredMainSize);
-            return minimum is { } floor ? Math.Max(item.HypotheticalMainSize, floor) : item.HypotheticalMainSize;
+            var minimum = _mainAxisIsPhysicalX ? await AutomaticMinimumWidth(g, item.Box, item.MeasuredMainSize) : null;
+            return Math.Max(ClampMainAxis(item.Box, item.FlexBaseSize, item.MeasuredMainSize), minimum ?? 0);
         }
 
         // ─── Phase 4: flexible length resolution ──────────────────────────────────
-
-        /// <summary>Whether <paramref name="box"/> has a definite maximum size on the main axis (<c>max-width</c> or <c>max-height</c>).</summary>
-        private bool HasMainMaximum(CssBox box) => CssValueParser.IsValidLength(_mainAxisIsPhysicalX ? box.MaxWidth : box.MaxHeight);
-
-        /// <summary>
-        /// Whether <paramref name="item"/>'s automatic minimum size lies above its hypothetical size: on a line that has free
-        /// space on the flex base sizes this is the item the minimum raises, which §9.7 treats as frozen at its minimum.
-        /// </summary>
-        private static bool IsRaisedByMinimum(FlexItem item) => item.AutoMinMainSize > item.HypotheticalMainSize + RaisedTolerance;
-
-        /// <summary>Layout-unit noise below which a minimum is not counted as raising an item.</summary>
-        private const double RaisedTolerance = 0.01;
 
         private async ValueTask ResolveFlexibleLengths(Canvas g, FlexLine line, double mainSize)
         {
@@ -977,83 +935,83 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Resolves each of <paramref name="line"/>'s items' final main size from its hypothetical one -
-        /// the arithmetic of CSS Flexbox 1 §9.7, with nothing laid out - so a line that is only being
-        /// re-fitted, because its content is already partly on an earlier page, can answer without touching
-        /// a box.
+        /// Resolves the final main size of each of <paramref name="line"/>'s items from its flex base size - CSS Flexbox 1 §9.7, with nothing laid out - so a line that
+        /// is only being re-fitted, because its content is already partly on an earlier page, can answer without touching a box.
         /// </summary>
+        /// <remarks>
+        /// The line grows or shrinks according to the sizes its items have once each is held between its minimum and its maximum. An item whose share would take it past one
+        /// of them is held there, and what it cannot take or give is shared again by the others.
+        /// </remarks>
         private void DistributeFlex(FlexLine line, double mainSize)
         {
-            double mainGap = ParseMainGap(mainSize);
-            double totalGapSpace = line.Items.Count > 1 ? mainGap * (line.Items.Count - 1) : 0;
-            double usedSpace = line.Items.Sum(i =>
-                i.HypotheticalMainSize + i.MarginBefore + i.MarginAfter);
-            double freeSpace = mainSize - usedSpace - totalGapSpace;
+            var items = line.Items;
+            var available = mainSize - (items.Count > 1 ? ParseMainGap(mainSize) * (items.Count - 1) : 0);
+            var minimums = new double[items.Count];
+            var maximums = new double[items.Count];
+            var sizes = new double[items.Count];
+            var used = 0d;
 
-            // An item whose automatic minimum size (§4.5) is what stops it shrinking is frozen at that size
-            // and the line's remaining items take up the rest of the shrink (§9.7), so the one pass below
-            // is replaced by the freezing loop. A line with no such item keeps the single pass.
-            var hasAutoMinimum = freeSpace < 0 && line.Items.Any(i => i.AutoMinMainSize > 0);
-
-            // A line that has free space on the flex base sizes but whose items, once each is raised to its automatic
-            // minimum, no longer fit shrinks instead (§9.7 step 1 sums the hypothetical sizes, which the minimum has
-            // already clamped): the raised items are frozen at their minimum and the others give up the overflow.
-            var flooredSpace = line.Items.Sum(i =>
-                Math.Max(i.HypotheticalMainSize, i.AutoMinMainSize) + i.MarginBefore + i.MarginAfter);
-            if (freeSpace >= 0 && flooredSpace > mainSize - totalGapSpace + 1e-9 && line.Items.Any(IsRaisedByMinimum))
-                hasAutoMinimum = true;
-            if (hasAutoMinimum) ShrinkAgainstAutoMinimums(line, mainSize, mainSize - totalGapSpace);
-
-            // The same for a line that grows: an item whose share of the free space leaves it under its automatic minimum
-            // is frozen at that minimum and the others take the rest (§9.7). Only items that would violate are marked.
-            // An explicit min-width above an item's flex base size can leave it under that minimum too, and an item whose share would
-            // take it past its max-width is held there and the rest is shared by the others, so either one sends the line through the
-            // same loop; a line with neither keeps the plain arithmetic.
-            var growsAgainstMinimum = freeSpace > 0 && !hasAutoMinimum && line.Items.Any(i => IsRaisedByMinimum(i)
-                || ClampMainAxis(i.Box, 0, mainSize) > i.HypotheticalMainSize + RaisedTolerance
-                || HasMainMaximum(i.Box));
-            if (growsAgainstMinimum) GrowAgainstAutoMinimums(line, mainSize, mainSize - totalGapSpace);
-
-            foreach (var item in line.Items)
+            for (var i = 0; i < items.Count; i++)
             {
-                double final;
-                if (growsAgainstMinimum)
+                // No box is smaller than its borders and padding, and where the two limits conflict the minimum wins.
+                minimums[i] = Math.Max(Math.Max(MainEdges(items[i].Box), items[i].AutoMinMainSize), ClampMainAxis(items[i].Box, 0, mainSize));
+                maximums[i] = Math.Max(minimums[i], ClampMainAxis(items[i].Box, double.MaxValue, mainSize));
+                sizes[i] = Math.Clamp(items[i].FlexBaseSize, minimums[i], maximums[i]);
+                used += sizes[i] + items[i].MarginBefore + items[i].MarginAfter;
+            }
+
+            var grows = used < available;
+            var factors = new double[items.Count];
+            var weights = new double[items.Count];
+            var frozen = new bool[items.Count];
+            for (var i = 0; i < items.Count; i++)
+            {
+                var box = items[i].Box;
+                var baseSize = items[i].FlexBaseSize;
+                factors[i] = ParseFloat(grows ? box.FlexGrow : box.FlexShrink);
+                weights[i] = grows ? factors[i] : factors[i] * Math.Max(0, baseSize - MainEdges(box));
+                frozen[i] = weights[i] <= 0 || (grows ? baseSize > sizes[i] : baseSize < sizes[i]);
+            }
+
+            // Each pass holds at least one item more at its size, so there are as many as there are items at most.
+            double? initialFreeSpace = null;
+            for (var pass = 0; pass < items.Count && Array.IndexOf(frozen, false) >= 0; pass++)
+            {
+                double freeSpace = available, factorSum = 0, weightSum = 0;
+                for (var i = 0; i < items.Count; i++)
                 {
-                    final = item.FinalMainSize;
-                }
-                else if (freeSpace > 0 && !hasAutoMinimum)
-                {
-                    double totalGrow = line.Items.Sum(i => ParseFloat(i.Box.FlexGrow));
-                    var grow = ParseFloat(item.Box.FlexGrow);
-                    final = totalGrow > 0
-                        ? item.HypotheticalMainSize + ScaleByFactorSum(freeSpace, freeSpace, totalGrow) * (grow / totalGrow)
-                        : item.HypotheticalMainSize;
-                }
-                else if (hasAutoMinimum)
-                {
-                    final = item.FinalMainSize;
-                }
-                else if (freeSpace < 0)
-                {
-                    double totalShrink = line.Items.Sum(i =>
-                        ParseFloat(i.Box.FlexShrink) * i.HypotheticalMainSize);
-                    var totalShrinkFactor = line.Items.Sum(i => ParseFloat(i.Box.FlexShrink));
-                    var shrinkFactor = ParseFloat(item.Box.FlexShrink) * item.HypotheticalMainSize;
-                    final = totalShrink > 0
-                        ? Math.Max(0, item.HypotheticalMainSize + ScaleByFactorSum(freeSpace, freeSpace, totalShrinkFactor) * (shrinkFactor / totalShrink))
-                        : item.HypotheticalMainSize;
-                }
-                else
-                {
-                    final = item.HypotheticalMainSize;
+                    freeSpace -= (frozen[i] ? sizes[i] : items[i].FlexBaseSize) + items[i].MarginBefore + items[i].MarginAfter;
+                    if (frozen[i]) continue;
+
+                    factorSum += factors[i];
+                    weightSum += weights[i];
                 }
 
-                // An item raised to its automatic minimum that still fits with the rest of its line is held there (§4.5, §9.7 step 2 freezes
-                // an item that cannot flex at its hypothetical size, which the minimum has clamped).
-                if (!growsAgainstMinimum && !hasAutoMinimum) final = Math.Max(final, item.AutoMinMainSize);
+                // Factors that add up to less than one share out only that part of the room the line had to begin with (step 4 b).
+                initialFreeSpace ??= freeSpace;
+                if (factorSum < 1 && Math.Abs(initialFreeSpace.Value * factorSum) < Math.Abs(freeSpace)) freeSpace = initialFreeSpace.Value * factorSum;
+                freeSpace = grows ? Math.Max(0, freeSpace) : Math.Min(0, freeSpace);
 
-                final = ClampMainAxis(item.Box, final, mainSize);
-                item.FinalMainSize = final;
+                var violation = 0d;
+                var shares = new double[items.Count];
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (frozen[i]) continue;
+
+                    shares[i] = items[i].FlexBaseSize + freeSpace * (weights[i] / weightSum);
+                    sizes[i] = Math.Clamp(shares[i], minimums[i], maximums[i]);
+                    violation += sizes[i] - shares[i];
+                }
+
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (!frozen[i]) frozen[i] = violation == 0 || (violation > 0 ? sizes[i] > shares[i] : sizes[i] < shares[i]);
+                }
+            }
+
+            for (var i = 0; i < items.Count; i++)
+            {
+                items[i].FinalMainSize = sizes[i];
 
                 // For a column-direction container the main axis is height, and a flex item's used main
                 // size is always definite once resolved (CSS Flexbox 1 SS9.7) - there is no "auto main
@@ -1063,181 +1021,15 @@ namespace PeachBrackets.Html.Dom
                 // ResizeItem's own temporary set/relayout/revert below.
                 if (!_mainAxisIsPhysicalX)
                 {
-                    item.Box.AlgorithmicDefiniteHeight = final;
-                    item.Box.ShrunkByFlexBelowContent = final < item.NaturalMainSize - 0.5;
+                    items[i].Box.AlgorithmicDefiniteHeight = sizes[i];
+                    items[i].Box.ShrunkByFlexBelowContent = sizes[i] < items[i].NaturalMainSize - 0.5;
                 }
             }
         }
 
-        /// <summary>
-        /// CSS Flexbox 1 §9.7 step 4c: when the unfrozen items' flex factors (the raw <c>flex-grow</c> or <c>flex-shrink</c> values, not the
-        /// shrink weights scaled by the base size) add up to less than one, only that fraction of the initial free space is shared out,
-        /// provided it is smaller in magnitude than what remains.
-        /// </summary>
-        /// <param name="initialFreeSpace">The free space of the line before any item was resolved.</param>
-        /// <param name="remainingFreeSpace">The free space left with the frozen items at their target sizes.</param>
-        /// <param name="factorSum">The sum of the unfrozen items' flex factors.</param>
-        /// <returns>The free space to distribute.</returns>
-        private static double ScaleByFactorSum(double initialFreeSpace, double remainingFreeSpace, double factorSum)
-        {
-            if (factorSum <= 0 || factorSum >= 1) return remainingFreeSpace;
-
-            var fraction = initialFreeSpace * factorSum;
-            return Math.Abs(fraction) < Math.Abs(remainingFreeSpace) ? fraction : remainingFreeSpace;
-        }
-
-        /// <summary>
-        /// CSS Flexbox 1 §9.7's resolution of a line that shrinks, for a line holding an item with a
-        /// non-zero automatic minimum size: an item that would shrink below its minimum is frozen at it
-        /// (a min violation) and the shrink it cannot take is shared by the items still free to shrink. A line that
-        /// starts with free space but ends up too wide once its items are raised to their minimums is resolved here
-        /// too, with the raised items frozen at their minimum from the start.
-        /// </summary>
-        /// <param name="line">The line; each item's <see cref="FlexItem.FinalMainSize"/> receives its size.</param>
-        /// <param name="mainSize">The container's main size, the basis percentage minimums resolve against.</param>
-        /// <param name="availableForItems">The main size less the gaps between the items.</param>
-        private void ShrinkAgainstAutoMinimums(FlexLine line, double mainSize, double availableForItems)
-        {
-            var items = line.Items;
-            var frozen = new bool[items.Count];
-            var violated = new bool[items.Count];
-            var sizes = new double[items.Count];
-            var minimums = new double[items.Count];
-
-            for (var i = 0; i < items.Count; i++)
-            {
-                sizes[i] = items[i].HypotheticalMainSize;
-                minimums[i] = Math.Max(ClampMainAxis(items[i].Box, 0, mainSize), items[i].AutoMinMainSize);
-
-                // A minimum above the hypothetical size only exists on a line that had free space before the minimums
-                // were applied: that item's hypothetical size is its minimum, so it starts out frozen there (§9.7
-                // step 3, flex base size < hypothetical main size).
-                if (IsRaisedByMinimum(items[i]))
-                {
-                    frozen[i] = true;
-                    sizes[i] = minimums[i];
-                }
-            }
-
-            double initialFreeSpace = 0;
-            for (var pass = 0; pass <= items.Count; pass++)
-            {
-                double frozenSpace = 0, unfrozenHypothetical = 0, totalShrink = 0, totalShrinkFactor = 0;
-                for (var i = 0; i < items.Count; i++)
-                {
-                    var margins = items[i].MarginBefore + items[i].MarginAfter;
-                    if (frozen[i]) { frozenSpace += sizes[i] + margins; continue; }
-                    unfrozenHypothetical += items[i].HypotheticalMainSize + margins;
-                    totalShrink += ParseFloat(items[i].Box.FlexShrink) * items[i].HypotheticalMainSize;
-                    totalShrinkFactor += ParseFloat(items[i].Box.FlexShrink);
-                }
-
-                var remaining = availableForItems - frozenSpace - unfrozenHypothetical;
-                if (pass == 0) initialFreeSpace = remaining;
-                remaining = ScaleByFactorSum(initialFreeSpace, remaining, totalShrinkFactor);
-                double totalViolation = 0;
-                for (var i = 0; i < items.Count; i++)
-                {
-                    violated[i] = false;
-                    if (frozen[i]) continue;
-
-                    var factor = ParseFloat(items[i].Box.FlexShrink) * items[i].HypotheticalMainSize;
-                    var tentative = totalShrink > 0
-                        ? items[i].HypotheticalMainSize + remaining * (factor / totalShrink)
-                        : items[i].HypotheticalMainSize;
-                    var clamped = Math.Max(minimums[i], Math.Max(0, tentative));
-                    sizes[i] = clamped;
-                    totalViolation += clamped - tentative;
-                    violated[i] = clamped > tentative + 1e-9;
-                }
-
-                // Only min violations are possible while shrinking. With none, every size is final.
-                if (totalViolation <= 1e-9)
-                    break;
-
-                for (var i = 0; i < items.Count; i++)
-                    if (violated[i]) frozen[i] = true;
-            }
-
-            for (var i = 0; i < items.Count; i++)
-                items[i].FinalMainSize = ClampMainAxis(items[i].Box, sizes[i], mainSize);
-        }
-
-        /// <summary>
-        /// CSS Flexbox 1 §9.7's resolution of a line that has free space, for a line holding an item whose share would leave it
-        /// under its minimum size (automatic or <c>min-width</c>) or over its maximum: the violating items are frozen at the limit
-        /// they hit and the free space they cannot use, or the room they leave, is shared by the items still free to grow.
-        /// </summary>
-        private void GrowAgainstAutoMinimums(FlexLine line, double mainSize, double availableForItems)
-        {
-            var items = line.Items;
-            var frozen = new bool[items.Count];
-            var sizes = new double[items.Count];
-            var minimums = new double[items.Count];
-            var maximums = new double[items.Count];
-
-            for (var i = 0; i < items.Count; i++)
-            {
-                sizes[i] = items[i].HypotheticalMainSize;
-                minimums[i] = Math.Max(ClampMainAxis(items[i].Box, 0, mainSize), items[i].AutoMinMainSize);
-
-                // Where min and max conflict, min wins (ClampMainAxis).
-                maximums[i] = Math.Max(minimums[i], ClampMainAxis(items[i].Box, double.MaxValue, mainSize));
-            }
-
-            var minViolated = new bool[items.Count];
-            var maxViolated = new bool[items.Count];
-
-            double initialFreeSpace = 0;
-            for (var pass = 0; pass <= items.Count; pass++)
-            {
-                double frozenSpace = 0, unfrozenHypothetical = 0, totalGrow = 0;
-                for (var i = 0; i < items.Count; i++)
-                {
-                    var margins = items[i].MarginBefore + items[i].MarginAfter;
-                    if (frozen[i]) { frozenSpace += sizes[i] + margins; continue; }
-                    unfrozenHypothetical += items[i].HypotheticalMainSize + margins;
-                    totalGrow += ParseFloat(items[i].Box.FlexGrow);
-                }
-
-                var remaining = availableForItems - frozenSpace - unfrozenHypothetical;
-                if (pass == 0) initialFreeSpace = remaining;
-                remaining = ScaleByFactorSum(initialFreeSpace, remaining, totalGrow);
-                double totalViolation = 0;
-                for (var i = 0; i < items.Count; i++)
-                {
-                    minViolated[i] = false;
-                    maxViolated[i] = false;
-                    if (frozen[i]) continue;
-
-                    var tentative = totalGrow > 0 && remaining > 0
-                        ? items[i].HypotheticalMainSize + remaining * (ParseFloat(items[i].Box.FlexGrow) / totalGrow)
-                        : items[i].HypotheticalMainSize;
-                    sizes[i] = Math.Min(maximums[i], Math.Max(minimums[i], tentative));
-                    totalViolation += sizes[i] - tentative;
-                    minViolated[i] = sizes[i] > tentative + 1e-9;
-                    maxViolated[i] = sizes[i] < tentative - 1e-9;
-                }
-
-                // §9.7 step 4: freeze the items that violated their minimum when the total violation is positive, those that violated
-                // their maximum when it is negative, and all of them when it is zero.
-                var freezeMinViolators = totalViolation > -1e-9;
-                var freezeMaxViolators = totalViolation < 1e-9;
-                var anyViolation = false;
-                for (var i = 0; i < items.Count; i++)
-                {
-                    if (frozen[i] || !(freezeMinViolators && minViolated[i] || freezeMaxViolators && maxViolated[i])) continue;
-
-                    frozen[i] = true;
-                    anyViolation = true;
-                }
-
-                if (!anyViolation) break;
-            }
-
-            for (var i = 0; i < items.Count; i++)
-                items[i].FinalMainSize = ClampMainAxis(items[i].Box, sizes[i], mainSize);
-        }
+        private double MainEdges(CssBox box) => _mainAxisIsPhysicalX
+            ? box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth
+            : box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth;
 
         /// <summary>
         /// Gives each item of an overflowing row its automatic minimum size (CSS Flexbox 1 §4.5), the size
@@ -1250,41 +1042,33 @@ namespace PeachBrackets.Html.Dom
         /// <c>min-width</c> is not <c>auto</c>. Otherwise it is the smaller of the specified size (when
         /// <c>width</c> is a definite length) and the content size suggestion (the min-content width), less
         /// than the definite <c>max-width</c>; a replaced element with a percentage width is compressible and
-        /// has none. The size is an outer size, like <see cref="FlexItem.HypotheticalMainSize"/>.
+        /// has none. The size is an outer size, like <see cref="FlexItem.FlexBaseSize"/>.
         /// </remarks>
         private async ValueTask ResolveAutoMinimums(Canvas g, FlexLine line, double mainSize)
         {
             var container = line.MainSize ?? mainSize;
             var used = line.Items.Count > 1 ? ParseMainGap(container) * (line.Items.Count - 1) : 0;
             foreach (var item in line.Items)
-                used += item.HypotheticalMainSize + item.MarginBefore + item.MarginAfter;
+                used += item.FlexBaseSize + item.MarginBefore + item.MarginAfter;
             var overflows = used > container;
 
             // A line with room to spare grows its items, and one whose growing items would end under their minimum is
             // resolved like an overflowing one (so is a line that exactly fills its container, once a minimum raises an item).
-            // A line that neither overflows nor grows has nothing to floor.
             var grows = !overflows && line.Items.Any(i => ParseFloat(i.Box.FlexGrow) > 0);
-
-            // A wrapping row has already broken its lines on the floored sizes (LineBreakingSize), so an item moved to a line of
-            // its own because its minimum did not fit the one before is floored on that line too; left at its basis (0 for
-            // `flex: 0`) it would be laid out empty.
-            var raisedByWrap = _isWrap && _mainAxisIsPhysicalX;
 
             // A row whose items fit and none of which grows is floored too: §4.5 clamps each item's hypothetical size by its automatic
             // minimum, and §9.7 compares the sum of those with the container, so an item shrunk to nothing beside a wide one is raised
-            // to its minimum and the line then gives that room back. A column is left alone: in an auto-height one every item is already
-            // its content height, so the minimum would only cost a second layout of each item.
-            var floorsAFittingRow = _mainAxisIsPhysicalX;
-            if (!overflows && !grows && !raisedByWrap && !floorsAFittingRow) return;
-
+            // to its minimum and the line then gives that room back. In a fitting column only an item with a basis of its own can be under its minimum.
             if (!_mainAxisIsPhysicalX)
             {
-                await ResolveColumnAutoMinimums(g, line, container, overflows);
+                await ResolveColumnAutoMinimums(g, line, container, itemsFlex: overflows || grows, overflows);
                 return;
             }
 
             foreach (var item in line.Items)
             {
+                using var stretched = StateTheStretchedSizeOf(item.Box);
+
                 // A non-shrinking item is raised to its automatic minimum too (§4.5 clamps the hypothetical size, which §9.7 freezes it at): skipped,
                 // `flex: 0 0 80px` beside a growing sibling with a long word was left at 80 and its word ran into the sibling's.
                 if (await AutomaticMinimumWidth(g, item.Box, container) is { } minimum)
@@ -1294,8 +1078,7 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The automatic minimum width (CSS Flexbox 1 §4.5) of a row item as an outer size, or null when it has none: its
-        /// <c>min-width</c> is not <c>auto</c>, it is a scroll container, or it is a replaced element with a percentage
-        /// width (compressible). The smaller of the specified size (a definite <c>width</c>; a percentage one resolves
+        /// <c>min-width</c> is not <c>auto</c>, or it is a scroll container. The smaller of the specified size (a definite <c>width</c>; a percentage one resolves
         /// against <paramref name="container"/>, the line's main size) and the content size suggestion (the min-content
         /// width), less than the definite <c>max-width</c>.
         /// </summary>
@@ -1304,9 +1087,14 @@ namespace PeachBrackets.Html.Dom
             if (!string.Equals(box.MinWidth, Keywords.Auto, StringComparison.OrdinalIgnoreCase)
                 || box.Overflow.Value != Css.Overflow.Visible)
                 return null;
-            if (box.IsImage && box.Width.EndsWith('%')) return null;
 
+            // The content of a picture is as wide as the picture is by itself: the width it is stated to have is one of the sizes below (§4.5's specified size suggestion).
+            var stated = box.Width;
+            if (box.IsLaidOutAsItsOwnWord) box.Width = Keywords.Auto;
             var minimum = await CssLayoutEngine.GetMinContentWidth(g, box);
+            box.Width = stated;
+            if (box.ContributionOfAPercentageSizedElement is { } contribution)
+                minimum += contribution.MaxContent - contribution.MinContent;
             if (CssValueParser.IsValidLength(box.Width))
                 minimum = Math.Min(minimum, CssValueParser.ParseLength(box.Width, container, box) + MainBoxSizeIncluded(box));
             if (CssValueParser.IsValidLength(box.MaxWidth))
@@ -1317,36 +1105,41 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// <see cref="ResolveAutoMinimums"/> for a column container: <c>min-height: auto</c> stops an item of an overflowing
         /// line shrinking below its content height (CSS Flexbox 1 §4.5), or below its definite <c>height</c> when that is
-        /// smaller. Scroll containers, items with a <c>min-height</c> of their own and items that cannot shrink have none.
+        /// smaller. Scroll containers and items with a <c>min-height</c> of their own have none.
         /// </summary>
         /// <remarks>
         /// The content height is the height the item lays out to with <c>height: auto</c> at its cross size. An item whose
         /// hypothetical size came from <c>height</c> or <c>flex-basis</c> is laid out that way once more to learn it, and
         /// then laid out again at its hypothetical size, so the box is left as <see cref="MeasureItem"/> left it.
         /// </remarks>
-        private async ValueTask ResolveColumnAutoMinimums(Canvas g, FlexLine line, double container, bool overflows)
+        /// <param name="g">The canvas the content is measured with.</param>
+        /// <param name="line">The line.</param>
+        /// <param name="container">The container's height.</param>
+        /// <param name="itemsFlex">Whether the line shares free space among its items, or takes from them what it lacks; where it does neither, an item is under its minimum only
+        /// because its <c>flex-basis</c> says so.</param>
+        /// <param name="overflows">Whether the line lacks room.</param>
+        private async ValueTask ResolveColumnAutoMinimums(Canvas g, FlexLine line, double container, bool itemsFlex, bool overflows)
         {
             foreach (var item in line.Items)
             {
                 var box = item.Box;
                 if (!string.Equals(box.MinHeight, Keywords.Auto, StringComparison.OrdinalIgnoreCase)
-                    || box.Overflow.Value != Css.Overflow.Visible
-                    || (overflows && ParseFloat(box.FlexShrink) <= 0))
+                    || box.Overflow.Value != Css.Overflow.Visible)
+                    continue;
+                if (!box.FlexBasis.Value.IsValue && (!itemsFlex || (overflows && ParseFloat(box.FlexShrink) <= 0)))
                     continue;
                 var content = item.NaturalMainSize;
                 var heightIsDefinite = CssValueParser.IsValidLength(box.Height);
                 // NaturalMainSize is the content height when nothing but auto layout sized the item: no height, and a
                 // basis that is auto/content (or zero, where MeasureItem lays the item out at its own height).
                 var hypotheticalFromAuto = !heightIsDefinite
-                    && ((!box.FlexBasis.Value.IsValue && box.FlexBasis.Value.Keyword is not FlexBasisKeyword.Stretch
-                         && ParseFloat(box.FlexGrow) <= 0)
-                        || item.HypotheticalMainSize == 0);
+                    && ((!box.FlexBasis.Value.IsValue && box.FlexBasis.Value.Keyword is not FlexBasisKeyword.Stretch)
+                        || item.FlexBaseSize == 0);
 
-                if (box.IsImage)
+                if (box.IsLaidOutAsItsOwnWord)
                 {
-                    // A replaced item's content size is its natural height, not the height its stretched width gave it, and the
-                    // specification gives it a transferred minimum of its own: see ReplacedContentSuggestionAsync.
-                    if (await ReplacedContentSuggestionAsync(g, item, container) is not { } suggestion) continue;
+                    using var stretched = StateTheStretchedSizeOf(box);
+                    if (await ReplacedContentSuggestionAsync(g, item) is not { } suggestion) continue;
                     content = suggestion;
                 }
                 else if (!hypotheticalFromAuto)
@@ -1360,7 +1153,7 @@ namespace PeachBrackets.Html.Dom
                     content = box.ActualBoxSizingHeight;
                     box.Height = saved;
 
-                    await ResizeItem(g, item, item.HypotheticalMainSize);
+                    await ResizeItem(g, item, item.FlexBaseSize);
                 }
 
                 var minimum = content;
@@ -1377,17 +1170,10 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// The size a replaced column item's <c>min-height: auto</c> starts from (CSS Flexbox 1 §4.5): the smaller of its content size
-        /// suggestion, the natural height of the picture, and its transferred size suggestion, the height its aspect ratio gives the
-        /// width the author specified. Null when it has neither (no natural height and no definite width), where nothing floors it.
+        /// The size a replaced column item's <c>min-height: auto</c> starts from (CSS Flexbox 1 §4.5): the height its aspect ratio gives its width where that is
+        /// definite (stated by the author, or the one it is stretched to), else the natural height of the picture. Null when it has neither, where nothing floors it.
         /// </summary>
-        /// <remarks>
-        /// The natural height is not <see cref="FlexItem.NaturalMainSize"/>: for a picture stretched across the cross axis that is the
-        /// height its stretched width gave it, and flooring at it would stop the picture shrinking at all. A stretched width is not a
-        /// definite cross size either, so it gives no transferred suggestion; a percentage width is left out for the same reason the
-        /// row rule leaves it out (it is compressible).
-        /// </remarks>
-        private async ValueTask<double?> ReplacedContentSuggestionAsync(Canvas g, FlexItem item, double container)
+        private async ValueTask<double?> ReplacedContentSuggestionAsync(Canvas g, FlexItem item)
         {
             var box = item.Box;
             if (await CssLayoutEngineGrid.GetReplacedNaturalSizeAsync(g, box) is not { } natural) return null;
@@ -1395,15 +1181,21 @@ namespace PeachBrackets.Html.Dom
             var verticalExtras = box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth;
             double? suggestion = natural.HeightUnits is { } naturalHeight ? naturalHeight + verticalExtras : null;
 
-            if (CssValueParser.IsValidLength(box.Width) && !box.Width.EndsWith('%') && natural.Ratio is > 0 and var ratio)
-            {
-                var horizontalExtras = box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-                var outerWidth = CssValueParser.ParseLength(box.Width, container, box) + CrossBoxSizeIncluded(box);
-                var transferred = Math.Max(0, outerWidth - horizontalExtras) / ratio + verticalExtras;
-                suggestion = suggestion is { } fromContent ? Math.Min(fromContent, transferred) : transferred;
-            }
+            if (natural.Ratio is not (> 0 and var ratio)) return suggestion;
+
+            // The least and the greatest width there may be count through the ratio too, for a picture whose width follows from its height as well.
+            var room = _flexBox.ClientRight - _flexBox.ClientLeft;
+            var horizontalExtras = box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
+            var width = WidthOf(box.Width) ?? natural.HeightUnits * ratio;
+            if (WidthOf(box.MaxWidth) is { } most) width = Math.Min(width ?? most, most);
+            if (WidthOf(box.MinWidth) is { } least) width = Math.Max(width ?? least, least);
+            if (width is not null) suggestion = width / ratio + verticalExtras;
 
             return suggestion;
+
+            double? WidthOf(string value) => CssValueParser.IsValidLength(value)
+                ? Math.Max(0, CssValueParser.ParseLength(value, room, box) + CrossBoxSizeIncluded(box) - horizontalExtras)
+                : null;
         }
 
         /// <summary>
@@ -1476,7 +1268,17 @@ namespace PeachBrackets.Html.Dom
             // overflow. An auto margin counts as 0 here - it is what will absorb whatever is left.
             double crossMargins = CrossMarginBefore(box) + CrossMarginAfter(box);
             double available = containerCrossSize > 0 ? Math.Max(0, containerCrossSize - crossMargins) : double.MaxValue;
+
+            // A picture is as wide as its aspect ratio makes its height, which is the one the line gave it, and does not give way to a narrower container.
+            var ownHeight = box.Height;
+            if (box.IsLaidOutAsItsOwnWord)
+            {
+                box.Height = FormatLayoutUnits(Math.Max(0, item.FinalMainSize - MainBoxSizeIncluded(box)), box);
+                available = double.MaxValue;
+            }
+
             double fitOuter = await CssLayoutEngine.GetFitContentWidth(g, box, available);
+            box.Height = ownHeight;
 
             // Clamp by the cross-axis min/max-width (outer sizes), min winning over max per CSS 2.1 §10.4.
             double crossPaddingBorder = box.ActualPaddingLeft + box.ActualPaddingRight
@@ -1537,9 +1339,44 @@ namespace PeachBrackets.Html.Dom
             if (line.Items.Count == 0) return 0;
             // The item's outer cross size, with an auto cross margin counted as 0 (§9.4 step 8 - the free
             // space it later absorbs is measured against exactly this line size).
-            return line.Items.Max(i =>
+            var tallest = line.Items.Max(i =>
                 (_mainAxisIsPhysicalX ? i.Box.ActualBoxSizingHeight : i.Box.ActualBoxSizingWidth)
                     + CrossMarginBefore(i.Box) + CrossMarginAfter(i.Box));
+
+            // The items on one baseline reach further together than any of them does alone.
+            return MeasureBaselineGroup(line) is { } group ? Math.Max(tallest, group.Above + group.Below) : tallest;
+        }
+
+        /// <summary>
+        /// The items of <paramref name="line"/> that share a baseline (css-flexbox-1 section 8.3): how far each one's is below the top of its border box, and the furthest that any
+        /// of their margin edges is above and below it. Null where none is aligned that way.
+        /// </summary>
+        private (Dictionary<FlexItem, double> Offsets, double Above, double Below)? MeasureBaselineGroup(FlexLine line)
+        {
+            // Lines of text have a baseline only across a horizontal main axis; in a column the alignment falls back to the start.
+            if (!_mainAxisIsPhysicalX) return null;
+
+            Dictionary<FlexItem, double>? offsets = null;
+            double above = 0, below = 0;
+
+            foreach (var item in line.Items)
+            {
+                var box = item.Box;
+                var align = box.AlignSelf.Value == AlignItem.Auto ? _flexBox.AlignItems.Value : box.AlignSelf.Value;
+
+                // An item placed by its auto cross margins is not aligned by its baseline at all (the
+                // margins override align-self), so it must not pull the shared baseline group around.
+                if (align != AlignItem.Baseline || HasAutoCrossMargin(box)) continue;
+
+                // One without a line of text stands on the baseline by the bottom of its border box (css-flexbox-1 section 8.5).
+                var offset = BaselineAlignment.GetItemBaselineOffset(box) ?? box.ActualBoxSizingHeight;
+
+                (offsets ??= [])[item] = offset;
+                above = Math.Max(above, CrossMarginBefore(box) + offset);
+                below = Math.Max(below, box.ActualBoxSizingHeight - offset + CrossMarginAfter(box));
+            }
+
+            return offsets is null ? null : (offsets, above, below);
         }
 
         // ─── Phase 6: align-content ───────────────────────────────────────────────
@@ -1710,40 +1547,9 @@ namespace PeachBrackets.Html.Dom
 
         private async ValueTask ComputeCrossOffsets(Canvas g, FlexLine line)
         {
-            // Pre-compute baseline offsets for items using baseline alignment. Per spec §8.5,
-            // baseline alignment only applies when the cross axis is vertical (row-direction
-            // flex); column-direction flex has no text-baseline concept on its cross axis and
-            // falls through to the flex-start fallback below. An item's offset is omitted when
-            // it has no line-box content anywhere (e.g. an empty or image-only item), which
-            // also falls back to flex-start.
-            double maxBaseline = 0;
-            // The same distance measured to the *other* end: from an item's baseline to its cross-end
-            // margin edge. §8.3 flushes the baseline-sharing group against the line's cross-start edge,
-            // which `wrap-reverse` has moved to the far side, so the item that lands flush there is the
-            // one furthest from the baseline in that direction — not the one with the largest ascent.
-            double maxBaselineTail = 0;
-            Dictionary<FlexItem, double>? baselineOffsets = null;
-            if (_mainAxisIsPhysicalX)
-            {
-                foreach (var item in line.Items)
-                {
-                    var itemAlign = item.Box.AlignSelf.Value == AlignItem.Auto ? _flexBox.AlignItems.Value : item.Box.AlignSelf.Value;
-                    if (itemAlign != AlignItem.Baseline) continue;
-
-                    // An item placed by its auto cross margins is not aligned by its baseline at all (the
-                    // margins override align-self), so it must not pull the shared baseline group around.
-                    if (HasAutoCrossMargin(item.Box)) continue;
-
-                    var offset = BaselineAlignment.GetItemBaselineOffset(item.Box);
-                    if (offset is null) continue;
-
-                    baselineOffsets ??= [];
-                    baselineOffsets[item] = offset.Value;
-                    maxBaseline = Math.Max(maxBaseline, offset.Value);
-                    maxBaselineTail = Math.Max(maxBaselineTail,
-                        item.Box.ActualBoxSizingHeight - offset.Value + item.Box.ActualMarginBottom);
-                }
-            }
+            // The baselines the items share are flushed as a group against the line's cross-start edge (§8.3), which `wrap-reverse` has moved to the far side: the item that lands
+            // flush there is the one furthest from the baseline in that direction, not the one with the largest ascent.
+            var baselineGroup = MeasureBaselineGroup(line);
 
             foreach (var item in line.Items)
             {
@@ -1896,14 +1702,14 @@ namespace PeachBrackets.Html.Dom
                             : crossMarginBefore;
                         break;
                     }
-                    case AlignItem.Baseline when baselineOffsets != null && baselineOffsets.TryGetValue(item, out var itemBaseline):
+                    case AlignItem.Baseline when baselineGroup is not null && baselineGroup.Value.Offsets.TryGetValue(item, out var itemBaseline):
                         // The group's baselines align with each other either way; what the swap changes is
                         // which end of the line the group is flushed against.
                         item.CrossOffset = _isWrapReverse
-                            ? line.CrossSize - maxBaselineTail - itemBaseline
-                            : crossMarginBefore + (maxBaseline - itemBaseline);
+                            ? line.CrossSize - baselineGroup.Value.Below - itemBaseline
+                            : baselineGroup.Value.Above - itemBaseline;
                         break;
-                    default: // flex-start / start / self-start / baseline fallback (column-direction, or no discoverable baseline)
+                    default: // flex-start / start / self-start / baseline fallback (column-direction)
                         item.CrossOffset = flushCrossStart;
                         break;
                 }
@@ -2729,26 +2535,10 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                var marginBefore = IsMainMarginBeforeAuto(box) ? 0 : MainMarginBefore(box);
-                var marginAfter = IsMainMarginAfterAuto(box) ? 0 : MainMarginAfter(box);
-                var minContent = await CssLayoutEngine.GetMinContentWidth(g, box);
-                var maxIntrinsicWidth = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
-
-                hypothetical = Math.Max(minContent, Math.Min(maxIntrinsicWidth, mainSize - marginBefore - marginAfter));
-
-                // The same two rules for a growing item as MeasureItem: its base size is not raised by min-width, and is
-                // held to max-width.
-                var grows = ParseFloat(box.FlexGrow) > 0;
-                if (!grows && box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth))
-                {
-                    var minOuter = CssValueParser.ParseLength(box.MinWidth, mainSize, box) + MainBoxSizeIncluded(box);
-                    hypothetical = Math.Max(hypothetical, minOuter);
-                }
-
-                if (grows && CssValueParser.IsValidLength(box.MaxWidth))
-                    hypothetical = Math.Min(hypothetical, CssValueParser.ParseLength(box.MaxWidth, mainSize, box) + MainBoxSizeIncluded(box));
+                hypothetical = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
             }
 
+            hypothetical = Math.Max(hypothetical, MainEdges(box));
             var item = new FlexItem(box, hypothetical, hypothetical)
             {
                 MarginBeforeAuto = IsMainMarginBeforeAuto(box),
@@ -3204,53 +2994,6 @@ namespace PeachBrackets.Html.Dom
             return outerSize;
         }
 
-        /// <summary>
-        /// A line box's width with its trailing white space removed, per css-text-3 §4.1.2 —
-        /// white space at the end of a line hangs and does not contribute to the line's measure.
-        ///
-        /// Counted, an item measures wider than it draws: the line's items over-subscribe their
-        /// container and flex-shrink takes the difference out of the item that can least afford it.
-        /// <see cref="CssBox.GetMinMaxSumWords"/> already backs the same space out of ITS total,
-        /// which is why the two measurements disagreed by exactly one word space.
-        /// </summary>
-        private static bool IsAtomicInlineBox(CssBox box) =>
-            box.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineFlex or Keywords.InlineGrid or Keywords.InlineTable;
-
-        /// <summary>Whether any inline descendant of <paramref name="box"/> has a horizontal margin, border or padding, none of which is in a word's width.</summary>
-        private static bool HasInlineHorizontalDecoration(CssBox box)
-        {
-            foreach (var child in box.Boxes)
-            {
-                if (child.ActualMarginLeft != 0 || child.ActualMarginRight != 0
-                    || child.ActualPaddingLeft != 0 || child.ActualPaddingRight != 0
-                    || child.ActualBorderLeftWidth != 0 || child.ActualBorderRightWidth != 0
-                    || HasInlineHorizontalDecoration(child))
-                    return true;
-            }
-
-            return false;
-        }
-
-        private static double LineContentWidth(CssLineBox line)
-        {
-            var width = 0d;
-            var pending = 0d;
-            var trailingSpacing = 0d;
-            foreach (var word in line.Words)
-            {
-                // Held back rather than dropped: a space only hangs when nothing follows it on the
-                // line, and spaces BETWEEN words are part of the content.
-                if (word.IsSpaces && !word.IsLineBreak) { pending += word.FullWidth; continue; }
-                width += pending + word.FullWidth;
-                pending = 0;
-                // CssRect.FullWidth folds in the word's own trailing space, which on the last word
-                // of the line is one nothing follows (css-text-3 §4.1.2) - zero when the line's last
-                // word had no source space after it, in which case this subtracts nothing.
-                trailingSpacing = word.ActualWordSpacing;
-            }
-            return Math.Max(0, width - trailingSpacing);
-        }
-
         // ─── Gap helpers ──────────────────────────────────────────────────────────
 
         // column-gap = between items in a row direction (main axis gap for row flex)
@@ -3340,12 +3083,12 @@ namespace PeachBrackets.Html.Dom
 
         // ─── Data classes ─────────────────────────────────────────────────────────
 
-        private sealed class FlexItem(CssBox box, double naturalMainSize, double hypotheticalMainSize)
+        private sealed class FlexItem(CssBox box, double naturalMainSize, double flexBaseSize)
         {
             public CssBox  Box                 { get; } = box;
             public double  NaturalMainSize      { get; } = naturalMainSize;
-            public double  HypotheticalMainSize { get; } = hypotheticalMainSize;
-            public double  FinalMainSize        { get; set; } = hypotheticalMainSize;
+            public double  FlexBaseSize { get; } = flexBaseSize;
+            public double  FinalMainSize        { get; set; } = flexBaseSize;
 
             // The main size the box was last laid out at when something other than the measurement did it (ResizeItem), so a later
             // pass compares the size it resolves to against what the box really holds, not against what it was first measured at.

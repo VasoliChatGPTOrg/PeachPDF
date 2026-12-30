@@ -894,6 +894,7 @@ namespace PeachBrackets.Html.Dom
             // steps: EnforceMaximumSize/EnforceMinimumSize and everything they call are content
             // negotiation with nothing to negotiate under fixed layout.
             var takenOver = TakesOverTheColumnWidths();
+            await MeasureLeastCaptionWidth(g);
 
             if (takenOver)
             {
@@ -1027,15 +1028,20 @@ namespace PeachBrackets.Html.Dom
             {
                 var top = _tableBox.Location.Y;
                 var beside = CssLayoutEngine.ExtentBesideFloatsWithBottom(_tableBox, top, block.ClientLeft, block.ClientRight);
-                var left = beside.Left + _tableBox.ActualMarginLeft;
+                if (beside.FloatsBottom is null) return;
 
-                if (left + width <= beside.Right + 0.5)
+                // The margins reach over the floats: only the border box stays clear of them.
+                var isLeftAuto = _tableBox.MarginLeft.Value.IsKeyword;
+                var isRightAuto = _tableBox.MarginRight.Value.IsKeyword;
+                var left = Math.Max(beside.Left, block.ClientLeft + (isLeftAuto ? 0 : _tableBox.ActualMarginLeft));
+                var right = Math.Min(beside.Right, block.ClientRight - (isRightAuto ? 0 : _tableBox.ActualMarginRight));
+
+                if (left + width <= right + 0.5)
                 {
-                    if (left > _tableBox.Location.X + 0.5)
-                    {
-                        _tableBox.Location = _tableBox.Location with { X = left };
-                    }
+                    if (isLeftAuto) left += (right - left - width) * (isRightAuto ? 0.5 : 1);
+                    else if (block.Direction.Value == DirectionMode.Rtl) left = right - width;
 
+                    _tableBox.Location = _tableBox.Location with { X = left };
                     return;
                 }
 
@@ -3378,45 +3384,44 @@ namespace PeachBrackets.Html.Dom
                 // real spare room; it must never shrink one below the content-based width already computed
                 // above it.
                 //
-                // The surplus is shared equally among the columns that can still grow and what one of them cannot take (it reached its maximum) is shared
-                // again among the rest, until it is used or none can grow: a single pass gave each column a share of what was left and never offered
-                // what a capped column left behind to the others, so a table with room for every column's maximum came out narrower than its content
-                // (a column of 67.5pt beside a 6.7pt one laid out at 45pt in 74pt of room).
-                for (var pass = 0; pass < _columnWidths.Length && availCellSpace - occupiedSpace > 0.001; pass++)
+                // Each column gets the same part of what it still lacks to its maximum (css-tables-3 section 4.4.3, and what the branch above does for a table
+                // with a width): a long description takes more of the room than the short column beside it.
+                var lacking = 0d;
+                for (var i = 0; i < _columnWidths.Length; i++)
+                    lacking += Math.Max(0, maxFullWidths[i] - _columnWidths[i]);
+
+                if (lacking > 0 && availCellSpace > occupiedSpace)
                 {
-                    var growable = 0;
+                    var part = Math.Min(1, (availCellSpace - occupiedSpace) / lacking);
                     for (var i = 0; i < _columnWidths.Length; i++)
-                        if (maxFullWidths[i] > _columnWidths[i]) growable++;
-                    if (growable == 0) break;
-
-                    var share = (availCellSpace - occupiedSpace) / growable;
-                    for (var i = 0; i < _columnWidths.Length; i++)
-                    {
-                        if (!(maxFullWidths[i] > _columnWidths[i])) continue;
-
-                        var temp = _columnWidths[i];
-                        _columnWidths[i] = Math.Min(_columnWidths[i] + share, maxFullWidths[i]);
-                        occupiedSpace += _columnWidths[i] - temp;
-                    }
+                        _columnWidths[i] += part * Math.Max(0, maxFullWidths[i] - _columnWidths[i]);
                 }
             }
         }
 
         /// <summary>
-        /// CSS 2.1 section 17.4: the table wrapper box is as wide as its widest caption, so a caption that declares a width wider than the row grid widens the
-        /// table. The widest declared caption width, as a border-box total; 0 when no caption declares one.
+        /// A table is at least as wide as its captions need (CSS 2.1 section 17.5.2, css-tables-3 section 4.3): each one's stated width, or that of its longest word or widest
+        /// picture. Without that a caption of long words ran out on both sides of a narrow table. The caption is as wide as the border box of the grid, so its
+        /// width, with its margins, is compared to that.
         /// </summary>
-        private double DeclaredCaptionWidth()
+        private async ValueTask MeasureLeastCaptionWidth(Canvas g)
         {
-            var widest = 0.0;
+            _leastCaptionWidth = 0;
             foreach (var caption in _captionBoxes)
             {
+                double width;
                 if (CssValueParser.IsValidLength(caption.Width) && !CssValueParser.DependsOnPercentage(caption.Width))
-                    widest = Math.Max(widest, CssValueParser.ParseLength(caption.Width, 0, caption) + caption.ActualBoxSizeIncludedWidth + TableInlineBoxSizeIncluded);
-            }
+                    width = CssValueParser.ParseLength(caption.Width, 0, caption) + caption.ActualBoxSizeIncludedWidth;
+                else if (!_isVertical)
+                    width = await CssLayoutEngine.GetMinContentWidth(g, caption);
+                else
+                    continue;
 
-            return widest;
+                _leastCaptionWidth = Math.Max(_leastCaptionWidth, width + (_isVertical ? 0 : caption.ActualMarginLeft + caption.ActualMarginRight));
+            }
         }
+
+        private double _leastCaptionWidth;
 
         /// <summary>
         /// Grows the columns until the table is as wide as its <c>min-width</c> (CSS 2.1 §10.4: the minimum wins over the maximum), the extra
@@ -3432,7 +3437,7 @@ namespace PeachBrackets.Html.Dom
                 ? 0
                 : CssValueParser.ParseLength(_tableBox.MinWidth, _tableBox.ParentBox!.AvailableWidth, _tableBox) + TableInlineBoxSizeIncluded;
 
-            minWidth = Math.Max(minWidth, DeclaredCaptionWidth());
+            minWidth = Math.Max(minWidth, _leastCaptionWidth);
 
             if (minWidth <= 0) return;
             var widthSum = GetWidthSum();
@@ -4072,7 +4077,7 @@ namespace PeachBrackets.Html.Dom
                 }
                 else
                 {
-                    caption.ActualRight = columnAxisStart + columnAxisExtent;
+                    PlaceCaptionAcross(caption, columnAxisStart, columnAxisExtent);
                     await LayoutUndivided(g, caption);
 
                     // Below the rows it is moved alone; above them it takes the table along (MoveTheTableOffAFootWithoutRoomForItsFirstRow).
@@ -4089,6 +4094,33 @@ namespace PeachBrackets.Html.Dom
             }
 
             return currentPos;
+        }
+
+        /// <summary>
+        /// The left and right edges of a caption: a block as wide as the table less its margins, or as wide as it says, with what is left over in its automatic margins
+        /// (CSS 2.1 sections 10.3.3 and 17.4).
+        /// </summary>
+        private static void PlaceCaptionAcross(CssBox caption, double left, double extent)
+        {
+            var isLeftAuto = !caption.MarginLeft.Value.IsValue;
+            var isRightAuto = !caption.MarginRight.Value.IsValue;
+            var before = isLeftAuto ? 0 : caption.ActualMarginLeft;
+            var after = isRightAuto ? 0 : caption.ActualMarginRight;
+            var width = extent - before - after;
+
+            if (OuterWidthOf(caption.Width) is { } stated) width = stated;
+            if (OuterWidthOf(caption.MaxWidth) is { } most) width = Math.Min(width, most);
+            if (OuterWidthOf(caption.MinWidth) is { } least) width = Math.Max(width, least);
+
+            var room = Math.Max(0, extent - before - after - width);
+            if (isLeftAuto) before = isRightAuto ? room / 2 : room;
+            else if (!isRightAuto && caption.ParentBox!.Direction.Value == DirectionMode.Rtl) before += extent - before - after - width;
+
+            caption.Location = new PaintPoint(left + before, caption.Location.Y);
+            caption.ActualRight = left + before + Math.Max(0, width);
+
+            double? OuterWidthOf(string value) =>
+                CssValueParser.IsValidLength(value) ? CssValueParser.ParseLength(value, extent, caption) + caption.ActualBoxSizeIncludedWidth : null;
         }
 
         /// <summary>
@@ -4280,7 +4312,7 @@ namespace PeachBrackets.Html.Dom
                     _topCaptions,
                     _isVertical ? _tableBox.Location.Y : _tableBox.Location.X,
                     _isVertical ? _tableBox.Location.X : _tableBox.Location.Y,
-                    _firstSliceEnd is { } sliceEnd ? sliceEnd - _tableBox.Location.Y : Math.Max(GetWidthSum(), DeclaredCaptionWidth()));
+                    _firstSliceEnd is { } sliceEnd ? sliceEnd - _tableBox.Location.Y : Math.Max(GetWidthSum(), _leastCaptionWidth));
                 _topCaptionsHeight = topCaptionsBottom - (_isVertical ? _tableBox.Location.X : _tableBox.Location.Y);
             }
 

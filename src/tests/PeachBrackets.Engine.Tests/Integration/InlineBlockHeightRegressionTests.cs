@@ -78,8 +78,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             var word = FindFirstWord(button!);
             Assert.NotNull(word);
 
+            // (Its line, that is: the glyphs of a font reach out of a line of `line-height: normal` by a fraction of a point here.)
             var expectedHeight = button!.ActualBorderTopWidth + button.ActualPaddingTop
-                + word!.Height
+                + button.ActualLineHeight
                 + button.ActualBorderBottomWidth + button.ActualPaddingBottom;
             var actualHeight = wrapper!.ActualBottom - wrapper.Location.Y;
 
@@ -158,10 +159,12 @@ namespace PeachBrackets.Engine.Tests.Integration
             var word = FindFirstWord(button);
             Assert.NotNull(word);
 
-            Assert.True(word!.Top >= rect.Top + 6 - 0.1,
-                $"Button label (top={word.Top}) must sit at least padding-top (6) below the box top ({rect.Top})");
-            Assert.True(word.Bottom <= rect.Bottom - 6 + 0.1,
-                $"Button label (bottom={word.Bottom}) must end at least padding-bottom (6) above the box bottom ({rect.Bottom})");
+            // The line of the label is what the padding is around: the glyphs reach out of a line of `line-height: normal` by a fraction of a point.
+            var (lineTop, lineBottom) = LineOf(button);
+            Assert.True(lineTop >= rect.Top + 6 - 0.1,
+                $"Button label (line top={lineTop}, word top={word!.Top}) must sit at least padding-top (6) below the box top ({rect.Top})");
+            Assert.True(lineBottom <= rect.Bottom - 6 + 0.1,
+                $"Button label (line bottom={lineBottom}, word bottom={word.Bottom}) must end at least padding-bottom (6) above the box bottom ({rect.Bottom})");
         }
 
         [Fact]
@@ -350,10 +353,9 @@ body { font: 9pt Arial, sans-serif; margin: 0 }
             var word = FindFirstWord(button);
             Assert.NotNull(word);
 
-            Assert.True(rect.Bottom >= word!.Bottom + 30 - 0.1,
-                $"Box rect bottom ({rect.Bottom}) must extend padding-bottom (30) below the words (bottom={word.Bottom})");
-            Assert.True(Math.Abs(rect.Top - word.Top) < 0.1,
-                $"With no padding-top the rect top ({rect.Top}) must coincide with the word band top ({word.Top})");
+            var (lineTop, lineBottom) = LineOf(button);
+            Assert.Equal(lineBottom + 30, rect.Bottom, 1);
+            Assert.Equal(lineTop, rect.Top, 1);
         }
 
         // A ::before/::after pseudo-element carries its generated text directly on its own box
@@ -384,8 +386,9 @@ body { font: 9pt Arial, sans-serif; margin: 0 }
             var word = FindFirstWord(pseudo);
             Assert.NotNull(word);
 
-            Assert.True(word!.Top >= rect.Top + 6 - 0.1,
-                $"Pseudo-element label (top={word.Top}) must sit at least padding-top (6) below the box top ({rect.Top})");
+            var (lineTop, _) = LineOf(pseudo);
+            Assert.True(lineTop >= rect.Top + 6 - 0.1,
+                $"Pseudo-element label (line top={lineTop}, word top={word!.Top}) must sit at least padding-top (6) below the box top ({rect.Top})");
         }
 
         // The §8.1 inset shift runs after word flow already page-broke each word - a padded
@@ -514,6 +517,13 @@ body { font: 9pt Arial, sans-serif; margin: 0 }
         }
 
         #region Helpers
+
+        /// <summary>The one line an inline-block holds: such a box has lines of its own (CSS 2.1 §9.2.4), which are as tall as its <c>line-height</c>.</summary>
+        private static (double Top, double Bottom) LineOf(CssBox inlineBlock)
+        {
+            var line = Assert.Single(inlineBlock.LineBoxes);
+            return (line.LineTop, line.LineTop + inlineBlock.ActualLineHeight);
+        }
 
         private static async Task<(CssBox root, HtmlContainerInt container)> BuildCssBoxTree(string html)
         {

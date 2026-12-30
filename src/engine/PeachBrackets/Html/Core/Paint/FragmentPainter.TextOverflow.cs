@@ -332,7 +332,7 @@ namespace PeachBrackets.Html.Paint
                 // word's kept run and the ellipsis glyph go through DrawWordGlyphs directly, not
                 // PaintWordSequence, so they need their own copy of the same guard.
                 if (c.KeptText.Length > 0 && IsVisible(g, c.KeptRect)) DrawWordGlyphs(g, box, wf.Word, c.KeptRect, c.KeptText, c.KeptSize,
-                    precededBySeparator: wf.Word.PrecededByWordSeparator, separatorEdge: PrecedingWordEdge(g, wf.Word, c.KeptRect), partFeatures: c.KeptFeatures);
+                    precededBySeparator: wf.Word.DrawsASpaceBefore, separatorEdge: PrecedingWordEdge(g, wf.Word, c.KeptRect), partFeatures: c.KeptFeatures);
             }
 
             DrawEllipsis(g, box, wf.Word, isVertical, isRtl, plan.EllipsisAnchor, wf.Rect);

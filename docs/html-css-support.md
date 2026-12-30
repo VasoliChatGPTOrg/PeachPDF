@@ -197,7 +197,7 @@ Example:
 | Element | MDN Reference | Notes |
 |---------|--------------|-------|
 | `table` | [table](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/table) | Full support. The legacy attributes follow the HTML Standard's rendering rules: `align` places the table itself (`left` and `right` float it, `center` gives it auto side margins) and does not change the text alignment of its cells, and `cellpadding` and `border` are presentational hints of the cells, so a `padding` or `border` the author declares on a cell (inline or in a stylesheet) wins over them, the way an HTML email's `<table cellpadding="0">` with padded `<td style="padding: …">` cells expects. A `td` or `th` has the browser's default `padding: 1px` when neither of them says otherwise, a table inside a cell is as wide there as it is on its own, its `border-spacing` included, and a cell's declared `width` is what its column prefers (a percentage is the cell's whole share of the table, padding included; a `colspan` cell's width includes the spacing between its columns). `align` matches the exact value, ASCII case-insensitively; on a `td`, `tr`, `div` or `p` it still sets `text-align`. Any `rules` value other than `none` switches the table to `border-collapse: collapse`, and `rules="groups"` draws a 1px solid line after each `thead` and `tbody`; the other `rules` values (`rows`, `cols`, `all`) do not yet draw their lines. The HTML Standard's own rendering rule gives a `table` element `box-sizing: border-box`, so its own `width`/`height`/`min-*`/`max-*` already cover its own `padding` and `border` (a `display: table` element with no author `box-sizing` stays `content-box`, [CSS Sizing 3](https://developer.mozilla.org/en-US/docs/Web/CSS/box-sizing)'s own default) — see [`padding`](#box-model) below |
-| `caption` | [caption](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/caption) | Full support. A caption is not broken between pages: with too little room for it, the header and the first row the table begins on the next page |
+| `caption` | [caption](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/caption) | Full support. A caption is not broken between pages: with too little room for it, the header and the first row the table begins on the next page The table is at least as wide as the longest word or widest picture of its caption, or the `width` the caption states; its margins stay between it and the grid. |
 | `col` | [col](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/col) | Width attribute is applied |
 | `colgroup` | [colgroup](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/colgroup) | Full support |
 | `tbody` | [tbody](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/tbody) | Full support |
@@ -951,56 +951,18 @@ screen. They are inline-blocks, so `width`, `height`, `border`, `background` and
 **Known gaps:** `display: contents` on an element *inside* an inline `<svg>` or `<math>` (`<g>`, `<tspan>`,
 `<use>`, `<mrow>`, …) has no effect, because those renderers do not read the CSS `display` property.
 
-#### Atomic inline-level layout is approximated, not fully atomic
+#### Atomic inline-level boxes
 
-An `inline-block` whose content **fits on one line** has that content flowed through the
-surrounding inline formatting context rather than being laid out as one opaque unit. The content
-is correctly inset by its own border+padding (its label sits inside the padding box, and the line
-reserves the full padding box height), and a non-`auto` `width` sizes it as declared
-([CSS 2.1 §10.3.9](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width) uses shrink-to-fit
-only for `width: auto`): the box's background, border and overflow clip are painted at that width
-whether or not its content fills it — an empty one included, which is what makes the fixed-width
-label column and the empty-bordered-box checkbox glyph work — and the line reserves the same
-width, honoring `box-sizing`. Percentage widths resolve against the containing block's content
-width, just as they do on other boxes.
+An `inline-block`, `inline-flex`, `inline-grid` or `inline-table` is laid out as one box with lines of its own
+([css-display-3 §2.3](https://www.w3.org/TR/css-display-3/#atomic-inline)). The line it stands on is made around its margin box
+([CSS 2.1 §10.8](https://www.w3.org/TR/CSS21/visudet.html#line-height)), and a box that does not fit in what is left of the line begins the next one
+([§9.4.2](https://www.w3.org/TR/CSS21/visuren.html#inline-formatting)). Its `width` is as stated, or shrink-to-fit
+([§10.3.9](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width)); percentages resolve against the containing block, a percentage height only where that
+height is definite. The baseline of an `inline-block` is that of its last line, of an `inline-flex` or `inline-grid` that of its first item, and of an
+`inline-table` that of its first row; one without any stands on its bottom margin edge.
 
-A non-`auto` `height`/`min-height` — including a percentage, resolved against the containing
-block's own height when that is itself definite
-([CSS 2.1 §10.5](https://www.w3.org/TR/CSS22/visudet.html#the-height-property)) — sizes the box's
-painted background, border and overflow clip the same way
-([CSS 2.1 §10.6.3](https://www.w3.org/TR/CSS22/visudet.html#normal-block)): the box paints at the
-declared (or floored-by-`min-height`) height whether or not its content fills it, and the line
-itself reserves that same height
-([CSS 2.1 §10.8](https://www.w3.org/TR/CSS21/visudet.html#line-height)). The extra height grows
-from whichever edge the box's `vertical-align` anchors — the box's own top for `top` and the
-default `baseline` on a box with real content, its own bottom for `bottom`/`text-bottom`, split
-evenly around its own center for `middle` — except the one case noted in the gap below. A declared
-height smaller than the content's own natural height is not shrunk to — the painted box always
-keeps at least its natural height, the same "never pulled back" rule a wider-than-declared `width`
-already gets.
-
-A box whose content **does not** fit on one line inside it — because it declares a `width`
-narrower than its content, or because its content is wider than the containing block — is instead
-laid out as a genuine atomic box: it establishes its own formatting context, breaks its lines at
-its own measure, and takes one place on the line that holds it, with its last line's baseline on
-that line's baseline. So a narrow `inline-block` holding a paragraph comes out as a narrow column
-of wrapped text, the way a browser lays it out, rather than as text broken at the width of the
-block around it. Content that genuinely cannot be broken — a single long word — still overflows
-the box rather than widening it. A box holding block-level content (a `<div>` inside an
-`inline-block`) has always been laid out this way.
-
-Two knock-on gaps remain:
-
-- An `inline-block` laid out as an independent formatting context (because it holds block-level
-  content or wraps its own inline content) moves whole to the next line when its margin box does not
-  fit, and a declared content-box `width` correctly grows by its padding and border. `inline-table`,
-  `inline-grid`, and `inline-flex` get the same treatment: each preflights an estimated used width
-  (a declared, non-percentage `width` as-is, or otherwise its own max-content width bounded by the
-  containing block) against what is left of the line and, if it does not fit, closes the line for it,
-  the same way an ordinary word wraps ([CSS 2.1 §9.4.2](https://www.w3.org/TR/CSS21/visuren.html#inline-formatting)).
-  The approximated one-line path described above preflights a declared `width` the same way. One
-  with an `auto` width still flows its content word by word, so it can discover that it does not
-  fit only after placing some of it, rather than moving the opaque box as a unit.
+Such a box is not broken between pages. The exception is an `inline-block` of text alone whose forced line breaks (`<br>`, preserved newlines) make it longer
+than a page: its lines go on from page to page.
 
 ### Pointer Interaction
 
