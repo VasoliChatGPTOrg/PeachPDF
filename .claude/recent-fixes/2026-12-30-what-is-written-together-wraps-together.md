@@ -1,0 +1,5 @@
+# What is written together wraps together, across elements too
+
+The wrap decision looked at one word, and at the words glued to it in the same box. The comma of `<i>word</i>,`, the word after the mark of a `<q>` or after `::before`, the rest of a word that is only partly emphasized: each stands in another box, and no line may end before it, so it ran past the end of the line, or of the page. The vertical flow has all words of a block in one list and was right.
+
+`WidthGluedAfterBox` walks on from the last word of a box to the next box of the line (`NextOnTheLine`: out through the ends of inline boxes, over floats and boxes that hold nothing, into the next one) until a line may end, and adds the margins, borders and padding on the way. It measures the boxes ahead of the flow, with the `::first-line` style where the line has one; the flow measures them again when it gets there. The same walk covers ruby columns, and a `white-space: nowrap` run takes along what is glued to its end. Where the word itself can be hyphenated, it is, before the pair is moved.

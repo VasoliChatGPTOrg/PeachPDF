@@ -6153,10 +6153,17 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// The width of the words of <paramref name="box"/> after the one at <paramref name="wordIndex"/> that a line may not end before,
         /// so they stay on the line the word does (the fragments one word is cut into when its characters come from different fonts, the
-        /// words the Unicode line breaking algorithm glues together).
+        /// words the Unicode line breaking algorithm glues together), on into the boxes after it when they go on to its end.
         /// </summary>
-        private static double GluedRunWidthAfter(Canvas g, CssBox box, int wordIndex)
+        private static async ValueTask<double> GluedRunWidthAfter(Canvas g, CssBox blockBox, CssBox box, int wordIndex, CssLineBoxCoordinates coordinates)
         {
+            var width = GluedWordsWidthAfter(g, box, wordIndex, out var reachesEnd);
+            return reachesEnd ? width + await WidthGluedAfterBox(g, blockBox, box, box.Words[^1], coordinates) : width;
+        }
+
+        private static double GluedWordsWidthAfter(Canvas g, CssBox box, int wordIndex, out bool reachesEnd)
+        {
+            reachesEnd = false;
             var width = 0d;
 
             for (var i = wordIndex + 1; i < box.Words.Count; i++)
@@ -6168,12 +6175,111 @@ namespace PeachBrackets.Html.Dom
                 // A preserved space that does not hang (break-spaces) stays with the word it follows, so it counts.
                 var staysOnTheLine = next.IsSpaces && next.OwnerBox.WhiteSpaceCollapse.Value == PeachBrackets.Css.WhiteSpaceCollapse.BreakSpaces;
                 if ((next.IsSpaces && !isIdeographicSpace && !staysOnTheLine) || next.IsLineBreak
-                    || (!next.SuppressWrapBefore && HasOrdinaryWrapOpportunityBefore(box.Words[i - 1], next))) break;
+                    || (!next.SuppressWrapBefore && HasOrdinaryWrapOpportunityBefore(box.Words[i - 1], next))) return width;
 
                 width += next.Width - MeasureTrailingHangingSpace(g, next);
             }
 
+            reachesEnd = true;
             return width;
+        }
+
+        /// <summary>
+        /// The width of what stands after <paramref name="box"/>, whose last word is <paramref name="last"/>, up to the first place a line may end: the comma of
+        /// `<i>word</i>,`, the word after a generated quotation mark, the rest of a word that is only partly emphasized. An element boundary is no place a line
+        /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between are part of it.
+        /// </summary>
+        private static async ValueTask<double> WidthGluedAfterBox(Canvas g, CssBox blockBox, CssBox box, CssRect last, CssLineBoxCoordinates coordinates)
+        {
+            var width = 0d;
+            var room = coordinates.Line.ContentRight - coordinates.Line.ContentLeft;
+
+            while (width <= room && !last.HasSpaceAfter && !last.IsLineBreak && last is CssRectWord)
+            {
+                if (NextOnTheLine(box, blockBox, out var spacing) is not { } next) break;
+
+                if (next.IsRubyColumn)
+                {
+                    var column = await GetMaxContentWidth(g, next);
+                    if (FirstWordOf(next.Boxes[0]) is { } first && !HasOrdinaryWrapOpportunityBefore(last, first)) width += spacing + column;
+                    break;
+                }
+
+                if (next.Words is not [CssRectWord, ..] || DomUtils.IsAtomicInline(next)) break;
+
+                await next.MeasureWordsSize(g);
+                if (blockBox.ResolvedFirstLineStyle is not null && coordinates.Line == blockBox.LineBoxes[0])
+                    next.ApplyFirstLineStyleOverride(g, next.FirstLineInlineStyle ?? blockBox.ResolvedFirstLineStyle);
+
+                var word = next.Words[0];
+                if (word.IsSpaces || word.IsLineBreak || HasOrdinaryWrapOpportunityBefore(last, word, DomUtils.IsBoxHasWhitespace(next))) break;
+
+                width += spacing + next.ActualMarginLeft + next.ActualBorderLeftWidth + next.ActualPaddingLeft;
+
+                if (word is CssRectWord { HyphenationCandidates.Count: > 0 } hyphenated && next.WhiteSpacePermitsWrapping)
+                {
+                    // The line may end inside it.
+                    var first = MeasureHyphenatedParts(g, hyphenated).First;
+                    width += first;
+                    if (first != word.Width) break;
+                }
+                else
+                {
+                    width += word.Width;
+                }
+
+                var reachesEnd = true;
+                width += next.WhiteSpacePermitsWrapping
+                    ? GluedWordsWidthAfter(g, next, 0, out reachesEnd)
+                    : next.Words.Skip(1).Sum(rest => rest.FullWidth);
+
+                if (!reachesEnd) break;
+
+                box = next;
+                last = next.Words[^1];
+                width -= Math.Min(width, MeasureEndHang(g, blockBox, last, HangingPunctuationFlags.AllowEnd | HangingPunctuationFlags.ForceEnd));
+            }
+
+            return width;
+        }
+
+        /// <summary>
+        /// The next box on the line after <paramref name="box"/> that holds words or is atomic, with the margins, borders and padding of the inline boxes that end and begin on
+        /// the way. Null at the end of the block, before a block, and where a box ends whose content is not of the same line.
+        /// </summary>
+        private static CssBox? NextOnTheLine(CssBox box, CssBox blockBox, out double spacing)
+        {
+            spacing = 0;
+
+            while (!ReferenceEquals(box, blockBox) && box.ParentBox is { } parent)
+            {
+                for (var index = parent.Boxes.IndexOf(box) + 1; index < parent.Boxes.Count; index++)
+                {
+                    var next = parent.Boxes[index];
+                    if (next.IsOutOfFlow || next.DerivedStyle.ActualDisplay == Keywords.None || CssBox.IsOutsideMarker(next)) continue;
+                    if (!next.IsInline) return null;
+                    if (next.Words.Count > 0 || DomUtils.IsAtomicInline(next) || next.IsRubyColumn) return next;
+
+                    spacing += next.ActualMarginLeft + next.ActualBorderLeftWidth + next.ActualPaddingLeft;
+
+                    if (next.Boxes.Count > 0)
+                    {
+                        // Its first child is reached as the one after nothing.
+                        parent = next;
+                        index = -1;
+                        continue;
+                    }
+
+                    spacing += next.ActualMarginRight + next.ActualBorderRightWidth + next.ActualPaddingRight;
+                }
+
+                if (ReferenceEquals(parent, blockBox) || !parent.IsInline || DomUtils.IsAtomicInline(parent)) return null;
+
+                spacing += parent.ActualMarginRight + parent.ActualBorderRightWidth + parent.ActualPaddingRight;
+                box = parent;
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -8385,6 +8491,7 @@ namespace PeachBrackets.Html.Dom
                     if (blockBoxPermitsWrap && b.IsNoWrapRun && coordinates.CurrentX > lineStartX && !continuesNoWrapRun)
                     {
                         var boxRight = coordinates.CurrentX + WidthOfWordsWithin(noWrapRunRoot);
+                        if (LastWordOf(noWrapRunRoot) is { } lastOfRun) boxRight += await WidthGluedAfterBox(g, blockBox, noWrapRunRoot, lastOfRun, coordinates);
 
                         var noWrapLimitRight = isRtl
                             ? coordinates.Line.ContentRight - GetLineTextIndent(blockBox, coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak)
@@ -8516,7 +8623,16 @@ namespace PeachBrackets.Html.Dom
                             previousWord, word, coordinates.TrailingRegionalIndicatorCount,
                             coordinates.TrailingGraphemeContext);
 
-                        if (!word.SuppressWrapBefore && overflows && !word.IsLineBreak && !wrapNoWrapBox &&
+                        // A word the line may end before takes with it the words after it that the line may not end before (css-text-3 section 5: a
+                        // line breaks only at a soft wrap opportunity), so `中⦘`, where the ⦘ cannot start a line, wraps as a pair when the pair does
+                        // not fit, rather than the ⦘ overflowing the line it was glued to. They may be in the boxes after it: the comma of `<i>word</i>,`.
+                        var gluedRunOverflows = !overflows && hasOrdinaryWrapBefore && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
+                            && !word.IsSpaces && word.HungEndWidth == 0d && !IsAtLineStart(coordinates) && !word.SuppressWrapBefore
+                            && await GluedRunWidthAfter(g, blockBox, b, wordIndex, coordinates) is > 0d and var gluedRunWidth
+                            && coordinates.CurrentX + word.Width + gluedRunWidth + rightSpacing + clonedTrailing
+                                > actualLimitRight + LineFitTolerance;
+
+                        if (!word.SuppressWrapBefore && (overflows || gluedRunOverflows) && !word.IsLineBreak && !wrapNoWrapBox &&
                             word.HyphenationCandidates is { Count: > 0 } &&
                             IsWithinHyphenateLimitLines(blockBox, coordinates.ConsecutiveHyphenatedLines) &&
                             IsWithinHyphenateLimitZone(blockBox, availableWidth, actualLimitRight - lineStartX) &&
@@ -8525,7 +8641,7 @@ namespace PeachBrackets.Html.Dom
                             b.Words[wordIndex] = prefixWord!;
                             b.Words.Insert(wordIndex + 1, suffixWord!);
                             word = prefixWord!;
-                            overflows = false;
+                            overflows = gluedRunOverflows = false;
                             coordinates.CurrentLineHyphenated = true;
                         }
 
@@ -8548,15 +8664,6 @@ namespace PeachBrackets.Html.Dom
                         var emergencyBoundaryWrap = overflows && !IsAtLineStart(coordinates)
                             && !hasOrdinaryWrapBefore && isGraphemeBoundary
                             && AllowsOverflowWrapAtBoundary(previousWord, word);
-                        // A word the line may end before takes with it the words after it that the line may not end before (css-text-3 section 5: a
-                        // line breaks only at a soft wrap opportunity), so `中⦘`, where the ⦘ cannot start a line, wraps as a pair when the pair does
-                        // not fit, rather than the ⦘ overflowing the line it was glued to.
-                        var rubyGluedAfter = wordIndex == b.Words.Count - 1 ? await RubyWidthGluedAfter(g, b, word) : 0d;
-                        var gluedRunOverflows = !overflows && hasOrdinaryWrapBefore && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
-                            && !word.IsSpaces && word.HungEndWidth == 0d && !IsAtLineStart(coordinates) && !word.SuppressWrapBefore
-                            && GluedRunWidthAfter(g, b, wordIndex) + rubyGluedAfter is > 0d and var gluedRunWidth
-                            && coordinates.CurrentX + word.Width + gluedRunWidth + rightSpacing + clonedTrailing
-                                > actualLimitRight + LineFitTolerance;
                         var wrapping = (!word.SuppressWrapBefore
                                 && (word.IsLineBreak || wrapNoWrapBox || ((overflows || gluedRunOverflows) && hasOrdinaryWrapBefore)))
                             || emergencyBoundaryWrap;

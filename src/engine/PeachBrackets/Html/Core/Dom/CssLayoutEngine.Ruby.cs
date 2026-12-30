@@ -202,15 +202,6 @@ namespace PeachBrackets.Html.Dom
             NeighborOnLine(column, before) is { Words.Count: > 0 } text && !DomUtils.IsAtomicInline(text) && text.GetEmHeight() <= column.GetEmHeight()
             && text.Words[before ? ^1 : 0] is { IsImage: false, IsLineBreak: false };
 
-        /// <summary>The width of the ruby column after <paramref name="word"/>, the last one of its box, when a line may not end between the two: an opening bracket goes with its base.</summary>
-        private static async ValueTask<double> RubyWidthGluedAfter(Canvas g, CssBox box, CssRect word)
-        {
-            if (word is not CssRectWord || box.HtmlContainer is not { HasRuby: true } || NeighborOnLine(box, before: false) is not { IsRubyColumn: true } column) return 0;
-
-            var width = await GetMaxContentWidth(g, column);
-            return FirstWordOf(column.Boxes[0]) is { } first && !HasOrdinaryWrapOpportunityBefore(word, first) ? width : 0;
-        }
-
         /// <summary>The width of the word after a ruby column when a line may not end between the two: a comma goes with the base before it.</summary>
         private static async ValueTask<double> WordWidthGluedAfterRuby(Canvas g, CssBox column)
         {
