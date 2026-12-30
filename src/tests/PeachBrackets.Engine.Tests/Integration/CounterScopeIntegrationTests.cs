@@ -54,6 +54,28 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal("1 1.1 1.2 1.3", output);
         }
 
+        [Fact]
+        public async Task CountersOfSeveralNames_DoNotTouchOneAnother()
+        {
+            // Numbered headings and a list with numbers of its own, as in most textbooks: every name is resolved over the same elements, and Chromium numbers them so.
+            var output = await GeneratedText(
+                "<style>div { counter-reset: ch; } h2 { counter-increment: ch; counter-reset: sec; } h2::before { content: counter(ch, upper-roman) ' '; }" +
+                "h4 { counter-increment: sec; } h4::before { content: counter(ch) '.' counter(sec) ' '; }" +
+                "ol { counter-reset: item; } li { list-style: none; counter-increment: item; } li::before { content: '(' counter(item) ')/' counter(list-item) ' '; }</style>" +
+                "<div><h2></h2><h4></h4><h4></h4><ol><li></li><li></li></ol><h2></h2><h4></h4><ol><li></li></ol><h4></h4></div>");
+
+            Assert.Equal("I 1.1 1.2 (1)/1 (2)/2 II 2.1 (1)/1 2.2", output);
+        }
+
+        [Fact]
+        public async Task AnIncrementOfACounterNothingReset_StartsFromZero()
+        {
+            // css-lists-3 section 4.4: a counter that does not exist is made with the value 0 before it is incremented.
+            var output = await GeneratedText("<style>p { counter-increment: k 5 m -2; } p::before { content: counter(k) '/' counter(m) ' '; }</style><p></p><p></p>");
+
+            Assert.Equal("5/-2 10/-4", output);
+        }
+
         private static async Task<string> GeneratedText(string body)
         {
             var renderContext = new HtmlRenderContext { PixelsPerPoint = 1.0 };

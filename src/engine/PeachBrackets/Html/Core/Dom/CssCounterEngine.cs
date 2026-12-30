@@ -105,9 +105,9 @@ namespace PeachBrackets.Html.Dom
             return number.ToString(CultureInfo.InvariantCulture);
         }
 
-        private static void ApplyCounterResets(CssBox box)
+        private static void ApplyCounterResets(CssBox box, string counterName)
         {
-            foreach (var entry in CounterListGrammar.Parse(GetEffectiveCounterReset(box)))
+            foreach (var entry in CounterListGrammar.Parse(GetEffectiveCounterReset(box)).Where(entry => entry.Name == counterName))
             {
                 // A bare reversed(name) with no explicit value starts one more than the count of
                 // descendants in this scope that will increment the counter: each of the N contributors
@@ -130,9 +130,9 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
-        private static void ApplyCounterSets(CssBox box)
+        private static void ApplyCounterSets(CssBox box, string counterName)
         {
-            foreach (var entry in CounterListGrammar.Parse(GetEffectiveCounterSet(box)))
+            foreach (var entry in CounterListGrammar.Parse(GetEffectiveCounterSet(box)).Where(entry => entry.Name == counterName))
             {
                 // counter-set's own per-property default when a name carries no explicit integer is 0.
                 SetCounterValue(box, entry.Name, entry.Value ?? 0);
@@ -158,15 +158,15 @@ namespace PeachBrackets.Html.Dom
             return creatorIndex >= 0 && creatorIndex < parent.IndexOfChild(box);
         }
 
-        private static void ApplyCounterIncrements(CssBox box)
+        private static void ApplyCounterIncrements(CssBox box, string counterName)
         {
-            Dictionary<string, int> incrementValues = [];
+            int? increment = null;
 
-            foreach (var entry in CounterListGrammar.Parse(box.CounterIncrement))
+            foreach (var entry in CounterListGrammar.Parse(box.CounterIncrement).Where(entry => entry.Name == counterName))
             {
                 // counter-increment's own per-property default when a name carries no explicit integer
                 // is 1, which is what makes "counter-increment: a b" increment both by one.
-                incrementValues[entry.Name] = entry.Value ?? 1;
+                increment = entry.Value ?? 1;
             }
 
             // Per the CSS Lists spec, any box whose Display resolves to list-item automatically
@@ -176,31 +176,14 @@ namespace PeachBrackets.Html.Dom
             // selector (selectors can't match on a computed Display value), so it's applied here
             // directly. An author's own explicit counter-increment targeting list-item on the same
             // element still wins (already captured above, so it's not overwritten below).
-            if (box.DerivedStyle.ActualDisplay == Keywords.ListItem && !incrementValues.ContainsKey(Keywords.ListItem))
-            {
-                var currentListItemCounter = box.GetCounterOrNull(Keywords.ListItem);
-                incrementValues[Keywords.ListItem] = currentListItemCounter is { IsReversed: true } ? -1 : 1;
-            }
+            if (counterName == Keywords.ListItem && box.DerivedStyle.ActualDisplay == Keywords.ListItem)
+                increment ??= box.GetCounterOrNull(Keywords.ListItem) is { IsReversed: true } ? -1 : 1;
 
-            foreach (var incrementEntry in incrementValues)
-            {
-                if (box.TryGetCounter(incrementEntry.Key, out var counterValue))
-                {
-                    var targetValue = counterValue.Value + incrementEntry.Value;
+            if (increment is not { } by) return;
 
-                    var incrementedCounter = counterValue with
-                    {
-                        Value = targetValue
-                    };
-
-                    box.Counters[incrementEntry.Key] = incrementedCounter;
-                }
-                else
-                {
-                    var newCounter = new CssCounter(incrementEntry.Key, 1, false, true, null, ScopeParentOf(box, incrementEntry.Key), box);
-                    box.Counters[incrementEntry.Key] = newCounter;
-                }
-            }
+            box.Counters[counterName] = box.TryGetCounter(counterName, out var counter)
+                ? counter with { Value = counter.Value + by }
+                : new CssCounter(counterName, by, false, true, null, ScopeParentOf(box, counterName), box);
         }
 
         /// <summary>
@@ -433,10 +416,10 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            ApplyCounterResets(currentBox);
-            ApplyCounterIncrements(currentBox);
-            ApplyCounterSets(currentBox);
-
+            // Only the counter that is asked for: another one the box names has not been inherited yet, and is applied when it is asked for itself.
+            ApplyCounterResets(currentBox, counterName);
+            ApplyCounterIncrements(currentBox, counterName);
+            ApplyCounterSets(currentBox, counterName);
         }
 
         /// <summary>
