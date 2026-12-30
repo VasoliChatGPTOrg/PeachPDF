@@ -5997,11 +5997,7 @@ namespace PeachBrackets.Html.Dom
             OpenNextLine(blockBox, coordinates, lineSpacing, lineStartX,
                 coordinates.WordOrdinal, followsForcedBreak: false, isRtl);
 
-            var leftFloat = LeftFloatAt(coordinates, box, g);
-            if (leftFloat is not null)
-            {
-                coordinates.CurrentX = FloatLeftEdge(g, leftFloat, coordinates, box);
-            }
+            StepBesideLeftFloat(g, blockBox, box, coordinates, 0, atLineStart: true, isRtl);
 
             coordinates.CurrentX += leftSpacing + (clonesDecorations
                 ? DomUtils.ClonedInlineStart(b.ParentBox, blockBox)
@@ -6155,10 +6151,11 @@ namespace PeachBrackets.Html.Dom
         /// so they stay on the line the word does (the fragments one word is cut into when its characters come from different fonts, the
         /// words the Unicode line breaking algorithm glues together), on into the boxes after it when they go on to its end.
         /// </summary>
-        private static async ValueTask<double> GluedRunWidthAfter(Canvas g, CssBox blockBox, CssBox box, int wordIndex, CssLineBoxCoordinates coordinates)
+        /// <param name="room">What is left of the line after the word.</param>
+        private static async ValueTask<double> GluedRunWidthAfter(Canvas g, CssBox blockBox, CssBox box, int wordIndex, CssLineBoxCoordinates coordinates, double room)
         {
             var width = GluedWordsWidthAfter(g, box, wordIndex, out var reachesEnd);
-            return reachesEnd ? width + await WidthGluedAfterBox(g, blockBox, box, box.Words[^1], coordinates) : width;
+            return reachesEnd ? width + await WidthGluedAfterBox(g, blockBox, box, box.Words[^1], coordinates, room - width) : width;
         }
 
         private static double GluedWordsWidthAfter(Canvas g, CssBox box, int wordIndex, out bool reachesEnd)
@@ -6187,16 +6184,20 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// The width of what stands after <paramref name="box"/>, whose last word is <paramref name="last"/>, up to the first place a line may end: the comma of
         /// `<i>word</i>,`, the word after a generated quotation mark, the rest of a word that is only partly emphasized. An element boundary is no place a line
-        /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between are part of it.
+        /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between are part of it, and so is a
+        /// float between that the line has room for: it is placed beside the line and leaves the rest that much less.
         /// </summary>
-        private static async ValueTask<double> WidthGluedAfterBox(Canvas g, CssBox blockBox, CssBox box, CssRect last, CssLineBoxCoordinates coordinates)
+        /// <param name="room">What is left of the line after the box.</param>
+        private static async ValueTask<double> WidthGluedAfterBox(Canvas g, CssBox blockBox, CssBox box, CssRect last, CssLineBoxCoordinates coordinates, double room)
         {
             var width = 0d;
-            var room = coordinates.Line.ContentRight - coordinates.Line.ContentLeft;
+            var lineWidth = coordinates.Line.ContentRight - coordinates.Line.ContentLeft;
+            var floats = new List<CssBox>();
 
-            while (width <= room && !last.HasSpaceAfter && !last.IsLineBreak && last is CssRectWord)
+            while (width <= lineWidth && !last.HasSpaceAfter && !last.IsLineBreak && last is CssRectWord)
             {
-                if (NextOnTheLine(box, blockBox, out var spacing) is not { } next) break;
+                floats.Clear();
+                if (NextOnTheLine(box, blockBox, out var spacing, floats) is not { } next) break;
 
                 if (next.IsRubyColumn)
                 {
@@ -6213,6 +6214,12 @@ namespace PeachBrackets.Html.Dom
 
                 var word = next.Words[0];
                 if (word.IsSpaces || word.IsLineBreak || HasOrdinaryWrapOpportunityBefore(last, word, DomUtils.IsBoxHasWhitespace(next))) break;
+
+                foreach (var floated in floats)
+                {
+                    var floatWidth = await GetBoxWidth(g, floated, coordinates.CurrentY) + floated.ActualBoxSizeIncludedWidth + floated.ActualMarginLeft + floated.ActualMarginRight;
+                    if (floatWidth > 0 && width + floatWidth <= room + DomUtils.FloatFitTolerance) width += floatWidth;
+                }
 
                 width += spacing + next.ActualMarginLeft + next.ActualBorderLeftWidth + next.ActualPaddingLeft;
 
@@ -6247,7 +6254,8 @@ namespace PeachBrackets.Html.Dom
         /// The next box on the line after <paramref name="box"/> that holds words or is atomic, with the margins, borders and padding of the inline boxes that end and begin on
         /// the way. Null at the end of the block, before a block, and where a box ends whose content is not of the same line.
         /// </summary>
-        private static CssBox? NextOnTheLine(CssBox box, CssBox blockBox, out double spacing)
+        /// <param name="floats">Takes the floats passed on the way.</param>
+        private static CssBox? NextOnTheLine(CssBox box, CssBox blockBox, out double spacing, List<CssBox> floats)
         {
             spacing = 0;
 
@@ -6256,7 +6264,9 @@ namespace PeachBrackets.Html.Dom
                 for (var index = parent.Boxes.IndexOf(box) + 1; index < parent.Boxes.Count; index++)
                 {
                     var next = parent.Boxes[index];
-                    if (next.IsOutOfFlow || next.DerivedStyle.ActualDisplay == Keywords.None || CssBox.IsOutsideMarker(next)) continue;
+                    if (next.DerivedStyle.ActualDisplay == Keywords.None || CssBox.IsOutsideMarker(next)) continue;
+                    if (next.IsFloated) floats.Add(next);
+                    if (next.IsOutOfFlow) continue;
                     if (!next.IsInline) return null;
                     if (next.Words.Count > 0 || DomUtils.IsAtomicInline(next) || next.IsRubyColumn) return next;
 
@@ -6336,17 +6346,18 @@ namespace PeachBrackets.Html.Dom
                 { HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: true, NestedInAColumn: false } columnContext } pageContainer
                 ? pageContainer.PageBottomOf(columnContext.SlotIndex) - pageContainer.TotalBandEndReservationFor(columnContext.SlotIndex)
                 : bandBottom;
-            var baseX = coordinates.Line.ContentLeft + (isRtl
+            var baseX = coordinates.Line.ContentLeft;
+            var indent = isRtl
                 ? 0
                 : GetLineTextIndent(blockBox, coordinates.Line.Equals(blockBox.LineBoxes[0]),
-                    coordinates.Line.FollowsForcedBreak));
+                    coordinates.Line.FollowsForcedBreak);
 
             // Asked from the line's own start: the point-collision lookup for a left float reports nothing
             // once the cursor is already beyond it.
             coordinates.CurrentX = baseX;
             var firstLeft = InThisColumn(LeftFloatAt(coordinates, box));
             var firstEdge = firstLeft is null ? baseX : firstLeft.FlowRightEdgeIn(box) + firstLeft.ActualMarginRight;
-            var inset = Math.Max(0, arrivedAtX - Math.Max(firstEdge, baseX));
+            var inset = Math.Max(0, arrivedAtX - Math.Max(firstEdge, baseX) - indent);
             coordinates.CurrentX = arrivedAtX;
 
             for (var shifts = 0; ; shifts++)
@@ -6355,7 +6366,7 @@ namespace PeachBrackets.Html.Dom
                 var leftFloat = InThisColumn(LeftFloatAt(coordinates, box));
                 var rightFloat = InThisColumn(RightFloatAt(coordinates, box));
 
-                var startX = (leftFloat is null ? baseX : leftFloat.FlowRightEdgeIn(box) + leftFloat.ActualMarginRight) + inset;
+                var startX = (leftFloat is null ? baseX : leftFloat.FlowRightEdgeIn(box) + leftFloat.ActualMarginRight) + indent + inset;
                 var limitRight = rightFloat is null
                     ? coordinates.Line.ContentRight
                     : rightFloat.FlowLeftEdgeIn(box) - rightFloat.ActualMarginLeft - rightSpacing;
@@ -6671,7 +6682,7 @@ namespace PeachBrackets.Html.Dom
             var shiftedLine = 0.0;
 
             if (!IsAtLineStart(coordinates)
-                && ((floatIsBesideTheLine && (FloatOverlapsLineWords(b, coordinates.Line) || FloatOverlapsMovableAtomics(b, coordinates.Line)))
+                && ((floatIsBesideTheLine && (FloatOverlapsLineWords(b, coordinates.Line, LineStartIndent(blockBox, b, coordinates.Line)) || FloatOverlapsMovableAtomics(b, coordinates.Line)))
                     || (overlapsLineBox && lineCanWrap)))
             {
                 if (overlapsLineBox && lineCanWrap)
@@ -6861,10 +6872,18 @@ namespace PeachBrackets.Html.Dom
             return false;
         }
 
-        private static bool FloatOverlapsLineWords(CssBox floated, CssLineBox line)
+        /// <summary>The `text-indent` of a line at the side <paramref name="floated"/> stands on, or 0 when that is not the side the line begins at.</summary>
+        private static double LineStartIndent(CssBox blockBox, CssBox floated, CssLineBox line) =>
+            floated.EffectiveFloatSide == (blockBox.Direction.Value == DirectionMode.Rtl ? Floating.Right : Floating.Left)
+                ? GetLineTextIndent(blockBox, line.Equals(blockBox.LineBoxes[0]), line.FollowsForcedBreak)
+                : 0;
+
+        private static bool FloatOverlapsLineWords(CssBox floated, CssLineBox line, double indent)
         {
-            var left = floated.FlowLeftEdge - floated.ActualMarginLeft;
-            var right = floated.FlowRightEdge + floated.ActualMarginRight;
+            // The indent is measured from the float, so words in it have to move too.
+            var isLeft = floated.EffectiveFloatSide == Floating.Left;
+            var left = floated.FlowLeftEdge - floated.ActualMarginLeft - (isLeft ? 0 : Math.Max(0, indent));
+            var right = floated.FlowRightEdge + floated.ActualMarginRight + (isLeft ? Math.Max(0, indent) : 0);
 
             return line.Words.Any(w => w.Left < right && w.Right > left);
         }
@@ -6894,14 +6913,14 @@ namespace PeachBrackets.Html.Dom
 
             if (floated.EffectiveFloatSide == Floating.Right)
             {
-                var move = floated.FlowLeftEdge - floated.ActualMarginLeft - lastRight;
+                var move = floated.FlowLeftEdge - floated.ActualMarginLeft - LineStartIndent(blockBox, floated, line) - lastRight;
                 var leftFloat = LeftFloatAt(coordinates, blockBox);
                 var leftLimit = leftFloat is null ? line.ContentLeft : leftFloat.FlowRightEdgeIn(blockBox) + leftFloat.ActualMarginRight;
 
                 return firstLeft + move >= leftLimit - LineFitTolerance ? move : null;
             }
 
-            var shift = floated.FlowRightEdge + floated.ActualMarginRight - firstLeft;
+            var shift = floated.FlowRightEdge + floated.ActualMarginRight + LineStartIndent(blockBox, floated, line) - firstLeft;
             var rightFloat = RightFloatAt(coordinates, blockBox);
             var rightLimit = rightFloat is null ? line.ContentRight : rightFloat.FlowLeftEdgeIn(blockBox) - rightFloat.ActualMarginLeft;
 
@@ -7153,6 +7172,25 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The x a line at <paramref name="coordinates"/> must start at to clear the left float <paramref name="floatBox"/>: its margin edge, or its <c>shape-outside</c> edge over the line's band.</summary>
         private static double FloatLeftEdge(Canvas g, CssBox floatBox, CssLineBoxCoordinates coordinates, CssBox reader) =>
             FloatShapeOutline.LeftEdge(g, floatBox, coordinates.CurrentY, coordinates.Line.OwnerBox.ActualLineHeight, coordinates.Line.ContentLeft, reader);
+
+        /// <summary>
+        /// Moves the cursor past the left float it stands in, with <paramref name="spacing"/>. The line box begins at the float (CSS 2.1 section 9.5), so the
+        /// `text-indent` of the line is measured from there: the float is looked for from where the line would begin without the indent, and the indent is added to its edge.
+        /// </summary>
+        /// <returns>Whether there is such a float.</returns>
+        private static bool StepBesideLeftFloat(Canvas g, CssBox blockBox, CssBox reader, CssLineBoxCoordinates coordinates, double spacing, bool atLineStart, bool isRtl)
+        {
+            var indent = isRtl ? 0 : GetLineTextIndent(blockBox, coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak);
+            // After the first word only a negative one counts: the words it lets stand over the edge of the float are where they belong.
+            if (!atLineStart) indent = Math.Min(0, indent);
+
+            coordinates.CurrentX -= indent;
+            var leftFloat = LeftFloatAt(coordinates, reader, g);
+            if (leftFloat is not null) coordinates.CurrentX = FloatLeftEdge(g, leftFloat, coordinates, reader) + spacing;
+            coordinates.CurrentX += indent;
+
+            return leftFloat is not null;
+        }
 
         /// <summary>The right-float counterpart of <see cref="FloatLeftEdge"/>: the x a line must end at.</summary>
         private static double FloatRightEdge(Canvas g, CssBox floatBox, CssLineBoxCoordinates coordinates, CssBox reader) =>
@@ -8377,12 +8415,7 @@ namespace PeachBrackets.Html.Dom
                 // amount - re-applying the raw `leftSpacing` would put back exactly what `slice` suppresses.
                 var appliedLeftSpacing = childOpensHere || b.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone ? leftSpacing : 0;
 
-                var lastLeftIntersectingFloatBox = LeftFloatAt(coordinates, box, g);
-
-                if (lastLeftIntersectingFloatBox is not null)
-                {
-                    coordinates.CurrentX = FloatLeftEdge(g, lastLeftIntersectingFloatBox, coordinates, box) + appliedLeftSpacing;
-                }
+                StepBesideLeftFloat(g, blockBox, box, coordinates, appliedLeftSpacing, IsAtLineStart(coordinates), isRtl);
 
                 // Where b's own content box starts on this line, after every branch above that can
                 // establish it - which is what an atomic inline-level box's declared width has to be
@@ -8490,12 +8523,13 @@ namespace PeachBrackets.Html.Dom
 
                     if (blockBoxPermitsWrap && b.IsNoWrapRun && coordinates.CurrentX > lineStartX && !continuesNoWrapRun)
                     {
-                        var boxRight = coordinates.CurrentX + WidthOfWordsWithin(noWrapRunRoot);
-                        if (LastWordOf(noWrapRunRoot) is { } lastOfRun) boxRight += await WidthGluedAfterBox(g, blockBox, noWrapRunRoot, lastOfRun, coordinates);
-
                         var noWrapLimitRight = isRtl
                             ? coordinates.Line.ContentRight - GetLineTextIndent(blockBox, coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak)
                             : coordinates.Line.ContentRight;
+
+                        var boxRight = coordinates.CurrentX + WidthOfWordsWithin(noWrapRunRoot);
+                        if (LastWordOf(noWrapRunRoot) is { } lastOfRun)
+                            boxRight += await WidthGluedAfterBox(g, blockBox, noWrapRunRoot, lastOfRun, coordinates, noWrapLimitRight - boxRight);
 
                         if (boxRight > noWrapLimitRight + LineFitTolerance)
                             wrapNoWrapBox = true;
@@ -8628,7 +8662,7 @@ namespace PeachBrackets.Html.Dom
                         // not fit, rather than the ⦘ overflowing the line it was glued to. They may be in the boxes after it: the comma of `<i>word</i>,`.
                         var gluedRunOverflows = !overflows && hasOrdinaryWrapBefore && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
                             && !word.IsSpaces && word.HungEndWidth == 0d && !IsAtLineStart(coordinates) && !word.SuppressWrapBefore
-                            && await GluedRunWidthAfter(g, blockBox, b, wordIndex, coordinates) is > 0d and var gluedRunWidth
+                            && await GluedRunWidthAfter(g, blockBox, b, wordIndex, coordinates, availableWidth - word.Width) is > 0d and var gluedRunWidth
                             && coordinates.CurrentX + word.Width + gluedRunWidth + rightSpacing + clonedTrailing
                                 > actualLimitRight + LineFitTolerance;
 
@@ -8740,12 +8774,8 @@ namespace PeachBrackets.Html.Dom
                                 ClearAfterBreak(blockBox, br, coordinates);
                             }
 
-                            lastLeftIntersectingFloatBox = LeftFloatAt(coordinates, b, g);
-
-                            if (lastLeftIntersectingFloatBox is not null)
+                            if (StepBesideLeftFloat(g, blockBox, b, coordinates, leftSpacing, atLineStart: true, isRtl))
                             {
-                                coordinates.CurrentX = FloatLeftEdge(g, lastLeftIntersectingFloatBox, coordinates, b) + leftSpacing;
-
                                 // The line the word wrapped onto may have no room beside that float, as when the float is wider
                                 // than the line; the word goes below it, as it would have had it been about to open the line.
                                 if (blockBoxPermitsWrap && !word.IsLineBreak && (b.WhiteSpacePermitsWrapping || shiftsWordsThatCannotWrap))
@@ -8892,12 +8922,7 @@ namespace PeachBrackets.Html.Dom
                             UpdateTrailingTextState(word, coordinates.TrailingRegionalIndicatorCount,
                                 coordinates.TrailingGraphemeContext);
 
-                        lastLeftIntersectingFloatBox = LeftFloatAt(coordinates, box, g);
-
-                        if (lastLeftIntersectingFloatBox is not null)
-                        {
-                            coordinates.CurrentX = FloatLeftEdge(g, lastLeftIntersectingFloatBox, coordinates, box) + appliedLeftSpacing;
-                        }
+                        StepBesideLeftFloat(g, blockBox, box, coordinates, appliedLeftSpacing, wordOpensTheLine, isRtl);
 
                         // A preserved tab (CssRect.OriginalText - stable even though CssBox.MeasureWordsSize/
                         // ApplyFirstLineStyleOverride already overwrote Text/FirstLineText with an earlier,

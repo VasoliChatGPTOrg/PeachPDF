@@ -17,7 +17,5 @@ run; `FloatAfterTextMatchesBrowserTests` keeps a slice): 790 of 6,925 words diff
   [the table-cell gap](a-multicol-container-with-a-float-in-a-table-cell-is-not-columnized.md)).
 - **`shape-outside` is not supported by the shift rule** (#1785). Text wraps around the float's rectangle where a shaped float is involved, because the line's
   words are moved against the rectangle. A shape-aware line extent in `ExtentBesideFloats` would be needed.
-- **Whitespace-only text nodes on both sides of a float** (`<span>a</span> <div style="float:left"></div> <span>b</span>`) lose their space: the two words are
-  glued with no break opportunity between them, where a browser keeps one space. Running text and words with their own spaces are unaffected.
 
 **Crowded lines:** the post-wrap `ShiftEmptyLineBelowCrowdingFloats` call fires whenever a wrapped line is crowded by floats, not only by floats wider than the line. On the reviewer's float-first documents (320) and scroll containers with block children and floats (160), 84 and 43 differ from `main`. The net effect is positive (words over a float 760 to 561, word loss 70 to 0; 5 float-first documents and 1 scroll document get worse). Documents with floats up to 45% of the container are identical to `main`.

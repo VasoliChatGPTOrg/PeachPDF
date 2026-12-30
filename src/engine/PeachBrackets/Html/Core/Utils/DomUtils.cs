@@ -312,30 +312,24 @@ namespace PeachBrackets.Html.Utils
         }
 
         /// <summary>
-        /// Gets the previous sibling of this box.
+        /// The box before <paramref name="b"/> in the flow of its containing block: a sibling, or one of an inline box <paramref name="b"/> begins. Boxes
+        /// out of the flow (a float, an absolutely positioned or a running box) and those that generate no box are passed over.
         /// </summary>
-        /// <returns>Box before this one on the tree. Null if its the first</returns>
+        /// <returns>The box before, or null if <paramref name="b"/> comes first.</returns>
         public static CssBox? GetPreviousContainingBlockSibling(CssBox b)
         {
-            var conBlock = b;
-            var index = conBlock.ParentBox!.Boxes.IndexOf(conBlock);
-            while (conBlock.ParentBox != null && index < 1 && conBlock.DerivedStyle.ActualDisplay != Keywords.Block && conBlock.DerivedStyle.ActualDisplay != Keywords.Table && conBlock.DerivedStyle.ActualDisplay != Keywords.TableCell && conBlock.DerivedStyle.ActualDisplay != Keywords.ListItem)
+            for (var box = b; box.ParentBox is { } parent; box = parent)
             {
-                conBlock = conBlock.ParentBox;
-                index = conBlock.ParentBox != null ? conBlock.ParentBox.Boxes.IndexOf(conBlock) : -1;
-            }
-            conBlock = conBlock.ParentBox;
+                for (var index = parent.Boxes.IndexOf(box) - 1; index >= 0; index--)
+                {
+                    var sibling = parent.Boxes[index];
+                    if (!sibling.IsOutOfFlow && sibling.Position.Value != PositionMode.Running && sibling.DerivedStyle.ActualDisplay != Keywords.None) return sibling;
+                }
 
-            if (conBlock == null || index <= 0) return null;
-            var diff = 1;
-            var sib = conBlock.Boxes[index - diff];
-
-            while ((sib.DerivedStyle.ActualDisplay == Keywords.None || sib.Position.Value == PositionMode.Absolute || sib.Position.Value == PositionMode.Fixed || sib.Position.Value == PositionMode.Running) && index - diff - 1 >= 0)
-            {
-                sib = conBlock.Boxes[index - ++diff];
+                if (parent.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.Table or Keywords.TableCell or Keywords.ListItem) return null;
             }
 
-            return sib.DerivedStyle.ActualDisplay == Keywords.None ? null : sib;
+            return null;
         }
 
         /// <summary>
@@ -2311,7 +2305,7 @@ namespace PeachBrackets.Html.Utils
         /// </summary>
         private static bool IsLineContentIntersecting(CssFloatCoordinates coordinates, CssBox box, double offsetX, double offsetY)
         {
-            if (!(coordinates.OuterTop < BlockerBottom(box) - offsetY) || !(box.Location.Y - offsetY <= coordinates.OuterTop)) return false;
+            if (!(coordinates.OuterTop < BlockerBottom(box) - offsetY) || !(box.Location.Y - offsetY <= coordinates.InnerTop)) return false;
 
             var left = box.Location.X - offsetX - box.ActualMarginLeft;
             var right = BlockerRight(box) - offsetX + box.ActualMarginRight;
@@ -2330,7 +2324,7 @@ namespace PeachBrackets.Html.Utils
             var targetTop = targetBox.FlowOuterTopEdge + targetBox.RelativeOffsetY - offsetY;
             var targetBottom = targetBox.FlowOuterBottomEdge + targetBox.RelativeOffsetY - offsetY;
 
-            if (!(coordinates.OuterTop < targetBottom) || !(targetTop <= coordinates.OuterTop)) return false;
+            if (!(coordinates.OuterTop < targetBottom) || !(targetTop <= coordinates.InnerTop)) return false;
 
             var targetRight = targetBox.ActualRight - offsetX + targetBox.ActualMarginRight;
             var targetLeft = targetBox.Location.X - offsetX - targetBox.ActualMarginLeft;

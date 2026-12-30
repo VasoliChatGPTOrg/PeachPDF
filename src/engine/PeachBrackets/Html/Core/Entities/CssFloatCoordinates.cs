@@ -13,19 +13,19 @@ namespace PeachBrackets.Html.Entities
         public required double MarginRight { get; set; }
         public required double ReferenceWidth { get; set; }
 
-        /// <summary>The floating box's own top margin. Only a negative one matters: it puts the border-box <see cref="Top"/> above the margin edge the float has to clear.</summary>
+        /// <summary>The floating box's own top margin, which puts the border-box <see cref="Top"/> below the margin edge the float has to clear, or above it where it is negative.</summary>
         public double MarginTop { get; init; }
 
         private double? _outerTop;
 
         /// <summary>
         /// The margin-edge top the vertical-conflict test reads (CSS 2.1 §9.5.1 rule 5 compares outer tops). Unless
-        /// the caller states it, it is the border-box <see cref="Top"/> with a negative <see cref="MarginTop"/> taken
+        /// the caller states it, it is the border-box <see cref="Top"/> with <see cref="MarginTop"/> taken
         /// back out. Once the float has been moved by <see cref="DropTo"/> it is the edge the drop cleared.
         /// </summary>
         public double OuterTop
         {
-            get => _outerTop ?? Top + Math.Max(0, -MarginTop);
+            get => _outerTop ?? Top - MarginTop;
             init => _outerTop = value;
         }
 
@@ -53,8 +53,11 @@ namespace PeachBrackets.Html.Entities
         public void DropTo(double clearEdge)
         {
             Top = clearEdge + MarginTop;
-            _outerTop = Top + Math.Max(0, -MarginTop);
+            _outerTop = clearEdge;
         }
+
+        /// <summary>The lower of the two tops, the margin edge's and the border box's: a blocker that starts no lower than this overlaps the margin box or is beside the float's top.</summary>
+        public double InnerTop => Math.Max(OuterTop, Top);
 
         /// <summary>The right edge of the float's containing block (the column, in a multi-column container).</summary>
         public double ContainingRight { get; init; } = double.PositiveInfinity;

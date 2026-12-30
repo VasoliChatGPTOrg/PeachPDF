@@ -4280,11 +4280,13 @@ namespace PeachBrackets.Html.Parse
             // Boxes this pass drops are only marked: List.RemoveAt shifts the whole tail each time, which for a parent with
             // thousands of whitespace-only text children (a large <math>, a pretty-printed table) was the cost of the pass. The
             // loop runs from the end, so a removal is always above the box being decided and the live list below it is the
-            // original one; `nextLive` is the nearest live box above (the one the old code reached as Boxes[i + 1]) and
-            // `liveCount` what Boxes.Count was after the removals so far. The marked boxes are compacted out once at the end.
+            // original one; `liveCount` is what Boxes.Count was after the removals so far. The marked boxes are compacted out once at the end.
+            // White space is judged by the boxes of the flow on its two sides: `after` is the nearest one above, and `beforeIndex` the nearest
+            // one below, looked for again only once the loop has reached it.
             bool[]? removed = null;
             var removedCount = 0;
-            var nextLive = -1;
+            CssBox? after = null;
+            var beforeIndex = children.Count;
 
             for (var i = children.Count - 1; i >= 0; i--)
             {
@@ -4297,11 +4299,7 @@ namespace PeachBrackets.Html.Parse
                 // it is the dominant cost of parsing the document at all. Leave the subtree exactly as
                 // HTML parsing produced it; nothing downstream reads it (layout/paint already skip
                 // display:none via this same check in a dozen places across CssBox.cs).
-                if (childBox.DerivedStyle.ActualDisplay == Keywords.None)
-                {
-                    nextLive = i;
-                    continue;
-                }
+                if (childBox.DerivedStyle.ActualDisplay == Keywords.None) continue;
 
                 CssContentEngine.ApplyContent(childBox);
 
@@ -4370,12 +4368,22 @@ namespace PeachBrackets.Html.Parse
                     // inline box next to a misparented table-cell about to be wrapped into its own
                     // anonymous row/table is not an internal table box, so the whitespace next to it must
                     // stay, exactly as it would next to any other inline sibling.
-                    keepBox = keepBox || (i > 0 && nextLive >= 0
-                        && IsWhitespaceNeighborKeepWorthy(children[i - 1]) && IsWhitespaceNeighborKeepWorthy(children[nextLive])
-                        && !(IsInternalTableBoxOrCaption(children[i - 1]) && IsInternalTableBoxOrCaption(children[nextLive])));
+                    if (!keepBox)
+                    {
+                        if (beforeIndex >= i)
+                        {
+                            beforeIndex = i - 1;
+                            while (beforeIndex >= 0 && !IsInFlowNeighborOfWhitespace(children[beforeIndex])) beforeIndex--;
+                        }
 
-                    // is first/last box where is in inline box and it's next/previous box is inline
-                    keepBox = keepBox || (i == 0 && liveCount > 1 && children[nextLive].IsInline && box.IsInline) || (nextLive < 0 && liveCount > 1 && children[i - 1].IsInline && box.IsInline);
+                        var before = beforeIndex >= 0 ? children[beforeIndex] : null;
+
+                        keepBox = before is not null && after is not null
+                            ? IsWhitespaceNeighborKeepWorthy(before) && IsWhitespaceNeighborKeepWorthy(after)
+                                && !(IsInternalTableBoxOrCaption(before) && IsInternalTableBoxOrCaption(after))
+                            // is first/last box where is in inline box and it's next/previous box is inline
+                            : box.IsInline && (before ?? after) is { IsInline: true };
+                    }
 
                     if (keepBox)
                     {
@@ -4396,7 +4404,7 @@ namespace PeachBrackets.Html.Parse
                     CorrectTextBoxes(childBox);
                 }
 
-                nextLive = i;
+                if (IsInFlowNeighborOfWhitespace(childBox)) after = childBox;
             }
 
             if (removed is null) return;
@@ -4431,6 +4439,13 @@ namespace PeachBrackets.Html.Parse
                 if (childBox is CssBoxImage or CssBoxSvg && childBox.DerivedStyle.ActualDisplay == Keywords.Block
                     && !IsFlexOrGridContainer(box))
                 {
+                    // A float is out of the flow and goes among the text as any other float does (CSS 2.1 section 9.5). A block around it would end the line.
+                    if (childBox.IsFloated && IsAmongInlineContent(childBox))
+                    {
+                        childBox.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Inline, DisplayMode.Inline));
+                        continue;
+                    }
+
                     var block = CssBox.CreateBlock(childBox.ParentBox!, null, childBox);
                     block.IsReplacedBlockWrapper = true;
                     childBox.ParentBox = block;
@@ -4441,6 +4456,31 @@ namespace PeachBrackets.Html.Parse
                     // recursive
                     CorrectReplacedElementBoxes(childBox);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="box"/> stands in an inline box or in one run with inline content, so that it is part of the lines of that content.
+        /// </summary>
+        private static bool IsAmongInlineContent(CssBox box)
+        {
+            var parent = box.ParentBox!;
+            if (parent.IsInline) return true;
+
+            var index = parent.Boxes.IndexOf(box);
+            return Continues(-1) || Continues(1);
+
+            bool Continues(int step)
+            {
+                for (var i = index + step; i >= 0 && i < parent.Boxes.Count; i += step)
+                {
+                    var sibling = parent.Boxes[i];
+                    if (sibling.IsOutOfFlow || sibling.DerivedStyle.ActualDisplay == Keywords.None || sibling.IsSpaceOrEmpty) continue;
+
+                    return sibling.IsInline;
+                }
+
+                return false;
             }
         }
 
@@ -5463,6 +5503,15 @@ namespace PeachBrackets.Html.Parse
             return box.DerivedStyle.ActualDisplay is Keywords.TableCell or Keywords.TableRow or Keywords.TableColumn
                 or Keywords.TableColumnGroup or Keywords.TableCaption || box.IsTableRowGroupBox;
         }
+
+        /// <summary>
+        /// Whether white space beside <paramref name="child"/> is judged by it. Other white space and boxes that are not of the flow are passed over, as
+        /// css-text-3 section 1.5 has it: the space of `word &lt;img style="float: left"&gt; word` is between the two words.
+        /// </summary>
+        private static bool IsInFlowNeighborOfWhitespace(CssBox child) =>
+            !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None
+            && (child is not { PreservesSpaces: false, IsBrElement: false, IsBeforePseudoElement: false, IsAfterPseudoElement: false, Text: { } text }
+                || !HtmlUtils.IsNullOrCollapsibleWhitespace(text));
 
         /// <summary>
         /// Whether <paramref name="box"/> can stand next to a whitespace-only anonymous inline box without

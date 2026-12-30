@@ -8579,10 +8579,12 @@ namespace PeachBrackets.Html.Dom
             var floated = UnwrapSoleFloatChild(child);
             if (!floated.IsFloated || floated.Clear.Value is not ClearMode.None) return null;
 
-            var index = Boxes.IndexOf(child);
-            if (index <= 0) return null;
+            // The floats between are beside the same line; a block around one has no line of its own.
+            var index = Boxes.IndexOf(child) - 1;
+            while (index >= 0 && IsBlockAroundAnOutOfFlowBox(Boxes[index])) index--;
+            if (index < 0) return null;
 
-            var prev = Boxes[index - 1];
+            var prev = Boxes[index];
             if (prev.HtmlTag is not null || prev.IsExcludedFromFlow || prev.LineBoxes.Count == 0) return null;
 
             var lineTop = prev.LineBoxes[^1].LineTop;
@@ -11964,7 +11966,8 @@ namespace PeachBrackets.Html.Dom
                 // CSS Lists 3 §3.1: it sits beside the principal block box), so it must not stand in for the item's
                 // first child: otherwise it ends the chain here and a paragraph's top margin never collapses
                 // through the item (§8.3.1), leaving the marker a margin above its paragraph's first line.
-                var firstInFlowChild = current.Boxes.FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !b.IsTableGridDecorationBox && !IsOutsideMarker(b));
+                var firstInFlowChild = current.Boxes.FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !b.IsTableGridDecorationBox && !IsOutsideMarker(b)
+                    && !IsBlockAroundAnOutOfFlowBox(b));
                 if (firstInFlowChild == null || firstInFlowChild.Clear.Value != ClearMode.None || firstInFlowChild == current) break;
 
                 // Only a block-level child's margin is adjoining (CSS 2.1 section 8.3.1): the first child of a box that holds inline content is an inline-level
@@ -11992,6 +11995,13 @@ namespace PeachBrackets.Html.Dom
                 member._groupBlockStartMarginOverride = 0;
             }
         }
+
+        /// <summary>
+        /// Whether <paramref name="box"/> is an anonymous block around a single box that is not of the flow (a floated picture among blocks is given one). There is
+        /// nothing of the flow in it, so it is not what the margins of the boxes around it adjoin.
+        /// </summary>
+        private static bool IsBlockAroundAnOutOfFlowBox(CssBox box) =>
+            box.HtmlTag is null && !box.DerivedStyle.IsFlowRoot && box.Boxes.Count == 1 && box.Boxes[0].IsExcludedFromFlow;
 
         /// <summary>
         /// Takes the group value an ancestor's lookahead already resolved for this box, if it left one.
@@ -12366,7 +12376,7 @@ namespace PeachBrackets.Html.Dom
             // real - a 40pt margin on a `display: none` last child grew a bordered parent from 23pt to
             // 51pt. If no rendered in-flow child exists, there is no child margin or bottom to include.
             var lastNonFloatingBox = Boxes.LastOrDefault(b => IsBlockEndMarginChainMember(b)
-                && !(b.HtmlTag is null && !b.DerivedStyle.IsFlowRoot && b.Boxes.Count == 1 && b.Boxes[0].IsExcludedFromFlow))
+                && !IsBlockAroundAnOutOfFlowBox(b))
                 ?? Boxes.LastOrDefault(IsBlockEndMarginChainMember);
 
             if (lastNonFloatingBox is null)
