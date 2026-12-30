@@ -4083,7 +4083,7 @@ namespace PeachBrackets.Html
         /// The boxes that ask to re-run the pass that produced their previous fragment, keeping at most
         /// <c>Budget</c> line boxes there so their last fragment reaches its <c>widows</c> minimum.
         /// </summary>
-        private readonly List<(CssBox Box, int Budget, double FirstLineTop)> _widowsRewinds = [];
+        private List<(CssBox Box, int Budget, double FirstLineTop)> _widowsRewinds = [];
 
         /// <summary>The record the pass that runs was entered with.</summary>
         private BreakToken? _tokenOfThePass;
@@ -4471,7 +4471,41 @@ namespace PeachBrackets.Html
         /// </remarks>
         private bool TryRewindForWidows(ref BreakToken? token)
         {
-            if (token is null) return false;
+            if (RebuildForWidows(token) is not { } rebuilt) return false;
+
+            ForgetRecordedByPassesFrom(CurrentPassIndex);
+            PassRewind.RollBackTo(rebuilt, Root!.Boxes);
+            TruncatePassEntries(CurrentPassIndex);
+
+            token = rebuilt;
+            return true;
+        }
+
+        /// <summary>
+        /// Begins a pass of a float or an absolutely positioned box, which is resumed page by page on its own: what a paragraph in it asks for
+        /// (<see cref="RequestWidowsRewind"/>) is about that pass and not about the one of the page around it.
+        /// </summary>
+        /// <param name="token">the record the pass is entered with, or null for the first one</param>
+        /// <returns>what <see cref="CloseWidowsRequests"/> puts back</returns>
+        internal (BreakToken? Token, List<(CssBox Box, int Budget, double FirstLineTop)> Requests) OpenWidowsRequests(BreakToken? token)
+        {
+            var outer = (_tokenOfThePass, _widowsRewinds);
+            (_tokenOfThePass, _widowsRewinds) = (token, []);
+            return outer;
+        }
+
+        /// <summary>Ends such a pass. Returns the record to run it again with where a paragraph in it asked for more lines, and null otherwise.</summary>
+        internal BreakToken? CloseWidowsRequests((BreakToken? Token, List<(CssBox Box, int Budget, double FirstLineTop)> Requests) outer, BreakToken? token)
+        {
+            var rebuilt = _widowsRewinds.Count > 0 ? RebuildForWidows(token) : null;
+            (_tokenOfThePass, _widowsRewinds) = outer;
+            return rebuilt;
+        }
+
+        /// <summary>The record <paramref name="token"/> with the line budgets asked for in <see cref="_widowsRewinds"/>, or null where it names none of the boxes.</summary>
+        private BreakToken? RebuildForWidows(BreakToken? token)
+        {
+            if (token is null) return null;
 
             var rebuilt = token;
 
@@ -4485,14 +4519,7 @@ namespace PeachBrackets.Html
                 InvalidateEmittedFragmentsFor(box, firstLineTop);
             }
 
-            if (ReferenceEquals(rebuilt, token)) return false;
-
-            ForgetRecordedByPassesFrom(CurrentPassIndex);
-            PassRewind.RollBackTo(rebuilt, Root!.Boxes);
-            TruncatePassEntries(CurrentPassIndex);
-
-            token = rebuilt;
-            return true;
+            return ReferenceEquals(rebuilt, token) ? null : rebuilt;
         }
 
         /// <summary>

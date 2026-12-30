@@ -4261,6 +4261,7 @@ namespace PeachBrackets.Html.Dom
                         : Math.Max(floatContainer.SlotStartingAt(Math.Max(AbsoluteTopBeforePlacement(child), 0)), 0);
                     HashSet<BreakToken> entered = [];
                     BreakToken? lastToken = null;
+                    BreakToken? entry = null;
                     var stalledPasses = 0;
                     child.FragmentedAcrossFloatPasses = false;
                     try
@@ -4270,7 +4271,16 @@ namespace PeachBrackets.Html.Dom
                             var filling = floatContainer.CreateIndependentPageFragmentainer(child, slot, previous);
                             if (child.IsFloated) filling.TakeTheRoomOfRepeatedGroupsFrom(previous);
                             floatContainer.EnterNestedFragmentainer(filling);
+                            var requests = floatContainer.OpenWidowsRequests(entry);
                             await child.PerformLayoutImp(g, this, framePlacesChild);
+
+                            if (floatContainer.CloseWidowsRequests(requests, entry) is { } shorter)
+                            {
+                                PassRewind.RollBackTo(shorter, child.Boxes);
+                                child.ResumeAt(entry = shorter, null);
+                                continue;
+                            }
+
                             if (child.PendingBreakToken is not { } next) break;
 
                             if (child.IsPlacedOnALine && lastToken is null && !child.BelongsOnTheNextPage
@@ -4291,7 +4301,7 @@ namespace PeachBrackets.Html.Dom
                                 continue;
                             }
 
-                            child.ResumeAt(next, null);
+                            child.ResumeAt(entry = next, null);
                             child.FragmentedAcrossFloatPasses = child.IsFloated;
                             // Passes that resume at the same point in a different fragmentainer make no progress (the
                             // slot is part of the token, so exact equality never sees them): the driver's own guard.
@@ -9467,7 +9477,8 @@ namespace PeachBrackets.Html.Dom
 
                     if (boundaryY > Location.Y && boundaryY < ActualBottom)
                     {
-                        var linesBefore = LineBoxes.Count(l => l.LineBottom <= boundaryY);
+                        // A line stands where it begins: one whose text fits is kept although its half-leading reaches over the foot.
+                        var linesBefore = LineBoxes.Count(l => l.LineTop < boundaryY - 0.01);
                         var linesAfter = LineBoxes.Count - linesBefore;
 
                         // A paragraph that goes over several pages: the lines on the last one count, and the page before it gives some up.

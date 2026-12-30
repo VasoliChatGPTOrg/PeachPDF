@@ -59,7 +59,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.InRange(pages.Count, 2, 3);
         }
 
-        /// <summary>A float goes on page by page as the text does, whether it stands between blocks or among the words of the cell, and the next row is under it.</summary>
+        /// <summary>A float goes on page by page as the text does, whether it stands between blocks or among the words of the cell, and the next row is under it. Its last two lines stay together (widows).</summary>
         [Theory]
         [InlineData("<p>{0}</p><div class='float'>{1}</div><p>m1<br>m2</p>")]
         [InlineData("{0}<br><span class='float'>{1}</span>m1<br>m2")]
@@ -68,7 +68,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var pages = await PagesAsync(Table(string.Format(cell, Text(4), Text(11, "f"))));
 
             Assert.Equal(
-                [$"H@20 {Lines(4)} f1@120 m1@120 f2@140 m2@140 f3@160", "H@20 f4@40 f5@60 f6@80 f7@100 f8@120 f9@140 f10@160", "H@20 f11@40 last@60"], pages);
+                [$"H@20 {Lines(4)} f1@120 m1@120 f2@140 m2@140 f3@160", "H@20 f4@40 f5@60 f6@80 f7@100 f8@120 f9@140", "H@20 f10@40 f11@60 last@80"], pages);
         }
 
         /// <summary>A table in a cell with a header of its own: both headers are on every page with rows of it, and the text after it follows once.</summary>

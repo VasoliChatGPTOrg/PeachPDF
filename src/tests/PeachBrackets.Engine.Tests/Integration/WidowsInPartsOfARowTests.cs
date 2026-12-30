@@ -79,6 +79,40 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(("s0 " + pages).Split('|'), await PagesOf($"{Space(60)}<p>{Lines("a", lines)}</p><p>z</p>"));
         }
 
+        /// <summary>A float and an absolutely positioned box go on page by page on their own, beside the text around them, and a paragraph in one gives its lines up there too.</summary>
+        [Theory]
+        [InlineData("float:left", "<p>{0}</p>")]
+        [InlineData("float:left", "{0}")]
+        [InlineData("float:left", "<div><div><p>{0}</p></div></div>")]
+        [InlineData("position:absolute", "<p>{0}</p>")]
+        [InlineData("float:left", "<table><tr><td><p>p</p></td></tr><tr><td>{0}</td></tr></table>")]
+        public async Task AFloatOrAPositionedBox_KeepsTheLastTwoLinesTogether(string style, string content)
+        {
+            var isTable = content.Contains("table");
+            string[] expected = isTable ? ["s0 p3 a:4-6 b:3-7", "a:0-1 b:0-7", "b:0-2 z3"] : ["s0 a:3-6 b:3-7", "a:0-1 b:0-7", "b:0-2 z3"];
+
+            Assert.Equal(expected, await PagesOf(
+                $"{Space(60)}<div style='{style};width:60pt;font:10pt/20pt serif'>{string.Format(content, Lines("a", isTable ? 5 : 6))}</div><p style='padding-left:80pt'>{Lines("b", 16)}</p><p>z</p>"));
+        }
+
+        /// <summary>A float over three pages, and one that ends on the page a second one goes over.</summary>
+        [Fact]
+        public async Task FloatsOverSeveralPages_KeepTheirLastTwoLinesTogether()
+        {
+            Assert.Equal(["s0 a:3-7 b:3-6", "a:0-6 b:0-1", "a:0-1"], await PagesOf(
+                $"{Space(60)}<div style='float:left;width:60pt'><p>{Lines("a", 14)}</p></div><div style='float:left;width:60pt'><p>{Lines("b", 6)}</p></div>"));
+        }
+
+        /// <summary>A line whose text reaches over the foot by less than half a point stays on its page, and is none of those after a break: the paragraph is not moved for it.</summary>
+        [Theory]
+        [InlineData("0")]
+        [InlineData("3pt")]
+        [InlineData("4.4pt")]
+        public async Task ALineThatIsKeptAtTheFoot_CountsForItsPage(string margin)
+        {
+            Assert.Equal(["s0 a:6-7", "z0"], await PagesOf($"{Space(120)}<p style='margin-top:{margin}'>{Lines("a", 2)}</p><p>z</p>"));
+        }
+
         /// <summary>The lines each paragraph has on each page, from 0, a lone word with its line.</summary>
         private static async Task<List<string>> PagesOf(string body)
         {
