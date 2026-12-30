@@ -348,7 +348,7 @@ namespace PeachBrackets.Html
 
             _passesRewoundFor.Clear();
             Root.RearmBreakDecisions();
-            _widowsRewind = null;
+            _widowsRewinds.Clear();
             _runPullRewind = null;
 
             _stopAfterPass = stopAfter;

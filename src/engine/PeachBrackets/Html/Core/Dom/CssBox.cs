@@ -3514,15 +3514,12 @@ namespace PeachBrackets.Html.Dom
         /// is deciding whether a budget exists that satisfies both constraints at once.
         /// </para>
         /// <para>
-        /// <b>Two fragments only.</b> The budget is a line count for the fragment before the break, so it is
-        /// only meaningful when the lines before the break all sit in <i>one</i> fragment — otherwise a
-        /// budget below the count an earlier fragment already completed would be asking a fragmentainer that
-        /// is not being re-run to give lines up. A box spanning three fragmentainers therefore keeps the
-        /// whole-box push, which is what it had before.
+        /// <b>Only the fragment before the last gives lines up.</b> It is the one that is laid out again, so the budget may not fall below the lines the
+        /// fragments before that one completed.
         /// </para>
         /// <para>
         /// <b>The budget must satisfy <c>orphans</c> too.</b> Giving up lines to feed <c>widows</c> can only
-        /// go as far as leaving <c>orphans</c> lines behind; below that the two constraints cannot both hold
+        /// go as far as leaving <c>orphans</c> lines behind, and <c>widows</c> as well where that fragment follows a break itself; below that the constraints cannot all hold
         /// and §4.3's ladder gives one of them up rather than trading one violation for another.
         /// </para>
         /// </remarks>
@@ -3537,21 +3534,23 @@ namespace PeachBrackets.Html.Dom
             // What the fragment before the break may keep so the one after it reaches `widows`.
             var budget = LineBoxes.Count - widows;
 
-            if (budget < 1 || budget < orphans || budget >= linesBefore) return false;
+            if (budget < 1 || budget >= linesBefore) return false;
 
-            var firstSlot = HtmlContainer.PageIndexOf(LineBoxes[0].LineTop);
+            var slotBefore = HtmlContainer.PageIndexOf(LineBoxes[linesBefore - 1].LineTop);
+            var completedEarlier = 0;
+            while (HtmlContainer.PageIndexOf(LineBoxes[completedEarlier].LineTop) != slotBefore) completedEarlier++;
 
-            if (HtmlContainer.PageIndexOf(LineBoxes[linesBefore - 1].LineTop) != firstSlot) return false;
+            if (budget - completedEarlier < (completedEarlier > 0 ? Math.Max(orphans, widows) : orphans)) return false;
 
             // The lines given up move into the box's later fragment, so the two pages have to share one
             // measure or they arrive wrapped for the page they left.
             if (!HtmlContainer.MeasureIsSharedBetween(
-                    firstSlot, HtmlContainer.PageIndexOf(LineBoxes[^1].LineTop)))
+                    slotBefore, HtmlContainer.PageIndexOf(LineBoxes[^1].LineTop)))
             {
                 return false;
             }
 
-            if (!HtmlContainer.RequestWidowsRewind(this, budget)) return false;
+            if (!HtmlContainer.RequestWidowsRewind(this, budget, onlyWhereItStopped: PositionAssignedByEngine)) return false;
 
             _widowsRewindTaken = true;
             return true;
@@ -9302,7 +9301,7 @@ namespace PeachBrackets.Html.Dom
             //
             // Not for a vertical paragraph either: its lines stand side by side, and VerticalColumnFlow keeps its widows where they are cut.
             if (DomUtils.ContainsInlinesOnly(this) && LineBoxes.Count > 1 && !WritingMode.Value.IsVertical()
-                && !_earlyBreakTaken && !PositionAssignedByEngine && Position.Value is not PositionMode.Absolute
+                && !_earlyBreakTaken && Position.Value is not PositionMode.Absolute
                 && int.TryParse(Widows, out var widows) && OrphansOf(this) is var orphans
                 && (orphans > 1 || widows > 1))
             {
@@ -9321,6 +9320,16 @@ namespace PeachBrackets.Html.Dom
                         var linesBefore = LineBoxes.Count(l => l.LineBottom <= boundaryY);
                         var linesAfter = LineBoxes.Count - linesBefore;
 
+                        // A paragraph that goes over several pages: the lines on the last one count, and the page before it gives some up.
+                        if (linesAfter >= widows)
+                        {
+                            var lastSlot = HtmlContainer.PageIndexOf(LineBoxes[^1].LineTop);
+                            var onTheLast = 1;
+                            while (onTheLast < widows && HtmlContainer.PageIndexOf(LineBoxes[LineBoxes.Count - onTheLast - 1].LineTop) == lastSlot) onTheLast++;
+
+                            if (onTheLast < widows && TryKeepFewerLinesForWidows(LineBoxes.Count - onTheLast, widows, orphans)) return;
+                        }
+
                         // The per-line answer first: keep fewer lines in the fragment before the break so
                         // the one after it reaches its minimum. It needs no room in the destination, so it
                         // is not subject to the whole-box push's own fits-on-one-page test.
@@ -9335,9 +9344,9 @@ namespace PeachBrackets.Html.Dom
                         // arrives on a page of a different measure is wrapped for the page it left, which
                         // is worse than the line minimum it was serving. Asked against the destination's
                         // whole band, not the room remaining below this box's *current* offset - the push
-                        // lands the box fresh at that band's own content top.
+                        // lands the box fresh at that band's own content top. A cell or an item is where its engine put it, and is not pushed.
                         var ownPageIndex = constraint.Fragmentainer!.SlotIndex;
-                        if (linesBefore > 0 && linesAfter > 0 && (linesBefore < orphans || linesAfter < widows)
+                        if (!PositionAssignedByEngine && linesBefore > 0 && linesAfter > 0 && (linesBefore < orphans || linesAfter < widows)
                             && !HtmlContainer.KeepsThePageSmallItself(Location.Y)
                             && FitsInFragmentainer(constraint.AtNextSlot())
                             && HtmlContainer.MeasureIsSharedBetween(ownPageIndex, ownPageIndex + 1)

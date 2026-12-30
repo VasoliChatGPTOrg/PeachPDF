@@ -2991,9 +2991,7 @@ namespace PeachBrackets.Html
             var placedIn = PassEntryFor(changed);
             if (placedIn < 1) return null;
 
-            // The last entry for a slot before the one that placed it. A widows rewind records its pass a second time (the rebuilt record,
-            // for the same slot), so an index one back could name the superseded entry and roll the tree back over what the rewind
-            // already cut down; and widows or orphans can move a break back a page, which is why it is the pass before and not that one.
+            // The last entry for a slot before the one that placed it: widows or orphans can move a break back a page, which is why it is the pass before and not that one.
             var placedSlot = _passEntries[placedIn].Slot;
             var entry = -1;
             for (var i = placedIn - 1; i >= 1; i--)
@@ -3023,7 +3021,7 @@ namespace PeachBrackets.Html
             // A fresh layout starts with every correction available (once per head, once per box); the one this continues has spent some.
             _passesRewoundFor.Clear();
             Root.RearmBreakDecisions();
-            _widowsRewind = null;
+            _widowsRewinds.Clear();
             _runPullRewind = null;
 
             await LayoutDocument(g, _emitter, slot, token);
@@ -3870,6 +3868,7 @@ namespace PeachBrackets.Html
                     // driver back to it. Recorded before the pass runs, since that is the state re-entering
                     // it needs and nothing the pass produces can be part of it.
                     RecordPassEntry(slot, token);
+                    _tokenOfThePass = token;
 
                     if (HasFootnotes) _topsOfContinuedBoxes[CurrentPassIndex] = TopsOfContinuedBoxes(token);
 
@@ -3880,9 +3879,9 @@ namespace PeachBrackets.Html
                     // §5.4's widows is the one decision that reaches backwards: the pass that has just
                     // ended kept lines a later fragment needs, and it has to be run again with fewer.
                     // Nothing it produced is kept, so this is done before the pass is frozen.
-                    if (_widowsRewind is { } rewind && TryRewindForWidows(rewind, ref token))
+                    if (_widowsRewinds.Count > 0 && TryRewindForWidows(ref token))
                     {
-                        _widowsRewind = null;
+                        _widowsRewinds.Clear();
                         // A footnote-policy: line forced break this now-discarded pass took is exactly
                         // the kind of thing "nothing it produced is kept" (the comment above) refers to -
                         // the replayed pass needs its own fresh one-shot budget, or a call whose word
@@ -3894,7 +3893,7 @@ namespace PeachBrackets.Html
                         continue;
                     }
 
-                    _widowsRewind = null;
+                    _widowsRewinds.Clear();
 
                     // §4.3's keep-with-next run pull reaches back further than one pass: the run head was
                     // placed in a fragmentainer the driver has already left, so the pass that placed it is
@@ -4068,10 +4067,13 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>
-        /// A box's request to re-run the pass that produced its previous fragment, keeping at most
-        /// <c>Budget</c> line boxes there so its last fragment reaches its <c>widows</c> minimum.
+        /// The boxes that ask to re-run the pass that produced their previous fragment, keeping at most
+        /// <c>Budget</c> line boxes there so their last fragment reaches its <c>widows</c> minimum.
         /// </summary>
-        private (CssBox Box, int Budget, double FirstLineTop)? _widowsRewind;
+        private readonly List<(CssBox Box, int Budget, double FirstLineTop)> _widowsRewinds = [];
+
+        /// <summary>The record the pass that runs was entered with.</summary>
+        private BreakToken? _tokenOfThePass;
 
         /// <summary>
         /// What each fragmentainer pass was entered with, indexed by pass. The one thing re-entering an
@@ -4355,6 +4357,7 @@ namespace PeachBrackets.Html
             PassRewinds++;
             _emitter?.InvalidateFrom(rewoundSlot, pull.Head);
 
+            ForgetRecordedByPassesFrom(entry);
             PassRewind.RollBackTo(rewoundToken, Root!.Boxes);
 
             // The passes from this one on are about to run again, so the record of them describes a layout
@@ -4403,20 +4406,24 @@ namespace PeachBrackets.Html
         /// request was taken.
         /// </summary>
         /// <remarks>
-        /// One request per pass. Two boxes cannot both be rewound at once — the second's own fragment would
-        /// be rebuilt by the first's rewind anyway, and it asks again on the pass that follows.
+        /// Several boxes ask in one pass where they stopped beside one another, in the cells of a row or the items of a grid or flexbox: each is named by the record the pass
+        /// was entered with, and the pass is run again once for all of them. Any other box after the first is refused.
         /// </remarks>
-        internal bool RequestWidowsRewind(CssBox box, int budget)
+        /// <param name="box">the box whose last lines are too few</param>
+        /// <param name="budget">how many lines its previous fragment may keep</param>
+        /// <param name="onlyWhereItStopped">whether the request is refused where the record does not name the box, because nothing else could be done for it</param>
+        internal bool RequestWidowsRewind(CssBox box, int budget, bool onlyWhereItStopped)
         {
-            if (_widowsRewind is not null) return false;
+            if ((onlyWhereItStopped || _widowsRewinds.Count > 0)
+                && (_tokenOfThePass is null || !TryRebuildForBudget(_tokenOfThePass, box, budget, out _))) return false;
 
-            _widowsRewind = (box, budget, box.LineBoxes[0].LineTop);
+            _widowsRewinds.Add((box, budget, box.LineBoxes[0].LineTop));
             return true;
         }
 
         /// <summary>
-        /// Re-enters the pass that has just ended with <paramref name="rewind"/>'s box cut down to its line
-        /// budget, so the fragment after the break gets the lines <c>widows</c> asks for.
+        /// Re-enters the pass that has just ended with the boxes of <see cref="_widowsRewinds"/> cut down to their line
+        /// budgets, so the fragment after the break gets the lines <c>widows</c> asks for.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -4449,17 +4456,27 @@ namespace PeachBrackets.Html
         /// means. The caller then falls back to the whole-box push.
         /// </para>
         /// </remarks>
-        private bool TryRewindForWidows(
-            (CssBox Box, int Budget, double FirstLineTop) rewind, ref BreakToken? token)
+        private bool TryRewindForWidows(ref BreakToken? token)
         {
-            // A box around the paragraph has moved to this page since, in one piece, and the paragraph with it: it left no lines behind to give up.
-            if (rewind.Box.LineBoxes.Count == 0 || Math.Abs(rewind.Box.LineBoxes[0].LineTop - rewind.FirstLineTop) > 0.01) return false;
+            if (token is null) return false;
 
-            if (token is null || !TryRebuildForBudget(token, rewind.Box, rewind.Budget, out var rebuilt))
-                return false;
+            var rebuilt = token;
 
-            InvalidateEmittedFragmentsFor(rewind.Box, rewind.Box.LineBoxes[0].LineTop);
+            foreach (var (box, budget, firstLineTop) in _widowsRewinds)
+            {
+                // A box around the paragraph has moved to this page since, in one piece, and the paragraph with it: it left no lines behind to give up.
+                if (box.LineBoxes.Count == 0 || Math.Abs(box.LineBoxes[0].LineTop - firstLineTop) > 0.01) continue;
+                if (!TryRebuildForBudget(rebuilt, box, budget, out var shorter)) continue;
+
+                rebuilt = shorter;
+                InvalidateEmittedFragmentsFor(box, firstLineTop);
+            }
+
+            if (ReferenceEquals(rebuilt, token)) return false;
+
+            ForgetRecordedByPassesFrom(CurrentPassIndex);
             PassRewind.RollBackTo(rebuilt, Root!.Boxes);
+            TruncatePassEntries(CurrentPassIndex);
 
             token = rebuilt;
             return true;
@@ -4504,6 +4521,50 @@ namespace PeachBrackets.Html
                     when TryRebuildForBudget(child, box, budget, out var rebuiltChild):
                     rebuilt = block with { ChildToken = rebuiltChild };
                     return true;
+
+                case TableBreakToken table:
+                    for (var i = 0; i < table.UnfinishedCells.Count; i++)
+                    {
+                        if (!TryRebuildForBudget(table.UnfinishedCells[i].Token, box, budget, out var shorter)) continue;
+
+                        rebuilt = table with { UnfinishedCells = [.. table.UnfinishedCells.Select((cell, at) => at == i ? cell with { Token = shorter } : cell)] };
+                        return true;
+                    }
+
+                    return false;
+
+                case FlexBreakToken flex:
+                    for (var i = 0; i < flex.UnfinishedItems.Count; i++)
+                    {
+                        if (!TryRebuildForBudget(flex.UnfinishedItems[i].Token, box, budget, out var shorter)) continue;
+
+                        rebuilt = flex with { UnfinishedItems = [.. flex.UnfinishedItems.Select((item, at) => at == i ? item with { Token = shorter } : item)] };
+                        return true;
+                    }
+
+                    return false;
+
+                case GridBreakToken grid:
+                    for (var i = 0; i < grid.UnfinishedItems.Count; i++)
+                    {
+                        if (!TryRebuildForBudget(grid.UnfinishedItems[i].Token, box, budget, out var shorter)) continue;
+
+                        rebuilt = grid with { UnfinishedItems = [.. grid.UnfinishedItems.Select((item, at) => at == i ? item with { Token = shorter } : item)] };
+                        return true;
+                    }
+
+                    return false;
+
+                case FlexColumnBreakToken column:
+                    for (var i = 0; i < column.UnfinishedLines.Count; i++)
+                    {
+                        if (column.UnfinishedLines[i].ItemToken is not { } item || !TryRebuildForBudget(item, box, budget, out var shorter)) continue;
+
+                        rebuilt = column with { UnfinishedLines = [.. column.UnfinishedLines.Select((line, at) => at == i ? line with { ItemToken = shorter } : line)] };
+                        return true;
+                    }
+
+                    return false;
 
                 default:
                     return false;

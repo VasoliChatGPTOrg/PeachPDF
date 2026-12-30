@@ -27,14 +27,14 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(["b1@20 b2@40", "c1@20 c2@40 d1@60"], await PagesAsync($"<div style='{container}'><div>{Broken}</div></div><p style='clear: both'>d1</p>"));
         }
 
-        /// <summary>The item beside it stays where it is and goes on by itself.</summary>
+        /// <summary>The item beside it stays where it is and goes on by itself, with two lines as widows asks.</summary>
         [Fact]
         public async Task ItemBesideIt_IsLaidOutOnTheFirstPageToo()
         {
-            var lines = string.Join("<br>", Enumerable.Range(1, 9).Select(line => "a" + line));
+            var lines = string.Join("<br>", Enumerable.Range(1, 10).Select(line => "a" + line));
 
             Assert.Equal(
-                ["b1@20 a1@20 b2@40 a2@40 a3@60 a4@80 a5@100 a6@120 a7@140 a8@160", "c1@20 a9@20 c2@40 d1@60"],
+                ["b1@20 a1@20 b2@40 a2@40 a3@60 a4@80 a5@100 a6@120 a7@140 a8@160", "c1@20 a9@20 c2@40 a10@40 d1@60"],
                 await PagesAsync($"<div style='display: flex'><div>{Broken}</div><div>{lines}</div></div><p>d1</p>"));
         }
 

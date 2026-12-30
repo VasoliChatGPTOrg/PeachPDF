@@ -605,6 +605,27 @@ namespace PeachBrackets.Html
             return pass;
         }
 
+        /// <summary>
+        /// The first page nothing but the pass <paramref name="pass"/> and those after it recorded anything of: a pass that resumes on the page the one before it
+        /// ended on shares that page with it, and with it what is recorded there.
+        /// </summary>
+        private int FirstPageOfItsOwn(int pass)
+        {
+            var slot = _passEntries[pass].Slot;
+            return pass > 0 && _passEntries[pass - 1].Slot >= slot ? slot + 1 : slot;
+        }
+
+        /// <summary>
+        /// Discards the repeated headers, columns and continued boxes the passes from <paramref name="pass"/> on recorded, because those passes are run again: they
+        /// record their own, and those left of the discarded run would be drawn beside them.
+        /// </summary>
+        private void ForgetRecordedByPassesFrom(int pass)
+        {
+            var own = FirstPageOfItsOwn(pass);
+            _emitter?.ForgetRecordedFrom(own);
+            ColumnFragmentainers.RemoveAll(record => record.Slot >= own);
+        }
+
         /// <summary>Puts everything back that was placed by the passes from <see cref="_firstPassToRunAgain"/> on, so that they can be run again.</summary>
         private void DiscardPasses(ref int slot, ref BreakToken? token)
         {
@@ -612,15 +633,11 @@ namespace PeachBrackets.Html
             (slot, token) = _passEntries[first];
             if (first < CurrentPassIndex) _emitter?.InvalidateFrom(slot, Root!);
 
-            // A pass that resumes on the page the one before it ended on shares that page with it, and with it what is recorded there.
-            var own = first > 0 && _passEntries[first - 1].Slot >= slot ? slot + 1 : slot;
-
             token = WithMovedBoxesFromTheirStart(token, _topsOfContinuedBoxes.GetValueOrDefault(first) ?? []);
 
             // Which pages a forced break leaves to notes is found again.
-            _slotsLeftToFootnotes.RemoveWhere(left => left >= own);
-            _emitter?.ForgetRecordedFrom(own);
-            ColumnFragmentainers.RemoveAll(record => record.Slot >= own);
+            _slotsLeftToFootnotes.RemoveWhere(left => left >= FirstPageOfItsOwn(first));
+            ForgetRecordedByPassesFrom(first);
             PassRewind.RollBackTo(token, Root!.Boxes, rearm: true);
             TruncatePassEntries(first);
         }

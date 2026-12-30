@@ -109,6 +109,16 @@ namespace PeachBrackets.Html.Fragmentation
                     }
 
                     break;
+
+                // The cells of a row and the items of a grid or flexbox go on beside one another, each from its own record. What comes after them is placed by its engine,
+                // which begins it afresh.
+                default:
+                    foreach (var continuation in resume.FanOutContinuations)
+                    {
+                        RollBackTo(continuation, fromTheStart, rearm);
+                    }
+
+                    break;
             }
         }
 
