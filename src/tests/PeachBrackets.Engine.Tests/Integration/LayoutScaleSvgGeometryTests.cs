@@ -108,6 +108,30 @@ public class LayoutScaleSvgGeometryTests
     [InlineData("<svg width='200' height='100'><foreignObject x='20' y='10' width='120' height='60'><div xmlns='http://www.w3.org/1999/xhtml' style='background:#9f9;width:100px;height:30px'></div></foreignObject></svg>")]
     public Task PaintedGeometry_DoesNotDependOnPixelsPerInch(string svg) => AssertSameAtEveryScaleAsync(svg, images: false);
 
+    /// <summary>
+    /// Without a <c>viewBox</c> an svg that states its size is stretched to the place of the image (SVG 2 section 8.2; it was fitted and centered as with one), and
+    /// one that states none, or is a viewport of the page itself, has a user unit of one CSS px, whatever size its box has (it had one of a point, or was scaled).
+    /// </summary>
+    [Theory]
+    [InlineData("<img src='{0} width=%22100%22 height=%2250%22{1}' style='width:110px;height:90px'>", 82.5, 67.5)]
+    [InlineData("<img src='{0} width=%22100%22 height=%2250%22{1}' style='width:110px;height:90px;object-fit:contain'>", 82.5, 41.3)]
+    [InlineData("<img src='{0}{1}' style='width:110px;height:90px'>", 75, 37.5)]
+    [InlineData("<div style='width:110px;height:90px;background:url(&quot;{0} width=%22100%22 height=%2250%22{1}&quot;) 0 0/100% 100%'></div>", 82.5, 67.5)]
+    [InlineData("<object data='{0} width=%22100%22 height=%2250%22{1}' style='width:110px;height:90px'></object>", 75, 37.5)]
+    [InlineData("<svg style='width:110px;height:90px'><rect width='100' height='50'/></svg>", 75, 37.5)]
+    [InlineData("<svg width='100' height='50' style='width:110px;height:90px'><rect width='100' height='50'/></svg>", 75, 37.5)]
+    [InlineData("<svg width='100' height='50' style='width:110px;height:90px'><rect width='100%' height='100%'/></svg>", 82.5, 67.5)]
+    [InlineData("<svg width='200' height='200'><image width='110' height='90' href='{0} width=%22100%22 height=%2250%22{1}'/></svg>", 82.5, 67.5)]
+    public async Task ArtworkWithoutAViewBox_IsScaledOnlyAsAnImageThatStatesItsSize(string body, double width, double height)
+    {
+        var painted = Interpret(await PdfAtAsync(string.Format(CultureInfo.InvariantCulture, body,
+            "data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22", "><rect width=%22100%22 height=%2250%22/></svg>"), 72), images: false);
+
+        var bounds = Assert.Single(painted);
+        Assert.Equal(width, bounds[2] - bounds[0], 0.11);
+        Assert.Equal(height, bounds[3] - bounds[1], 0.11);
+    }
+
     [Theory]
     [InlineData("x='20' y='10' width='80' height='60'")]
     [InlineData("x='20' y='10' width='120' height='60' preserveAspectRatio='xMidYMid slice'")]

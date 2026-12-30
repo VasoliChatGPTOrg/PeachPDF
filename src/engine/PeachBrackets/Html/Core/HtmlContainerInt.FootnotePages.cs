@@ -571,6 +571,7 @@ namespace PeachBrackets.Html
         /// </summary>
         /// <param name="token">the record the pass was entered with</param>
         /// <param name="continued">the places from before the pass (<see cref="TopsOfContinuedBoxes"/>)</param>
+        /// <param name="isInACellOrItem">whether the box the record is of is in a table cell or an item of a row</param>
         private BreakToken? WithMovedBoxesFromTheirStart(BreakToken? token, Dictionary<CssBox, double> continued, bool isInACellOrItem = false)
         {
             switch (token)

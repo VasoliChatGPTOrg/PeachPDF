@@ -94,7 +94,7 @@ namespace PeachBrackets.Html.Dom
             var isCompressible = new CssLength(owner.Width).IsPercentage || new CssLength(owner.MaxWidth).IsPercentage;
             if (isCompressible || new CssLength(owner.MinWidth).IsPercentage)
             {
-                MeasureIntrinsicSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: true);
+                MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: true);
                 var least = !isCompressible ? word.Width : CssValueParser.IsValidLength(owner.MinWidth) && !CssValueParser.DependsOnPercentage(owner.MinWidth)
                     ? Math.Min(word.Width, CssValueParser.ParseLength(owner.MinWidth, 0, owner))
                     : 0;
@@ -105,10 +105,10 @@ namespace PeachBrackets.Html.Dom
                 owner.ContributionOfAPercentageSizedElement = null;
             }
 
-            MeasureIntrinsicSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: false);
+            MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: false);
         }
 
-        private static void MeasureIntrinsicSize(CssRect word, double? intrinsicWidth, double? intrinsicHeight, bool hasIntrinsicRatio, double? ratioOnly,
+        private static void MeasureReplacedSize(CssRect word, double? intrinsicWidth, double? intrinsicHeight, bool hasIntrinsicRatio, double? ratioOnly,
             bool percentagesAreAutomatic)
         {
 
@@ -6389,8 +6389,8 @@ namespace PeachBrackets.Html.Dom
         /// The width of the words of <paramref name="box"/> after the one at <paramref name="wordIndex"/> that a line may not end before,
         /// so they stay on the line the word does (the fragments one word is cut into when its characters come from different fonts, the
         /// words the Unicode line breaking algorithm glues together), on into the boxes after it when they go on to its end.
+        /// <paramref name="room"/> is what is left of the line after the word.
         /// </summary>
-        /// <param name="room">What is left of the line after the word.</param>
         private static async ValueTask<double> GluedRunWidthAfter(Canvas g, CssBox blockBox, CssBox box, int wordIndex, CssLineBoxCoordinates coordinates, double room)
         {
             var width = GluedWordsWidthAfter(g, box, wordIndex, out var reachesEnd);
@@ -6425,8 +6425,8 @@ namespace PeachBrackets.Html.Dom
         /// `<i>word</i>,`, the word after a generated quotation mark, the rest of a word that is only partly emphasized. An element boundary is no place a line
         /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between are part of it, and so is a
         /// float between that the line has room for: it is placed beside the line and leaves the rest that much less.
+        /// <paramref name="room"/> is what is left of the line after the box.
         /// </summary>
-        /// <param name="room">What is left of the line after the box.</param>
         private static async ValueTask<double> WidthGluedAfterBox(Canvas g, CssBox blockBox, CssBox box, CssRect last, CssLineBoxCoordinates coordinates, double room)
         {
             var width = 0d;
@@ -6492,8 +6492,8 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// The next box on the line after <paramref name="box"/> that holds words or is atomic, with the margins, borders and padding of the inline boxes that end and begin on
         /// the way. Null at the end of the block, before a block, and where a box ends whose content is not of the same line.
+        /// <paramref name="floats"/> takes the floats passed on the way.
         /// </summary>
-        /// <param name="floats">Takes the floats passed on the way.</param>
         private static CssBox? NextOnTheLine(CssBox box, CssBox blockBox, out double spacing, List<CssBox> floats)
         {
             spacing = 0;

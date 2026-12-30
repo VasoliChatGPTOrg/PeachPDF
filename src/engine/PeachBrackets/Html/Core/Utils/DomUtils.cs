@@ -505,7 +505,7 @@ namespace PeachBrackets.Html.Utils
 
                 case CssBoxSvg svgBox:
                     if (svgBox.GetLinkSource() is { } svgSource)
-                        CollectSvgLinks(svgSource.Document, svgSource.Rect, svgBox, linkBoxes);
+                        CollectSvgLinks(svgSource.Document, svgSource.Rect, svgBox, linkBoxes, svgIsImage: false);
                     return;
 
                 case CssBoxImage imageBox:
@@ -521,10 +521,13 @@ namespace PeachBrackets.Html.Utils
         }
 
         /// <summary>Collects the links of <paramref name="document"/> and tags each with <paramref name="owner"/>, the box it was drawn in.</summary>
-        private static void CollectSvgLinks(SvgDocument document, Rect viewportRect, CssBox owner, List<(Rect Rect, string Href, CssBox Owner)> sink)
+        private static void CollectSvgLinks(SvgDocument document, Rect viewportRect, CssBox owner, List<(Rect Rect, string Href, CssBox Owner)> sink, bool svgIsImage = true)
         {
             var found = new List<(Rect Rect, string Href)>();
-            SvgRenderer.CollectLinks(document, viewportRect, found, owner.PointerEvents.Value);
+            var viewport = new Size(viewportRect.Width / Css.Length.PointsPerPx, viewportRect.Height / Css.Length.PointsPerPx);
+            document = document.ForViewport(viewport.Width, viewport.Height);
+            SvgRenderer.CollectLinks(document, viewportRect, found, owner.PointerEvents.Value,
+                svgIsImage && document is { Width: not null, Height: not null } ? null : viewport);
 
             foreach (var (rect, href) in found)
                 sink.Add((rect, href, owner));

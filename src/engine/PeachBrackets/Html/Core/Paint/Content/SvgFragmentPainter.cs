@@ -16,7 +16,7 @@ namespace PeachBrackets.Html.Paint.Content
         protected override void DrawContent(Canvas g, CssBox box, Rect rect)
         {
             // object-fit / object-position honored via the shared replaced-content renderer.
-            ReplacedContentRenderer.Paint(g, rect, null, ((CssBoxSvg)box).Document, box);
+            ReplacedContentRenderer.Paint(g, rect, null, ((CssBoxSvg)box).Document, box, svgIsImage: false);
         }
 
         protected override void DrawContent(FragmentPainter painter, Canvas g, BoxFragment fragment, CssBox box, Rect rect)

@@ -3250,7 +3250,7 @@ namespace PeachBrackets.Html.Dom
         internal (double Left, double Width)? ColumnsBesideFloats { get => _rare is null ? default((double Left, double Width)?) : _rare.ColumnsBesideFloats; set { if (_rare is null) { if (EqualityComparer<(double Left, double Width)?>.Default.Equals(value, default((double Left, double Width)?))) return; _rare = new BoxRareState(); } _rare.ColumnsBesideFloats = value; } }
 
         /// <summary>
-        /// For a block that keeps clear of the floats beside it (<see cref="FindRoomBesideFloats"/>): how far its border box is from the content edge of its
+        /// For a block that keeps clear of the floats beside it (<see cref="FindRoomBesideFloats(Canvas)"/>): how far its border box is from the content edge of its
         /// containing block, and the width it may take; null when no float is beside it. Kept for the pages and columns it continues in.
         /// </summary>
         internal (double Left, double Width)? RoomBesideFloats { get => _rare is null ? default((double Left, double Width)?) : _rare.RoomBesideFloats; set { if (_rare is null) { if (EqualityComparer<(double Left, double Width)?>.Default.Equals(value, default((double Left, double Width)?))) return; _rare = new BoxRareState(); } _rare.RoomBesideFloats = value; } }
@@ -12501,6 +12501,9 @@ namespace PeachBrackets.Html.Dom
             foreach (var child in Boxes)
             {
                 if (child.IsExcludedFromFlow || child.DerivedStyle.ActualDisplay == Keywords.None || child == this) continue;
+
+                // A line with a small box in it is a line however empty that box is (CSS 2.1 section 9.4.2).
+                if (DomUtils.IsAtomicInline(child)) return false;
 
                 if (!child.IsMarginCollapseThrough(depth + 1)) return false;
             }

@@ -16,9 +16,10 @@ namespace PeachBrackets.Html.Dom
         /// Draws <paramref name="image"/> (or <paramref name="svg"/>, whichever is non-null) into
         /// <paramref name="contentBox"/> using <paramref name="box"/>'s <c>object-fit</c>/<c>object-position</c>.
         /// <c>fill</c> (and the no-known-intrinsic-size case) draws to the content box unchanged; a fit
-        /// that overflows (e.g. <c>cover</c>) is clipped to the content box.
+        /// that overflows (e.g. <c>cover</c>) is clipped to the content box. An svg that is no image
+        /// (<paramref name="svgIsImage"/>) is not scaled to the box unless it has a <c>viewBox</c>.
         /// </summary>
-        public static void Paint(Canvas g, Rect contentBox, Image? image, SvgDocument? svg, CssBox box)
+        public static void Paint(Canvas g, Rect contentBox, Image? image, SvgDocument? svg, CssBox box, bool svgIsImage = true)
         {
             if (contentBox is not { Width: > 0, Height: > 0 } || (image is null && svg is null))
                 return;
@@ -47,7 +48,12 @@ namespace PeachBrackets.Html.Dom
                 g.PushClip(contentBox);
 
             if (svg is not null)
-                SvgRenderer.RenderCachedInto(g, svg, destination);
+            {
+                var px = Css.Length.PointsPerPx * g.PixelsPerPoint;
+                var viewport = new Size(destination.Width / px, destination.Height / px);
+                svg = svg.ForViewport(viewport.Width, viewport.Height);
+                SvgRenderer.RenderCachedInto(g, svg, destination, svgIsImage && svg is { Width: not null, Height: not null } ? null : viewport);
+            }
             else if (image is not null)
                 ImageOrientationPainter.Draw(g, image, destination, null, ImageRenderingResolver.Resolve(box.ImageRendering.Value),
                     ImageOrientationResolver.Effective(box, image));

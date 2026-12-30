@@ -244,6 +244,16 @@ namespace PeachBrackets.Engine.Tests.Integration
             AssertRect((x1 + 30, y1 - 20, x2 + 30, y2 - 20), moved);
         }
 
+        /// <summary>An svg without a <c>viewBox</c> is not scaled to the size its CSS gives it (SVG 2 section 8.2), so its link stands over the artwork.</summary>
+        [Fact]
+        public async Task Link_InsideAnSvgWithoutAViewBox_IsAsLargeAsItsArtwork()
+        {
+            var link = OnlyLink(await Generate("<svg width='100' height='100' style='width:200px;height:300px'><a href='http://example.test/'><rect width='80' height='40'/></a></svg>"));
+
+            var (x1, y1, x2, y2) = RectOf(link);
+            Assert.Equal((60, 30), (Math.Round(x2 - x1, 1), Math.Round(y2 - y1, 1)));
+        }
+
         // --- Perspective and 3D ---
 
         [Fact]

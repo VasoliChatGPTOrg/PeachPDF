@@ -5278,7 +5278,8 @@ namespace PeachBrackets.Html.Dom
                     footerRoom: repeatedFooterRoom);
 
                 // The same for a row that turned out taller than the estimate and is not one that goes on in the next column, or must not.
-                if (column is not null && i > ResumeRowIndex && !RowHoldsAnInternalForcedBreak(row)
+                // The first row takes the table with it: the text of its cells may have had room above the footer where their padding has not.
+                if (column is not null && (i > ResumeRowIndex || TakesTheTableToTheNext(column, i, cursor)) && !RowHoldsAnInternalForcedBreak(row)
                     && (cursor.Stopped ? RowAvoidsBreakInside(row) || cursor.NothingOfTheRowIsHere : ReachesOutOf(column, i, cursor.MaxBottom)))
                 {
                     var height = cursor.MaxBottom - rowTop;
@@ -7061,6 +7062,14 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The half of a collapsed row line that is below the row it ends, 0 in a table of separate borders.</summary>
         private double LineRoomBelow(int line) =>
             _collapsedBorders is { } borders && line < borders.HorizontalLineWidth.Length ? borders.HorizontalLineWidth[line] / 2 : 0;
+
+        /// <summary>
+        /// Whether the row just placed is the first of a table that has something above it in the column and that has room for it, its header and its footer
+        /// from the top of the next.
+        /// </summary>
+        private bool TakesTheTableToTheNext(FragmentainerContext column, int row, TableRowCursor cursor) =>
+            row == 0 && !cursor.Stopped && !_continuesAPreviousPass && _tableBox.Location.Y > column.BandTop + 0.01
+            && cursor.MaxBottom + RoomBelowRow(row) - _tableBox.Location.Y <= column.BandHeight;
 
         /// <summary>
         /// Ends the pass before row <paramref name="i"/>, or before the first of the rows that stay with it (css-break-3 §3.1) where they do not begin the column

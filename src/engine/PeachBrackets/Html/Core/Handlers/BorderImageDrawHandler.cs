@@ -168,7 +168,8 @@ namespace PeachBrackets.Html.Handlers
                 var svgHeight = intrinsicWidth is > 0 && intrinsicHeight is > 0
                     ? intrinsicHeight.Value * Length.PointsPerPx * g.PixelsPerPoint : tileHeight;
 
-                var form = SvgRenderer.GetOrCreateForm(g, svg, svgWidth, svgHeight);
+                var px = Length.PointsPerPx * g.PixelsPerPoint;
+                var form = SvgRenderer.GetOrCreateForm(g, svg.ForViewport(svgWidth / px, svgHeight / px), svgWidth, svgHeight);
                 return form is null ? null : new ResolvedSourceImage(form, svgWidth, svgHeight,
                     numberUnit: Length.PointsPerPx * g.PixelsPerPoint, ownsImage: g.TileCacheOwner is null);
             }

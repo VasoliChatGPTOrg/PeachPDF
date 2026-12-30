@@ -21,7 +21,7 @@ namespace PeachBrackets.Html.Paint.Content
                 return;
 
             // object-fit / object-position honored via the shared replaced-content renderer.
-            ReplacedContentRenderer.Paint(g, rect, obj.PictureImage ?? obj.ReplacedWord?.Image, obj.SvgDocument?.Current, box);
+            ReplacedContentRenderer.Paint(g, rect, obj.PictureImage ?? obj.ReplacedWord?.Image, obj.SvgDocument?.Current, box, svgIsImage: false);
         }
     }
 }

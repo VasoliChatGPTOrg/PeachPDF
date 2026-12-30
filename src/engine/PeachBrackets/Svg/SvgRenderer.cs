@@ -44,7 +44,11 @@ namespace PeachBrackets.Svg
         /// size and PixelsPerPoint affect the artwork rendered into the form. A scene graph is shared
         /// only by identity, since separately built inline SVGs may have different resolved currentColor.
         /// </summary>
-        public static void RenderCachedInto(Canvas g, SvgDocument document, Rect viewportRect)
+        /// <param name="g">the graphics to paint through</param>
+        /// <param name="document">the document to paint</param>
+        /// <param name="viewportRect">where it is painted</param>
+        /// <param name="viewportPx">see <see cref="RenderInto"/></param>
+        public static void RenderCachedInto(Canvas g, SvgDocument document, Rect viewportRect, Size? viewportPx = null)
         {
             if (viewportRect.Width <= 0 || viewportRect.Height <= 0)
                 return;
@@ -52,7 +56,7 @@ namespace PeachBrackets.Svg
             // What a filter reading BackgroundImage shows depends on what was painted behind it, which differs at every placement.
             if (document.ReadsBackdrop || document.IsTimeVarying)
             {
-                RenderInto(g, document, viewportRect);
+                RenderInto(g, document, viewportRect, viewportPx);
                 return;
             }
 
@@ -60,19 +64,19 @@ namespace PeachBrackets.Svg
             // receive the individual drawing calls directly.
             if (g.TileCacheOwner is null)
             {
-                RenderInto(g, document, viewportRect);
+                RenderInto(g, document, viewportRect, viewportPx);
                 return;
             }
 
-            var form = GetOrCreateForm(g, document, viewportRect.Width, viewportRect.Height);
+            var form = GetOrCreateForm(g, document, viewportRect.Width, viewportRect.Height, viewportPx);
             if (form is not null)
                 g.DrawImage(form, viewportRect);
             else
-                RenderInto(g, document, viewportRect);
+                RenderInto(g, document, viewportRect, viewportPx);
         }
 
         /// <summary>Returns the reusable SVG artwork tile, or null if this graphics cannot create one.</summary>
-        public static Image? GetOrCreateForm(Canvas g, SvgDocument document, double width, double height)
+        public static Image? GetOrCreateForm(Canvas g, SvgDocument document, double width, double height, Size? viewportPx = null)
         {
             if (width <= 0 || height <= 0 ||
                 (g.TileCacheOwner is not null && (width / g.PixelsPerPoint < 1 || height / g.PixelsPerPoint < 1)))
@@ -90,7 +94,7 @@ namespace PeachBrackets.Svg
                 return null;
 
             using (t.Graphics)
-                RenderInto(t.Graphics, document, new Rect(0, 0, width, height));
+                RenderInto(t.Graphics, document, new Rect(0, 0, width, height), viewportPx);
 
             cache?.Add(key, t.Image);
             return t.Image;
@@ -102,21 +106,25 @@ namespace PeachBrackets.Svg
         /// point used to paint the cached form's content, or to paint directly when no form can be
         /// created. Replaced elements call <see cref="RenderCachedInto"/> instead.
         /// </summary>
-        public static void RenderInto(Canvas g, SvgDocument document, Rect viewportRect)
+        /// <param name="g">the graphics to paint through</param>
+        /// <param name="document">the document to paint</param>
+        /// <param name="viewportRect">where it is painted</param>
+        /// <param name="viewportPx">
+        /// The size of <paramref name="viewportRect"/> in CSS px for a document that is a viewport of the page itself (an inline <c>&lt;svg&gt;</c>, an
+        /// <c>&lt;object&gt;</c>): without a <c>viewBox</c> its user unit is one CSS px, whatever size its box has. Null for an image, which is scaled to its place.
+        /// </param>
+        public static void RenderInto(Canvas g, SvgDocument document, Rect viewportRect, Size? viewportPx = null)
         {
             if (viewportRect.Width <= 0 || viewportRect.Height <= 0)
                 return;
 
-            var viewBoxWidth = document.ViewBox?.Width ?? document.Width ?? viewportRect.Width;
-            var viewBoxHeight = document.ViewBox?.Height ?? document.Height ?? viewportRect.Height;
+            var viewBox = ViewBoxOf(document, viewportRect, viewportPx);
+            var (viewBoxWidth, viewBoxHeight) = (viewBox.Width, viewBox.Height);
 
             if (viewBoxWidth <= 0 || viewBoxHeight <= 0)
                 return;
 
-            var viewBoxX = document.ViewBox?.X ?? 0;
-            var viewBoxY = document.ViewBox?.Y ?? 0;
-
-            var matrix = ComputeViewportTransform(viewportRect, viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, document.PreserveAspectRatio);
+            var matrix = ViewportTransformOf(document, viewportRect, viewBox);
 
             var frame = g.CurrentTransform;
             var previousViewportClip = s_viewportClip;
@@ -173,21 +181,18 @@ namespace PeachBrackets.Svg
         /// <param name="viewportRect">where the document is drawn</param>
         /// <param name="sink">receives each link's rectangle and target</param>
         /// <param name="hostPointerEvents">the <c>pointer-events</c> of the box the document is drawn in, which its elements inherit</param>
+        /// <param name="viewportPx">see <see cref="RenderInto"/></param>
         public static void CollectLinks(SvgDocument document, Rect viewportRect, List<(Rect Rect, string Href)> sink,
-            PointerEvents hostPointerEvents = PointerEvents.Auto)
+            PointerEvents hostPointerEvents = PointerEvents.Auto, Size? viewportPx = null)
         {
             if (viewportRect.Width <= 0 || viewportRect.Height <= 0)
                 return;
 
-            var viewBoxWidth = document.ViewBox?.Width ?? document.Width ?? viewportRect.Width;
-            var viewBoxHeight = document.ViewBox?.Height ?? document.Height ?? viewportRect.Height;
-
-            if (viewBoxWidth <= 0 || viewBoxHeight <= 0)
+            var viewBox = ViewBoxOf(document, viewportRect, viewportPx);
+            if (viewBox.Width <= 0 || viewBox.Height <= 0)
                 return;
 
-            var viewBoxX = document.ViewBox?.X ?? 0;
-            var viewBoxY = document.ViewBox?.Y ?? 0;
-            var matrix = ComputeViewportTransform(viewportRect, viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, document.PreserveAspectRatio);
+            var matrix = ViewportTransformOf(document, viewportRect, viewBox);
 
             hostPointerEvents = document.PointerEvents ?? hostPointerEvents;
 
@@ -284,6 +289,23 @@ namespace PeachBrackets.Svg
 
             return new Rect(minX, minY, maxX - minX, maxY - minY);
         }
+
+        /// <summary>
+        /// The part of the document's coordinate system that is drawn into <paramref name="viewportRect"/>: its <c>viewBox</c>, or without one the viewport
+        /// itself, or for an image the size it states.
+        /// </summary>
+        private static Rect ViewBoxOf(SvgDocument document, Rect viewportRect, Size? viewportPx) =>
+            document.ViewBox ?? (viewportPx is { } viewport
+                ? new Rect(0, 0, viewport.Width, viewport.Height)
+                : new Rect(0, 0, document.Width ?? viewportRect.Width, document.Height ?? viewportRect.Height));
+
+        /// <summary>
+        /// The transform of the document's <paramref name="viewBox"/> to <paramref name="viewportRect"/>. <c>preserveAspectRatio</c> belongs to a <c>viewBox</c> that is
+        /// stated: an image without one fills its place, as a raster image does (SVG 2 section 8.2, and what browsers do).
+        /// </summary>
+        private static Matrix3x2 ViewportTransformOf(SvgDocument document, Rect viewportRect, Rect viewBox) =>
+            ComputeViewportTransform(viewportRect, viewBox.X, viewBox.Y, viewBox.Width, viewBox.Height,
+                document.ViewBox is null ? SvgPreserveAspectRatio.Default with { Align = SvgAlign.None } : document.PreserveAspectRatio);
 
         /// <summary>
         /// Computes the viewBox-to-viewport transform per <paramref name="par"/>'s alignment and
@@ -429,8 +451,9 @@ namespace PeachBrackets.Svg
                 // Per spec, the <image> element's own preserveAspectRatio governs how the referenced
                 // document is fit into its box - not the referenced document's own root
                 // preserveAspectRatio (only relevant when that document is rendered as a top-level
-                // viewport in its own right, e.g. via RenderInto).
-                var matrix = ComputeViewportTransform(viewportRect, viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, image.PreserveAspectRatio);
+                // viewport in its own right, e.g. via RenderInto). It has none to govern where the referenced document states no viewBox.
+                var matrix = ComputeViewportTransform(viewportRect, viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight,
+                    nestedDocument.ViewBox is null ? image.PreserveAspectRatio with { Align = SvgAlign.None } : image.PreserveAspectRatio);
 
                 g.PushClip(viewportRect);
                 g.PushTransform(matrix);

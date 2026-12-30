@@ -82,6 +82,8 @@ namespace PeachBrackets.Engine.Tests.Integration
 
         /// <summary>Inline-blocks are placed as whole boxes: their margin box makes the height of the line (CSS 2.1 section 10.8).</summary>
         [Theory]
+        // A paragraph that holds only an empty one has a line.
+        [InlineData("<div id=a style='width:200pt;line-height:18pt'><span style='display:inline-block'></span></div><div id=b style='height:5pt'></div>", "a 20 20 200 18; b 20 38 360 5")]
         // The line is as high as the margin box, and the next one follows it.
         [InlineData("<div style='width:200pt;font-size:0;line-height:0'><div id=a style='display:inline-block;width:20pt;height:30pt;margin:5pt 4pt 7pt 3pt'></div></div><div id=b style='height:5pt'></div>", "a 23 25 20 30; b 20 62 360 5")]
         // Boxes on the top and the bottom of a line.

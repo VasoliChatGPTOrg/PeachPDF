@@ -161,6 +161,20 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(words.Distinct().Order(), words.Order());
         }
 
+        /// <summary>
+        /// The text of the first row has room above the footer that is repeated, its padding has not: the footer was drawn over the lower edge of the row. The table
+        /// begins the next column (css-tables-3 section 6, css-break-3 section 4.4).
+        /// </summary>
+        [Fact]
+        public async Task TableWhoseFirstRowHasNoRoomForItsPadding_BeginsTheNextColumn()
+        {
+            var (_, columns) = await LayAsync(
+                $"<p style='margin-bottom: 5pt'>{Lines("p", 4)}</p><table><thead><tr><th>h</th><th>h</th></tr></thead><tfoot><tr><td>f</td><td>f</td></tr></tfoot><tbody>{Rows(1, 4)}</tbody></table>",
+                "td, th { border: 0; padding: 0 0 6pt }");
+
+            Assert.Equal(["p1 p2 p3 p4", "r1 r2 r3 r4"], columns);
+        }
+
         private static string Rows(int from, int to, string style = "") =>
             string.Concat(Enumerable.Range(from, to - from + 1).Select(row => $"<tr style='{style}'><td>r{row}</td><td>x</td></tr>"));
 
