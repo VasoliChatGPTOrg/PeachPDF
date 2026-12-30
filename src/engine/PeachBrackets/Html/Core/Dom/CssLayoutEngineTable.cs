@@ -8195,7 +8195,7 @@ namespace PeachBrackets.Html.Dom
                         bottom = Grid(container).PageBottomOf(contentSlot) - RepeatedFooterHeight;
 
                         if (_tableBox.PageBreakBottoms?.TryGetValue(contentSlot, out var sliceBottom) is true)
-                            bottom = Math.Min(bottom, sliceBottom);
+                            bottom = Math.Min(bottom, RepeatedFooterTopIn(contentSlot) ?? sliceBottom);
 
                         bottom = Math.Max(bottom, contentBottom);
 
@@ -8279,6 +8279,10 @@ namespace PeachBrackets.Html.Dom
             return (cellSlot, contentBottom, contentSlot);
         }
 
+        /// <summary>Where the footer repeated in a band begins, which is under the last row there and not always at the foot; null where the rows did not break in that band above one.</summary>
+        private double? RepeatedFooterTopIn(int slot) =>
+            RepeatedFooterHeight > 0 && _tableBox.PageBreakBottoms?.TryGetValue(slot, out var bottom) is true ? bottom - _footerHeight : null;
+
         /// <summary>
         /// States the geometry a fragmented <c>rowspan</c> cell occupies in every band after the one its
         /// box closes in, down to the bottom the row ending the span reached.
@@ -8306,7 +8310,7 @@ namespace PeachBrackets.Html.Dom
             for (var s = fromSlot + 1; s <= toSlot; s++)
             {
                 var top = Grid(container).PageTopOf(s) + RepeatedHeaderRoom;
-                var height = s == toSlot ? rowMaxBottom - top : RoomForARowIn(container, s);
+                var height = s == toSlot ? rowMaxBottom - top : Math.Min(RoomForARowIn(container, s), (RepeatedFooterTopIn(s) ?? double.MaxValue) - top);
 
                 if (height > 0)
                 {

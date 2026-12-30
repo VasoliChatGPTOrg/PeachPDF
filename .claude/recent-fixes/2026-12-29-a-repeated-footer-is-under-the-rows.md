@@ -6,3 +6,6 @@ table it closes. `TakeBreakBeforeRow` now puts it under the last row. Where a ce
 With collapsed borders half of the last line is below the footer or the last row, and nobody had left room for it: the line was cut at the foot of the page, and
 a table that ended there reached into the next page by that half, which made an empty page behind it. `RepeatedFooterHeight` contains the half line now, and
 `RoomBelowRow` says for pages and columns alike what a row needs below it.
+
+A cell over several rows is drawn down to the top of that footer on the pages its span passes (`RepeatedFooterTopIn`): its fill, and the background of the row group
+behind it, went on under the footer to where it had stood at the foot.
