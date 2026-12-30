@@ -3617,7 +3617,7 @@ namespace PeachBrackets.Html.Dom
         private void EnforceMinimumSize()
         {
             //Get the minimum length
-            GetColumnsMinMaxWidthByContent(false, out var minFullWidths, out _);
+            MeasureColumnContents(false, out var minFullWidths, out _, out var spanning);
 
             var raised = false;
             for (var i = 0; i < _columnWidths!.Length; i++)
@@ -3626,31 +3626,40 @@ namespace PeachBrackets.Html.Dom
                 _columnWidths[i] = Math.Max(_columnWidths[i], minFullWidths[i]);
             }
 
+            raised |= HoldTheSpanningCells(_columnWidths, spanning);
+            foreach (var (col, span, min, _) in spanning ?? []) SpreadSpannedWidth(minFullWidths, col, span, min, onlyNans: false);
+
             // A column raised to its minimum took that width from nowhere: the table was already sized to fit without it (a percentage column
             // narrower than its content, say), so the unsized columns give it back, down to the width their own content cannot shrink below,
             // as they would have had the column started at its minimum.
             if (raised)
-                TakeExcessFromUndeclaredColumns(minFullWidths);
-
-            foreach (var row in _allRows)
             {
-                foreach (var cell in row.Boxes)
-                {
-                    var colspan = ColSpanOf(cell);
-                    var col = GetCellRealColumnIndex(cell);
-                    var affectColumn = col + colspan - 1;
-
-                    if (_columnWidths!.Length <= col || !(_columnWidths[col] < GetColumnMinWidths()[col])) continue;
-                    var diff = GetColumnMinWidths()[col] - _columnWidths[col];
-                    _columnWidths[affectColumn] = GetColumnMinWidths()[affectColumn];
-
-                    if (col < _columnWidths.Length - 1)
-                    {
-                        _columnWidths[col + 1] -= diff;
-                    }
-
-                }
+                TakeExcessFromUndeclaredColumns(minFullWidths);
+                HoldTheSpanningCells(_columnWidths, spanning);
             }
+        }
+
+        /// <summary>
+        /// Raises the columns of <paramref name="widths"/> that together are less than the minimum of a cell that spans them: those no cell or <c>&lt;col&gt;</c> gave a width where there is one,
+        /// all of them otherwise. True when a column was raised.
+        /// </summary>
+        private bool HoldTheSpanningCells(double[] widths, List<(int Col, int Span, double Min, double Max)>? spanning)
+        {
+            var raised = false;
+            foreach (var (col, span, min, _) in spanning ?? [])
+            {
+                var columns = Enumerable.Range(col, Math.Max(0, Math.Min(span, widths.Length - col))).Where(i => !IsColumnCollapsed(i)).ToList();
+                var missing = min - columns.Sum(i => widths[i]) - GetInteriorSpacing(col, span);
+                if (missing <= 0.001 || columns.Count == 0) continue;
+
+                if (_columnWidthDeclared is { } declared && declared.Length == widths.Length && columns.Exists(i => !declared[i])) columns.RemoveAll(i => declared[i]);
+
+                var total = columns.Sum(i => widths[i]);
+                foreach (var i in columns) widths[i] += total > 0 ? missing * widths[i] / total : missing / columns.Count;
+                raised = true;
+            }
+
+            return raised;
         }
 
         /// <summary>
@@ -8486,20 +8495,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Gets the spanned width of a cell (With of all columns it spans minus one).
-        /// </summary>
-        private double GetSpannedMinWidth(CssBox row, int realColumnIndex, int colspan)
-        {
-            double w = 0f;
-            for (var i = realColumnIndex; i < row.Boxes.Count || i < realColumnIndex + colspan - 1; i++)
-            {
-                if (i < GetColumnMinWidths().Length)
-                    w += GetColumnMinWidths()[i];
-            }
-            return w;
-        }
-
-        /// <summary>
         /// The real column <paramref name="cell"/> occupies - <see cref="_columnPlacements"/>'s
         /// rowspan-occupancy-aware placement (see <see cref="ComputeColumnPlacements"/>'s own remarks for
         /// why summing a row's own preceding <c>Boxes</c> isn't enough for a detached header/footer row -
@@ -8803,11 +8798,27 @@ namespace PeachBrackets.Html.Dom
         /// <param name="maxFullWidths">return the max width for each column - the max width the cell content can take without wrapping</param>
         private void GetColumnsMinMaxWidthByContent(bool onlyNans, out double[] minFullWidths, out double[] maxFullWidths)
         {
+            MeasureColumnContents(onlyNans, out minFullWidths, out maxFullWidths, out var spanning);
+            if (spanning is null) return;
+
+            // CSS 2.1 §17.5.2.2: a spanning cell constrains the columns it spans TOGETHER, so it
+            // only widens them when their sum falls short of what it needs. Every spanning cell is
+            // applied after every single-column one, so the sums it is measured against are final.
+            foreach (var (col, colSpan, minWidth, maxWidth) in spanning)
+            {
+                SpreadSpannedWidth(minFullWidths, col, colSpan, minWidth, onlyNans);
+                SpreadSpannedWidth(maxFullWidths, col, colSpan, maxWidth, onlyNans);
+            }
+        }
+
+        /// <summary>The widths the cells of one column need, and the cells that span several, which <see cref="GetColumnsMinMaxWidthByContent"/> spreads over them.</summary>
+        private void MeasureColumnContents(bool onlyNans, out double[] minFullWidths, out double[] maxFullWidths, out List<(int Col, int Span, double Min, double Max)>? spanning)
+        {
             maxFullWidths = new double[_columnWidths!.Length];
             minFullWidths = new double[_columnWidths.Length];
 
             var availCellWidth = GetAvailableCellWidth();
-            List<(int Col, int Span, double Min, double Max)>? spanning = null;
+            spanning = null;
 
             foreach (var row in _allRows)
             {
@@ -8827,7 +8838,7 @@ namespace PeachBrackets.Html.Dom
 
                     var col = _columnWidths.Length > realCol ? realCol : _columnWidths.Length - 1;
 
-                    if ((onlyNans && !double.IsNaN(_columnWidths[col])) || i >= row.Boxes.Count) continue;
+                    if (!SpansAColumnToMeasure(col, colSpan, onlyNans)) continue;
                     var (minWidth, maxWidth) = CellContentInlineSize(cell);
                     minWidth = QuirksNowrapMinimumWidth(cell, minWidth, availCellWidth);
 
@@ -8859,7 +8870,7 @@ namespace PeachBrackets.Html.Dom
                     {
                         for (var j = 0; j < colSpan; j++)
                         {
-                            if (IsColumnCollapsed(col + j)) continue;
+                            if (IsColumnCollapsed(col + j) || col + j >= _columnWidths.Length) continue;
                             minFullWidths[col + j] = Math.Max(minFullWidths[col + j], minWidth);
                             maxFullWidths[col + j] = Math.Max(maxFullWidths[col + j], maxWidth);
                         }
@@ -8869,17 +8880,15 @@ namespace PeachBrackets.Html.Dom
                     (spanning ??= []).Add((col, colSpan, minWidth, maxWidth));
                 }
             }
+        }
 
-            if (spanning is null) return;
+        /// <summary>Whether a cell covers a visible column whose width is asked for: any, or only one that has none yet.</summary>
+        private bool SpansAColumnToMeasure(int col, int colSpan, bool onlyNans)
+        {
+            for (var i = col; i < Math.Min(col + colSpan, _columnWidths!.Length); i++)
+                if (!IsColumnCollapsed(i) && (!onlyNans || double.IsNaN(_columnWidths[i]))) return true;
 
-            // CSS 2.1 §17.5.2.2: a spanning cell constrains the columns it spans TOGETHER, so it
-            // only widens them when their sum falls short of what it needs. Every spanning cell is
-            // applied after every single-column one, so the sums it is measured against are final.
-            foreach (var (col, colSpan, minWidth, maxWidth) in spanning)
-            {
-                SpreadSpannedWidth(minFullWidths, col, colSpan, minWidth);
-                SpreadSpannedWidth(maxFullWidths, col, colSpan, maxWidth);
-            }
+            return false;
         }
 
         /// <summary>
@@ -8919,14 +8928,24 @@ namespace PeachBrackets.Html.Dom
         /// ever grow a column. Pinned by
         /// <c>TableColspanColumnSizingTests.OverlappingSpans_LeaveEveryCellWithEnoughRoom</c>.
         /// </summary>
-        private void SpreadSpannedWidth(double[] widths, int col, int colSpan, double required)
+        /// <remarks>
+        /// With <paramref name="onlyNans"/> a column that has a width already gives the cell that width, and the columns without one share what is still missing.
+        /// </remarks>
+        private void SpreadSpannedWidth(double[] widths, int col, int colSpan, double required, bool onlyNans)
         {
             var spanned = new List<int>(colSpan);
             var total = 0d;
+            var stated = 0d;
             for (var j = 0; j < colSpan; j++)
             {
                 var index = col + j;
                 if (index >= widths.Length || IsColumnCollapsed(index)) continue;
+                if (onlyNans && !double.IsNaN(_columnWidths![index]))
+                {
+                    stated += _columnWidths[index];
+                    continue;
+                }
+
                 spanned.Add(index);
                 total += widths[index];
             }
@@ -8936,7 +8955,7 @@ namespace PeachBrackets.Html.Dom
             // The cell's width is the spanned columns plus the border-spacing between them (a cell with
             // colspan 2 fills the gap too), so that spacing is room the cell already has: only what is
             // left of its need after both is a shortfall.
-            var shortfall = required - total - GetInteriorSpacing(col, colSpan);
+            var shortfall = required - total - stated - GetInteriorSpacing(col, colSpan);
             if (shortfall <= 0) return;
 
             foreach (var index in spanned)
@@ -9075,6 +9094,7 @@ namespace PeachBrackets.Html.Dom
             _columnMinWidths = new double[_columnWidths!.Length];
 
             var availCellWidth = GetAvailableCellWidth();
+            List<(int Col, int Span, double Min, double Max)>? spanning = null;
 
             foreach (var row in _allRows)
             {
@@ -9087,16 +9107,6 @@ namespace PeachBrackets.Html.Dom
                     // confined to collapsed column(s) must not size those columns up from its own
                     // (invisible) content.
                     if (CellOccupiesOnlyCollapsedColumns(col, colspan)) continue;
-
-                    // A straddling cell's own leftover min-width belongs to the last *visible* column
-                    // it spans (issue #667) - walking back off a trailing collapsed column, since that
-                    // column is about to be zeroed by CollapseColumnWidths regardless of what's assigned
-                    // to it here. CellOccupiesOnlyCollapsedColumns above guarantees at least one visible
-                    // column exists in the span, so this always finds one at or before col.
-                    var affectColumn = Math.Min(col + colspan, _columnMinWidths.Length) - 1;
-                    while (affectColumn > col && IsColumnCollapsed(affectColumn)) affectColumn--;
-
-                    var spannedWidth = GetSpannedMinWidth(row, col, colspan) + GetInteriorSpacing(col, colspan);
 
                     var cellMinWidth = QuirksNowrapMinimumWidth(cell, CellContentInlineSize(cell).Min, availCellWidth);
 
@@ -9122,9 +9132,15 @@ namespace PeachBrackets.Html.Dom
                         cellMinWidth = Math.Max(cellMinWidth, CssValueParser.ParseLength(cellInlineMinSize, availCellWidth, cell));
                     }
 
-                    _columnMinWidths[affectColumn] = Math.Max(_columnMinWidths[affectColumn], cellMinWidth - spannedWidth);
+                    if (colspan > 1)
+                        (spanning ??= []).Add((col, colspan, cellMinWidth, cellMinWidth));
+                    else if (col < _columnMinWidths.Length)
+                        _columnMinWidths[col] = Math.Max(_columnMinWidths[col], cellMinWidth);
                 }
             }
+
+            // After the cells of one column, so that what the columns of a spanning cell have together is final. Its visible columns share what is missing.
+            HoldTheSpanningCells(_columnMinWidths, spanning);
 
             return _columnMinWidths;
         }

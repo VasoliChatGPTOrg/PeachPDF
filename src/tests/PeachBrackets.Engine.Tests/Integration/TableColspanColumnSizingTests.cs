@@ -38,6 +38,41 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
+        public async Task ASpanThatFitsWithTheStatedColumns_WidensNoColumn()
+        {
+            // The room a <col> with a width gives was not counted: the column without one was made as wide as the whole spanning cell, here a table's source line.
+            const string rows = "<col><col style='width: 70pt'><col style='width: 70pt'><tr><td id='c0'>N</td><td id='c1'>1</td><td id='c2'>2</td></tr>";
+
+            var withSpan = await ColumnStartsAsync(rows + "<tr><td colspan='3'>a source line as wide</td></tr>");
+            var withoutSpan = await ColumnStartsAsync(rows);
+
+            Assert.Equal(withoutSpan, withSpan);
+        }
+
+        [Fact]
+        public async Task ASpanThatBeginsInAStatedColumn_WidensTheOneWithoutAWidth()
+        {
+            // A spanning cell was only looked at when the first column it covers had no width of its own.
+            const string rows = "<col style='width: 40pt'><col><col style='width: 40pt'><tr><td id='c0'>N</td><td id='c1'>1</td><td id='c2'>2</td></tr>";
+
+            var withSpan = await ColumnStartsAsync(rows + "<tr><td colspan='2' style='white-space: nowrap'>a considerably longer spanning run of text indeed</td><td>T</td></tr>");
+            var withoutSpan = await ColumnStartsAsync(rows);
+
+            Assert.Equal(withoutSpan[1], withSpan[1], 0.5);
+            Assert.True(withSpan[2] > withoutSpan[2] + 50, $"the column without a width has to hold what is left of the cell: {withSpan[2]} vs {withoutSpan[2]}");
+        }
+
+        [Fact]
+        public async Task ASpanThatDoesNotBreak_LeavesTheStatedColumnsAsTheyAre()
+        {
+            const string rows = "<col><col style='width: 40pt'><col style='width: 40pt'><tr><td id='c0'>N</td><td id='c1'>1</td><td id='c2'>2</td></tr>";
+            var starts = await ColumnStartsAsync(rows + "<tr><td colspan='3' style='white-space: nowrap'>a considerably longer spanning run of text</td></tr>");
+
+            Assert.True(starts[1] - starts[0] > 60, $"the column without a width has to hold what is left of the cell: {starts[1] - starts[0]}");
+            Assert.Equal(40, starts[2] - starts[1], 0.5);
+        }
+
+        [Fact]
         public async Task ASpanWiderThanItsColumns_StillWidensThem()
         {
             // The contrast case: the early return must be "already wide enough", not "never widen".
