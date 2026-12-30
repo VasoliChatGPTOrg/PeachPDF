@@ -5106,7 +5106,10 @@ namespace PeachBrackets.Html.Dom
                 // overflowed the band it was placed in does not leave the loop asking about a band the
                 // content has already passed - which is what made the break offset come out negative and
                 // put the rows after a too-tall row back inside it (issue #432).
+                //
+                // The spacing after a row that ends on its page does not take the next one to the page below: that is a break, with the groups the table repeats.
                 var slot = container is not null && pageHeight < double.MaxValue - 1
+                    && !(i > ResumeRowIndex && column is null && RepeatsAGroup && !HtmlContainerInt.FallsPast(cursor.MaxBottom, Grid(container).BandOfSlot(cursor.SlotIndex)))
                     ? cursor.BandReached(container, Grid(container))
                     : cursor.SlotIndex;
                 var estimatedRowHeight = EstimateRowHeight(row);
@@ -5267,6 +5270,8 @@ namespace PeachBrackets.Html.Dom
                     await LayoutBodyRowInsideTheRepeatedGroups(
                         g, row, startX, cursor, slot, headerRoom: 0, footerRoom: repeatedFooterRoom);
                 }
+
+                EndTheRowAtTheFootItsTextIsAbove(container, row, cursor, slot, pageHeight);
 
                 // A row no band could hold was left where it is (§4.3), so it overflows into bands this
                 // table also spans - and §6.2 owes the groups it repeats their room on every one of them.
@@ -7366,6 +7371,60 @@ namespace PeachBrackets.Html.Dom
                     }
                 }
             }
+        }
+
+        /// <summary>Whether the table repeats its header or its footer on every page it is on.</summary>
+        private bool RepeatsAGroup => RepeatedHeaderRoom > 0 || RepeatedFooterHeight > 0;
+
+        /// <summary>
+        /// Ends <paramref name="row"/> at the foot of the page where nothing but the space below its text reaches over it: the leading of the last line, a margin, the
+        /// cell's own padding. A line stays on a page where its text fits. The rows after it then went on that much below the top of the next page, without the
+        /// break before them that draws the repeated header, or with a strip of an empty cell under it.
+        /// </summary>
+        private void EndTheRowAtTheFootItsTextIsAbove(HtmlContainerInt? container, CssBox row, TableRowCursor cursor, int slot, double pageHeight)
+        {
+            if (_isVertical || !RepeatsAGroup || cursor.Stopped || pageHeight >= double.MaxValue - 1) return;
+            if (container is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false }) return;
+
+            var foot = Grid(container).PageBottomOf(slot) - RepeatedFooterHeight - RoomTheFootKeepsIn(container, slot);
+            var over = cursor.MaxBottom - foot;
+            if (over <= HtmlContainerInt.PageBoundaryEpsilon || CssLayoutEngine.HasDefiniteHeight(row)) return;
+
+            foreach (var cell in row.Boxes)
+            {
+                if (cell is CssSpacingBox || GetRowSpan(cell) != 1 || CssLayoutEngine.HasDefiniteHeight(cell) || CssValueParser.IsValidLength(cell.MinHeight)
+                    || BottomOfWhatIsSeenIn(cell) > foot + HtmlContainerInt.PageBoundaryEpsilon) return;
+            }
+
+            foreach (var cell in row.Boxes)
+            {
+                cell.ActualBottom = Math.Min(cell.ActualBottom, foot);
+            }
+
+            cursor.MaxBottom = foot;
+        }
+
+        /// <summary>The bottom of the lowest line, picture, border or background in <paramref name="box"/>, without those of the box itself.</summary>
+        private static double BottomOfWhatIsSeenIn(CssBox box)
+        {
+            var bottom = box.LineBoxes.Count > 0 ? box.LineBoxes.Max(line => line.LineBottom) : double.MinValue;
+            var holdsItems = box.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid;
+
+            foreach (var child in box.Boxes)
+            {
+                if (child.DerivedStyle.ActualDisplay is Keywords.None || child.IsOutOfFlow && !child.IsFloated) continue;
+
+                // A float that goes on over a page has the room it left there in its height, and not in its lines. The height of a flex or grid item is the engine's.
+                var isSeen = child.IsFloated
+                    || child.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable or Keywords.InlineFlex or Keywords.InlineGrid
+                    || child.DerivedStyle.ActualDisplay != Keywords.Inline
+                    && (child.HasOwnBackground || child.ActualBorderBottomWidth > 0 || !holdsItems && CssLayoutEngine.HasDefiniteHeight(child)
+                        || child.Boxes.Count == 0 && child.LineBoxes.Count == 0 && child.ActualBoxSizingHeight > 0);
+
+                bottom = Math.Max(bottom, isSeen ? child.ActualBottom : BottomOfWhatIsSeenIn(child));
+            }
+
+            return bottom;
         }
 
         /// <summary>
