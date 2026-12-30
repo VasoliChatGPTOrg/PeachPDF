@@ -830,7 +830,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Fragments
 
             var (root, container) = await LayoutHarness.LayoutAsync(
                 LayoutHarness.Wrap(
-                    "<div style='height:190pt'>filler</div>"
+                    "<div style='height:175pt'>filler</div>"
                     + "<div style='display:flex; flex-direction:column'>"
                     + $"<div id='footer' style='background:#cde'>{items}</div>"
                     + "</div>"),
@@ -838,7 +838,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Fragments
 
             var footer = LayoutHarness.FindById(root, "footer")!;
 
-            // The item starts on the first page, 10pt above the page boundary (200), and its content runs on for many pages more.
+            // The item starts on the first page, 25pt above the page boundary (200): its first row is there, and the rest runs on. With no room for that row
+            // the container would go to the next page whole.
             Assert.True(footer.Location.Y < 200, $"expected the item to start on the first page, got {footer.Location.Y}");
 
             var fragments = FragmentsOf(container.FragmentTree!, "footer");

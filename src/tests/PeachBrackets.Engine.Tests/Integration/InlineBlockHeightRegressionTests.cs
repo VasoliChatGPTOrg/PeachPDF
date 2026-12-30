@@ -466,30 +466,31 @@ body { font: 9pt Arial, sans-serif; margin: 0 }
         // An inline-block's content can wrap onto more than one internal line (CssLayoutEngine.FlowBox
         // recurses into the SAME blockBox.LineBoxes list for it) - the pre-shift design this issue
         // introduced has to get every such line right individually, not just the first, since
-        // CreateLineBoxes can only discard one in-progress line at a time. Here the first internal line
-        // (after the padding-top shift) still fits column 1; only the second, forced-break line straddles
-        // and moves alone. Distinct from the previous test in a way worth pinning: this resumed pass is a
+        // CreateLineBoxes can only discard one in-progress line at a time. The box here is taller than a column, so
+        // its lines go on in the next column one by one: the first ones (after the padding-top shift) still fit column 1.
+        // (A box that fits a column goes to the next one whole, as in browsers: InlineBlockForcedBreakTests. This box had two lines and
+        // fitted one until 2026-12-30.) Distinct from the previous test in a way worth pinning: this resumed pass is a
         // CONTINUATION of the box's content (its first line already landed in column 1), so padding-top
         // must NOT apply a second time - only a pass that genuinely opens the box's own content does that.
         // orphans/widows are relaxed to 1 to isolate that mechanism from this one: the UA default of 2
-        // would otherwise refuse to leave a single orphan line behind and move the whole two-line box,
+        // would otherwise refuse to leave a single orphan line behind,
         // which is a different (and already-tested) mechanism, not the one under test here.
         [Fact]
-        public async Task InsetShiftedInlineBlock_SecondInternalLine_MovesAloneToNextColumn()
+        public async Task InsetShiftedInlineBlock_InternalLinesAfterTheFirst_MoveAloneToNextColumn()
         {
             var html = @"<!DOCTYPE html>
 <html>
 <body style='margin: 0'>
 <div id='mc' style='columns: 2; column-gap: 0; column-fill: auto; width: 200pt; orphans: 1; widows: 1'>
 <div style='height: 150pt'>filler</div>
-<span id='btn' style='display:inline-block; padding-top: 60pt'>First<br>Second</span>
+<span id='btn' style='display:inline-block; padding-top: 60pt'>First<br>Second<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>10<br>11<br>12<br>13<br>14<br>15</span>
 </div>
 </body>
 </html>";
 
             // The column height (230) has to sit strictly between "filler + padding-top + one line"
-            // (~224.6) and "filler + padding-top + both lines" (~239.3), so the first internal line
-            // still fits column 1 and only the second, forced-break line straddles and moves alone.
+            // (~224.6) and "filler + padding-top + two lines" (~239.3), so the first internal line
+            // still fits column 1 and only the forced-break lines after it move on.
             var (root, _) = await BuildCssBoxTree(html, width: 200, height: 230);
 
             var mc = FindFirst(root, b => b.HtmlTag?.TryGetAttribute("id", "") == "mc");

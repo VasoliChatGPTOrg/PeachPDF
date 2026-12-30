@@ -40,6 +40,7 @@ namespace PeachBrackets.Html.Fragmentation
             Container = container;
             ContextRoot = contextRoot;
             SlotIndex = slotIndex;
+            OpenedAtSlot = slotIndex;
             _ownBand = ownBand;
 
             // An unpaginated/measurement pass uses the double.MaxValue page-height sentinel; there is no
@@ -100,6 +101,9 @@ namespace PeachBrackets.Html.Fragmentation
         /// with, because <see cref="StepOverTo"/> moves it on as the pass steps over one.
         /// </summary>
         internal int SlotIndex { get; private set; }
+
+        /// <summary>The pagination slot this pass opened with, whatever it has stepped over since.</summary>
+        internal int OpenedAtSlot { get; }
 
         /// <summary>
         /// Moves the cursor onto <paramref name="slot"/>, which a forced break — or one of the several
@@ -259,10 +263,33 @@ namespace PeachBrackets.Html.Fragmentation
         }
 
         /// <summary>
-        /// The room a table that repeats its header or footer takes for the header at the top of each following page, while one of its rows is laid out;
-        /// null otherwise. A box in the row that goes to the next page ends this pass: only the pass that fills the next page takes the room of the header and footer there.
+        /// Set while a row of a table that repeats its header or footer, or an item of a flex or grid container, is laid out: a box in there that goes to the next page ends
+        /// this pass and is laid out by the pass that fills that page. Only that pass takes the room of the header and footer there, and only a line of items that
+        /// is not finished grows by the room left at the foot of this page. The value is the room the repeated headers take at the top of the next page.
         /// </summary>
-        internal double? HeaderRoomOfTheRow { get; set; }
+        internal double? HeaderRoomOnTheNextPage { get; set; }
+
+        /// <summary>The room the repeated footers take at the foot of the next page, where <see cref="HeaderRoomOnTheNextPage"/> is set.</summary>
+        internal double FooterRoomOnTheNextPage { get; set; }
+
+        /// <summary>
+        /// Gives a context that fills one page for a float the room that the repeated headers and footers around the float take there: what is reserved in
+        /// <paramref name="enclosing"/>, where it fills the same page, and what a page after it will have.
+        /// </summary>
+        internal void TakeTheRoomOfRepeatedGroupsFrom(FragmentainerContext enclosing)
+        {
+            HeaderRoomOnTheNextPage = enclosing.HeaderRoomOnTheNextPage;
+            FooterRoomOnTheNextPage = enclosing.FooterRoomOnTheNextPage;
+
+            if (enclosing.SlotIndex == SlotIndex)
+            {
+                if (enclosing.ResumeContentInset > 0) ReserveResumeContent(enclosing.ResumeContentInset);
+                return;
+            }
+
+            if (HeaderRoomOnTheNextPage > 0) ReserveResumeContent(HeaderRoomOnTheNextPage.Value);
+            if (FooterRoomOnTheNextPage > 0) ReserveBandEnd(SlotIndex, FooterRoomOnTheNextPage);
+        }
 
         /// <summary>Puts back the reservation <see cref="ReserveResumeContent"/> returned.</summary>
         /// <param name="reservation">what that call handed back</param>

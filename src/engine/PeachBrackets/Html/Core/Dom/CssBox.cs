@@ -4170,6 +4170,12 @@ namespace PeachBrackets.Html.Dom
         protected virtual ValueTask PerformLayoutImp(Canvas g, CssBox frame, bool framePlacesChild) =>
             frame.DriveBlockChildPass(g, this, framePlacesChild);
 
+        /// <summary>Whether this is a float the lines around it place, and not the frame it is a block-level child of.</summary>
+        internal bool IsPlacedOnALine { get; set; }
+
+        /// <summary>Whether a float that is placed on a line was found to belong on the next page: what fits of it here is nothing, or too little to be left.</summary>
+        internal bool BelongsOnTheNextPage { get; set; }
+
         /// <summary>
         /// Lays out one of this frame's block-level children: this frame decides where the child goes, has
         /// the child resolve its inline size against that, commits the offset, and only then hands the
@@ -4197,6 +4203,8 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         internal async ValueTask LayoutBlockChild(Canvas g, CssBox child, bool framePlacesChild = true)
         {
+            if (framePlacesChild) child.IsPlacedOnALine = false;
+
             PeachBrackets.Utilities.StackGuard.Ensure();
 
             // Left for the inline flow that owns its positioned-inline containing block when that flow is
@@ -4227,7 +4235,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     var previous = floatContainer.CurrentFragmentainer;
                     var slot = child.IsFloated
-                        ? previous.SlotIndex
+                        ? framePlacesChild ? previous.SlotIndex : Math.Max(previous.SlotIndex, floatContainer.SlotStartingAt(child.Location.Y))
                         : Math.Max(floatContainer.SlotStartingAt(Math.Max(AbsoluteTopBeforePlacement(child), 0)), 0);
                     HashSet<BreakToken> entered = [];
                     BreakToken? lastToken = null;
@@ -4237,9 +4245,18 @@ namespace PeachBrackets.Html.Dom
                     {
                         while (true)
                         {
-                            floatContainer.EnterNestedFragmentainer(floatContainer.CreateIndependentPageFragmentainer(child, slot, previous));
+                            var filling = floatContainer.CreateIndependentPageFragmentainer(child, slot, previous);
+                            if (child.IsFloated) filling.TakeTheRoomOfRepeatedGroupsFrom(previous);
+                            floatContainer.EnterNestedFragmentainer(filling);
                             await child.PerformLayoutImp(g, this, framePlacesChild);
                             if (child.PendingBreakToken is not { } next) break;
+
+                            if (child.IsPlacedOnALine && lastToken is null && !child.BelongsOnTheNextPage
+                                && (BreaksBeforeAnyContent(next) || KeepsFewerLinesThanOrphans(next, child)))
+                            {
+                                child.BelongsOnTheNextPage = true;
+                                break;
+                            }
 
                             // A float that kept nothing on the page it was placed on begins on the next one. Resumed there, it would keep the place it was
                             // given here, and the text of this page would go round a float that is not on it.
@@ -4248,7 +4265,7 @@ namespace PeachBrackets.Html.Dom
                                 slot = next.ResumeSlotIndex;
                                 lastToken = next;
                                 PassRewind.RollBackTo(null, child.Boxes);
-                                child.ResumeAt(null, floatContainer.PageTopOf(slot));
+                                child.ResumeAt(null, floatContainer.PageTopOf(slot) + (previous.HeaderRoomOnTheNextPage ?? 0));
                                 continue;
                             }
 
@@ -5292,8 +5309,11 @@ namespace PeachBrackets.Html.Dom
                         {
                             if (resume is null) ActualBottom = Location.Y;
 
+                            // A cell that goes on only with its float has all its lines.
                             //This will automatically set the bottom of this block
-                            var stopped = await CssLayoutEngine.CreateLineBoxes(g, this, resume as InlineBreakToken);
+                            var stopped = resume is BlockBreakToken goesOn && goesOn.ResumeChildIndex == Boxes.Count
+                                ? null
+                                : await CssLayoutEngine.CreateLineBoxes(g, this, resume as InlineBreakToken);
 
                             if (stopped is not null)
                             {
@@ -5342,6 +5362,12 @@ namespace PeachBrackets.Html.Dom
                             {
                                 ActualBottom = MarginBottomCollapse();
                             }
+                        }
+
+                        if (AFloatInTheCellGoesOnUnderARepeatedHeader())
+                        {
+                            PendingBreakToken = new BlockBreakToken(this, HtmlContainer!.CurrentFragmentainer!.SlotIndex + 1, Boxes.Count, null, IsBreakBefore: false, null);
+                            return;
                         }
                     }
                     finally
@@ -5452,7 +5478,7 @@ namespace PeachBrackets.Html.Dom
             // repeats is reserved by the pass that fills that band only, so a box in one of its rows is asked with its room taken off.
             return MonolithicContent.FitsInBand(
                 ActualBottom - EffectiveContentTop - BlankBetweenLines(), clonedStart, clonedEnd,
-                destination.RemainingBlockSize - (HtmlContainer!.CurrentFragmentainer?.HeaderRoomOfTheRow ?? 0));
+                destination.RemainingBlockSize - (HtmlContainer!.CurrentFragmentainer?.HeaderRoomOnTheNextPage ?? 0));
         }
 
         /// <summary>
@@ -5464,7 +5490,64 @@ namespace PeachBrackets.Html.Dom
             && child.HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } filling }
             && Math.Abs(top - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
             && Math.Abs(filling.BandBottom - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
-            && (filling.HeaderRoomOfTheRow is not null || DomUtils.GetPrecedingKeepWithNextRun(child, FragmentationContext.Page).Count > 0);
+            && (filling.HeaderRoomOnTheNextPage is not null || DomUtils.GetPrecedingKeepWithNextRun(child, FragmentationContext.Page).Count > 0);
+
+        /// <summary>
+        /// Whether this cell is done but for a float that reaches into the next page, in a table that repeats its header or footer. The float was laid out over its pages at
+        /// once and left their room. The row has to go on there with it, page by page: cut into strips, it would leave that room again.
+        /// </summary>
+        private bool AFloatInTheCellGoesOnUnderARepeatedHeader()
+        {
+            if (DerivedStyle.ActualDisplay != Keywords.TableCell
+                || HtmlContainer is not { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling })
+            {
+                return false;
+            }
+
+            return ReachesOver(this, filling.BandBottom + HtmlContainerInt.PageBoundaryEpsilon);
+
+            static bool ReachesOver(CssBox box, double foot)
+            {
+                foreach (var child in box.Boxes)
+                {
+                    if (child.DerivedStyle.ActualDisplay is Keywords.None || child.IsOutOfFlow && !child.IsFloated) continue;
+                    if (child.IsFloated ? child.ActualBottom > foot : !DomUtils.EstablishesIndependentFormattingContext(child) && ReachesOver(child, foot)) return true;
+                }
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether this is a flex or grid container as high as its content that has nothing but its own box, and those of its items, on the page it begins on, and
+        /// content on the next.
+        /// </summary>
+        private bool LeavesOnlyItsBoxOnThePageItBegins()
+        {
+            if (DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.Grid) || CssValueParser.IsValidLength(Height)
+                || HtmlContainer is not { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } filling } container
+                || container.SlotStartingAt(Location.Y) != filling.SlotIndex - 1)
+            {
+                return false;
+            }
+
+            return TopOfTheContentIn(this) is var top && top < double.MaxValue && top >= filling.BandTop - HtmlContainerInt.PageBoundaryEpsilon;
+
+            static double TopOfTheContentIn(CssBox box)
+            {
+                var top = double.MaxValue;
+                foreach (var word in box.Words) top = Math.Min(top, word.Top);
+
+                foreach (var child in box.Boxes)
+                {
+                    if (child.DerivedStyle.ActualDisplay is Keywords.None || child.IsOutOfFlow && !child.IsFloated) continue;
+
+                    top = Math.Min(top, child.Boxes.Count == 0 && child.Words.Count == 0 && child.ActualBoxSizingHeight > 0 ? child.Location.Y : TopOfTheContentIn(child));
+                }
+
+                return top;
+            }
+        }
 
         /// <summary>
         /// What is blank between the lines of this box because they are on different pages: the foot of a page that a footnote area takes. It is not part
@@ -6036,6 +6119,16 @@ namespace PeachBrackets.Html.Dom
                         return true;
                     }
 
+                    // On a page only one in a row of a table that repeats its header or footer stops there; any other is moved.
+                    if (BeginsWithATableWithoutRows(childBox.PendingBreakToken)
+                        && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } })
+                    {
+                        PendingBreakToken = new BlockBreakToken(
+                            this, childBox.PendingBreakToken!.ResumeSlotIndex, RunHeadAfter(childBox, start, FragmentationContext.Page) ?? i, null,
+                            IsBreakBefore: true, HtmlContainer.PageTopOf(childBox.PendingBreakToken.ResumeSlotIndex));
+                        return true;
+                    }
+
                     if (i > start
                         && HtmlContainer is { IsFragmenting: true }
                         && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } columnContext
@@ -6230,7 +6323,7 @@ namespace PeachBrackets.Html.Dom
                         // asked, and this is where the ask becomes a link in the chain. The slot travels up
                         // unchanged: every link in a chain resumes in the same fragmentainer.
                         // A heading above it goes along; elsewhere than in such a row it was moved when the child asked.
-                        var head = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOfTheRow: not null } row
+                        var head = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } row
                                    && RunHeadAfter(childBox, start, FragmentationContext.Page) is { } above && Boxes[above].Location.Y > row.BandTop
                             ? above
                             : i;
@@ -6277,6 +6370,7 @@ namespace PeachBrackets.Html.Dom
                         this, lastColumn.SlotIndex, Boxes.IndexOf(deferredFloats[^1]), null, IsBreakBefore: true, null, OwesOnlyDeferredFloats: true);
                     return true;
                 }
+
             }
             finally
             {
@@ -8118,7 +8212,7 @@ namespace PeachBrackets.Html.Dom
                                 // In a row of a table that repeats its header the run is laid out again on the next page, under
                                 // the header: this child states the break, and the loop that placed the run puts it before the run.
                                 if (extraAbove > 0 && runStartsOnSamePage
-                                    && child.HtmlContainer.CurrentFragmentainer?.HeaderRoomOfTheRow is null
+                                    && child.HtmlContainer.CurrentFragmentainer?.HeaderRoomOnTheNextPage is null
                                     && extraAbove <= boundary.AtNextSlot().NextBandHeight
                                     && child.HtmlContainer.MeasureIsSharedBetween(
                                         boundary.Fragmentainer.SlotIndex, boundary.Fragmentainer.SlotIndex + 1))
@@ -9066,7 +9160,10 @@ namespace PeachBrackets.Html.Dom
             // it is the engine's own final answer, and this page-context mover (built for an ordinary
             // block sibling with siblings and a page grid of its own to relocate against) would ask the
             // same question again with none of that context and can disagree.
-            if ((avoidsBreak || monolithic) && !_earlyBreakTaken && !PositionAssignedByEngine && !IsPartOfAVerticalFlow && !HoldsAFloatThatRanAcrossFragmentainers())
+            //
+            // A flex or grid container whose items all went on to the next page goes there too, as a table row does: it would leave an empty box behind.
+            var isLeftEmpty = !avoidsBreak && !monolithic && LeavesOnlyItsBoxOnThePageItBegins();
+            if ((avoidsBreak || monolithic || isLeftEmpty) && !_earlyBreakTaken && !PositionAssignedByEngine && !IsPartOfAVerticalFlow && !HoldsAFloatThatRanAcrossFragmentainers())
             {
                 // The space this box's own top already sits in - BlockConstraint.For reproduces the same
                 // shifted-grid convention (see HtmlContainer.PageIndexOf) the pre-BlockConstraint version
@@ -12401,6 +12498,15 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private bool TakeEarlyBreak(EarlyBreak decision)
         {
+            if (IsFloated && IsPlacedOnALine)
+            {
+                _earlyBreakTaken = true;
+                if (BelongsOnTheNextPage) return false;
+
+                BelongsOnTheNextPage = true;
+                return true;
+            }
+
             // A box only reaches its epilogue on the pass that *completes* it, which for a box spanning
             // several fragmentainers is later than the pass that placed it - so this decision can relocate
             // content out of a fragmentainer already frozen. Un-freeze it here rather than at the (three
@@ -12409,7 +12515,8 @@ namespace PeachBrackets.Html.Dom
                 decision.Subject,
                 Math.Min(decision.Top, Math.Min(decision.BeforeBox.Location.Y, decision.Subject.Location.Y)));
 
-            if (decision.BeforeBox == this && EndsThePassForABreakBefore(decision)
+            // The text beside a float goes on where it is.
+            if (decision.BeforeBox == this && !IsFloated && EndsThePassForABreakBefore(decision)
                 && ParentBox is { _canRestartChildLoop: true } parent && PlacesItselfAsBlockBox)
             {
                 parent._requestedChildRestart = decision;
@@ -12467,9 +12574,12 @@ namespace PeachBrackets.Html.Dom
         /// filled by a pass of its own, which takes their room there. Not for a box that already begins the page, which moving gives no more room.
         /// </summary>
         private bool EndsThePassForABreakBefore(EarlyBreak decision) =>
-            HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOfTheRow: not null } filling }
-            && decision.Slot == filling.SlotIndex + 1
-            && decision.BeforeBox.Location.Y > filling.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon;
+            HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: { } room } filling }
+            && (decision.Slot == filling.SlotIndex + 1
+                    ? decision.BeforeBox.Location.Y > filling.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon
+                    // What the box holds took the pass to the next page already.
+                    : decision.Slot == filling.SlotIndex && decision.Slot > filling.OpenedAtSlot
+                      && decision.BeforeBox.Location.Y > HtmlContainer.PageTopOf(decision.Slot - 1) + room + HtmlContainerInt.PageBoundaryEpsilon);
 
         /// <summary>Records the break before the box <paramref name="decision"/> names, a child of this one, where that is how it is carried out.</summary>
         private bool EndsThePassBefore(EarlyBreak decision, int start)

@@ -50,13 +50,13 @@ namespace PeachBrackets.Html.Fragmentation
         /// <summary>
         /// The outermost box whose break point before it is the same one as before <paramref name="box"/> —
         /// <paramref name="box"/> itself when nothing propagates. This is the box that travels when the
-        /// break is taken.
+        /// break is taken. Not a flex or grid item while its content is laid out where the engine placed it: the item stays and what begins it goes on.
         /// </summary>
         internal static CssBox AnchorForBreakBefore(CssBox box)
         {
             var anchor = box;
 
-            while (PropagatesBreakBeforeOutward(anchor))
+            while (PropagatesBreakBeforeOutward(anchor) && !anchor.ParentBox!.PositionAssignedByEngine)
             {
                 anchor = anchor.ParentBox!;
             }

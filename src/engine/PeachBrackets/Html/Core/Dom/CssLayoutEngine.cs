@@ -6578,18 +6578,33 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            await LayoutContentUnbroken(g, b, pushLinesPastThePageFoot: true);
+            (b.IsPlacedOnALine, b.BelongsOnTheNextPage) = (true, false);
+            await LayoutContentOfAFloat(g, b);
 
-            if (PageThatHoldsAllOf(b) is not { } pageTop) return;
+            if ((PageThatHoldsAllOf(b) ?? NextPageOf(b)) is not { } pageTop) return;
 
             // Nothing of the float is on this page: it begins on the next one, and the text goes on here as if it were not there. Left where it was placed,
             // it kept its room beside the text of this page, and on the next one the text ran under a picture whose foot was taken to be further up.
             ShiftLine(coordinates, -shiftedLine);
             coordinates.InlineFloats?.Remove(b);
             coordinates.FloatsDeferredBelowTheLine?.Remove(b);
-            await PlaceFloatAtLineTop(g, blockBox, b, coordinates, pageTop);
-            await LayoutContentUnbroken(g, b, pushLinesPastThePageFoot: true);
+            await PlaceFloatAtLineTop(g, blockBox, b, coordinates, pageTop + (b.HtmlContainer!.CurrentFragmentainer?.HeaderRoomOnTheNextPage ?? 0));
+            Fragmentation.PassRewind.RollBackTo(null, b.Boxes);
+            b.BelongsOnTheNextPage = true;
+            await LayoutContentOfAFloat(g, b);
+
+            static double? NextPageOf(CssBox floated) =>
+                floated is { BelongsOnTheNextPage: true, HtmlContainer: { } container } ? container.PageTopOf(container.SlotStartingAt(floated.Location.Y) + 1) : null;
         }
+
+        /// <summary>
+        /// Lays out the content of a float at the place it was given. On a page the float goes on page by page, as one between blocks does; in a column and where
+        /// nothing breaks it is one run, whose lines are kept off the foot of the page. So is one that cannot be broken, as a picture.
+        /// </summary>
+        private static ValueTask LayoutContentOfAFloat(Canvas g, CssBox b) =>
+            b.HtmlContainer is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } } && !MonolithicContent.IsMonolithicForFragmentation(b)
+                ? b.LayoutContentAtItsAssignedPosition(g)
+                : LayoutContentUnbroken(g, b, pushLinesPastThePageFoot: true);
 
         /// <summary>Moves what is on the line being flowed by <paramref name="shift"/>.</summary>
         private static void ShiftLine(CssLineBoxCoordinates coordinates, double shift)
@@ -7163,7 +7178,7 @@ namespace PeachBrackets.Html.Dom
                 return false;
             }
 
-            if (HasBlockLevelDescendant(child) || (CountForcedLineBreaks(child) is > 0 and var forcedBreaks && FitsTheFragmentainer(child, forcedBreaks, blockTop))) return true;
+            if (HasBlockLevelDescendant(child) || (CountForcedLineBreaks(child) is > 0 and var forcedBreaks && FitsAFragmentainer(child, forcedBreaks))) return true;
 
             // Content aligned within the box, or flowing right to left, is placed against the box's own edges, which the lines of its parent do not know. And in text of
             // both directions the box is one character of the paragraph around it (UAX#9 section 3.3.2), so its words are put in order among themselves.
@@ -7233,22 +7248,19 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Whether an inline-block with <paramref name="forcedBreaks"/> forced breaks, starting at <paramref name="blockTop"/>, fits what is left of the fragmentainer it is laid out
-        /// in. An atomic box does not split across fragmentainers, so one that would straddle a break keeps being flowed line by line into its parent, where its lines can.
+        /// Whether an inline-block with <paramref name="forcedBreaks"/> forced breaks fits a fragmentainer. An atomic box does not split across fragmentainers: one that
+        /// would straddle a break goes to the next with its line (<see cref="BreaksBeforeAnAtomicInlineThatStraddles"/>), and one too tall for any is flowed line by line into
+        /// its parent, where its lines can be on both sides of the break.
         /// </summary>
-        private static bool FitsTheFragmentainer(CssBox box, int forcedBreaks, double blockTop)
+        private static bool FitsAFragmentainer(CssBox box, int forcedBreaks)
         {
-            // A multi-column container measures its content in passes that have no fragmentainer to ask, so inside one the answer is the cautious one.
-            for (var ancestor = box.ParentBox; ancestor is not null; ancestor = ancestor.ParentBox)
-            {
-                if (ancestor.EstablishesMultiColumnContext) return false;
-            }
-
-            if (box.HtmlContainer?.CurrentFragmentainer is not { IsFragmenting: true } fragmentainer) return true;
+            if (box.HtmlContainer is not { CurrentFragmentainer: { IsFragmenting: true } fragmentainer } container) return true;
 
             var height = (forcedBreaks + 1) * box.ActualLineHeight
                          + box.ActualBorderTopWidth + box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
-            return blockTop + height <= fragmentainer.BandBottom;
+
+            // Of a column too it is the page that counts: one that is short, under the text above its container, is not the last the box can go to.
+            return height <= container.PageBandHeightOf(fragmentainer.SlotIndex) - (fragmentainer.HeaderRoomOnTheNextPage ?? 0) - fragmentainer.BandEndInsetOf(fragmentainer.SlotIndex);
         }
 
         /// <summary>

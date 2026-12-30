@@ -687,12 +687,12 @@ namespace PeachBrackets.Html
         internal FragmentainerContext CreateIndependentPageFragmentainer(CssBox root, int slot,
             FragmentainerContext enclosing)
         {
-            var context = new FragmentainerContext(this, root, slot);
-            var endInset = TotalBandEndReservationFor(slot);
+            var context = new FragmentainerContext(this, root, slot) { KeepsPageReservations = true };
+            var endInset = 0d;
             var startInset = TopFloatAreaHeightsBySlot.GetValueOrDefault(slot);
             if (enclosing.SlotIndex == slot)
             {
-                endInset = Math.Max(endInset, enclosing.BandEndInsetOf(slot));
+                endInset = enclosing.BandEndInsetOf(slot) - TotalBandEndReservationFor(slot);
                 startInset = Math.Max(startInset, enclosing.BandStartInsetOf(slot));
             }
             if (endInset > 0) context.ReserveBandEnd(slot, endInset);

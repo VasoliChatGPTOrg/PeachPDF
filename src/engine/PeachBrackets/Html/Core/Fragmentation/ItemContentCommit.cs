@@ -113,12 +113,16 @@ namespace PeachBrackets.Html.Fragmentation
             // position at all (see CssBox.LayoutContentAtItsAssignedPosition). The flag says the same
             // thing to the epilogue's own movers, which run after this box is complete.
             box.PositionAssignedByEngine = true;
+            var filling = box.HtmlContainer?.CurrentFragmentainer;
+            var previousRoom = filling?.HeaderRoomOnTheNextPage;
+            if (filling is not null) filling.HeaderRoomOnTheNextPage = previousRoom ?? 0;
             try
             {
                 await LayoutBlockifiedAtFinalPosition(g, box);
             }
             finally
             {
+                if (filling is not null) filling.HeaderRoomOnTheNextPage = previousRoom;
                 box.PositionAssignedByEngine = false;
             }
         }

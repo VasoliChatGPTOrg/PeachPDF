@@ -248,11 +248,17 @@ namespace PeachBrackets.Html.Fragmentation
 
         private int? _stoppedBeforeRow;
 
-        /// <summary>Ends the pass before a row that belongs to the next column: the pass that goes on there begins with it.</summary>
-        internal void StopBefore(int rowIndex)
+        private int _resumeSlotOfTheStop;
+
+        /// <summary>Whether the pass ended between two rows.</summary>
+        internal bool StoppedBeforeARow => _stoppedBeforeRow is not null;
+
+        /// <summary>Ends the pass before a row that belongs to the next column or page: the pass that goes on there begins with it.</summary>
+        internal void StopBefore(int rowIndex, int? resumeSlot = null)
         {
             RowIndex = rowIndex;
             _stoppedBeforeRow = rowIndex;
+            _resumeSlotOfTheStop = resumeSlot ?? SlotIndex;
         }
 
         /// <summary>
@@ -363,7 +369,7 @@ namespace PeachBrackets.Html.Fragmentation
         {
             if (!Stopped) return null;
 
-            var resumeSlot = _stoppedBeforeRow is null ? 0 : SlotIndex;
+            var resumeSlot = _stoppedBeforeRow is null ? 0 : _resumeSlotOfTheStop;
             foreach (var unfinished in _unfinishedCells)
             {
                 if (unfinished.Token.ResumeSlotIndex > resumeSlot) resumeSlot = unfinished.Token.ResumeSlotIndex;

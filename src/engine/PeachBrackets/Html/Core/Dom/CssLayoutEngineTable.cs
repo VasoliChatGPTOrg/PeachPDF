@@ -20,6 +20,7 @@ using PeachBrackets.Html.Parse;
 using PeachBrackets.Html.Utils;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -414,6 +415,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private readonly TableSetup _setup;
 
+        /// <summary>What the run before this one settled, where this one starts from the markup again. A group it took out of the tree may have no copy that says so.</summary>
+        private readonly TableSetup? _setupOfThePreviousRun;
+
         /// <summary>
         /// Where the pass this run continues left its row loop, or null when the row loop starts from the
         /// first body row — which is every run today, and also a continuation whose record does not name a
@@ -437,8 +441,8 @@ namespace PeachBrackets.Html.Dom
         /// <remarks>
         /// A group repeated inside a sliced row is a captured instance the emitter draws at the
         /// coordinates it was laid out at, and nothing displaces it with the row's strips - it would land
-        /// on the enclosing table's own repeated header. Such a table keeps breaking at the real page edges,
-        /// as before (.claude/accepted-gaps/nested-table-with-repeated-group-in-a-sliced-row.md).
+        /// on the enclosing table's own repeated header. Such a table ends the pass at the foot of a page
+        /// instead, and goes on in the next one (<see cref="EndsThePassAtTheFootOfAPage"/>).
         /// </remarks>
         private IPageGrid? EnclosingGrid =>
             RepeatedHeaderRoom > 0 || RepeatedFooterHeight > 0 ? null : _enclosingGrid;
@@ -511,6 +515,7 @@ namespace PeachBrackets.Html.Dom
                 // skipping the restore, which is the only way back to that group through its proxies.
                 // Same shape, and the same reason, as the TableContinuation clear above.
                 _setup = new TableSetup();
+                _setupOfThePreviousRun = tableBox.TableSetup;
                 tableBox.TableSetup = null;
             }
         }
@@ -3881,19 +3886,22 @@ namespace PeachBrackets.Html.Dom
                 if (box is CssProxyBox proxy) (proxies ??= []).Add(proxy);
             }
 
-            if (proxies is null) return;
+            List<(CssBox Source, int Index)> detached = [];
 
-            foreach (var proxy in proxies)
+            foreach (var proxy in proxies ?? [])
             {
                 _tableBox.Boxes.Remove(proxy);
+                detached.Add((proxy.SourceBox, proxy.SourceIndex));
             }
+
+            if (_setupOfThePreviousRun?.Header is { } header) detached.Add((header.Box, header.Index));
+            if (_setupOfThePreviousRun?.Footer is { } footer) detached.Add((footer.Box, footer.Index));
+            if (detached.Count == 0) return;
 
             // Lowest index first, so each group lands where it was rather than being displaced by one
             // restored before it. Several proxies share one source (one per page), hence the parent check.
-            foreach (var proxy in proxies.OrderBy(p => p.SourceIndex))
+            foreach (var (source, index) in detached.OrderBy(group => group.Index))
             {
-                var source = proxy.SourceBox;
-
                 if (source.ParentBox is not null) continue;
 
                 // The ParentBox setter is what re-parents, and it *appends* to the new parent's
@@ -3909,10 +3917,10 @@ namespace PeachBrackets.Html.Dom
                 // reads it next.
                 source.DomParentBox = null;
 
-                if (proxy.SourceIndex >= 0 && proxy.SourceIndex < _tableBox.Boxes.Count - 1)
+                if (index >= 0 && index < _tableBox.Boxes.Count - 1)
                 {
                     _tableBox.Boxes.Remove(source);
-                    _tableBox.Boxes.Insert(proxy.SourceIndex, source);
+                    _tableBox.Boxes.Insert(index, source);
                 }
             }
         }
@@ -4379,7 +4387,8 @@ namespace PeachBrackets.Html.Dom
             HtmlContainerInt? container, TableBreakToken carried, double startY, double pageHeight) =>
             container is null || pageHeight >= double.MaxValue - 1
                 ? startY
-                : Math.Max(startY, Grid(container).PageTopOf(carried.ResumeSlotIndex));
+                : Math.Max(startY, Grid(container).PageTopOf(carried.ResumeSlotIndex)
+                    + (EndsThePassAtTheFootOfAPage(container, out var page) && page.SlotIndex == carried.ResumeSlotIndex ? page.ResumeContentInset : 0));
 
         /// <summary>
         /// Lays a row out with its fragmentainer told what the groups this table repeats have already
@@ -4440,8 +4449,13 @@ namespace PeachBrackets.Html.Dom
             _tableBox.SlicedRowGrid = SlicedRowGridFor(cursor.CurrentY);
 
             var filling = _tableBox.SlicedRowGrid is null ? null : _tableBox.HtmlContainer?.CurrentFragmentainer;
-            var previousRoom = filling?.HeaderRoomOfTheRow;
-            if (filling is not null) filling.HeaderRoomOfTheRow = (previousRoom ?? 0) + RepeatedHeaderRoom;
+            var previousRoom = filling?.HeaderRoomOnTheNextPage;
+            var previousFooterRoom = filling?.FooterRoomOnTheNextPage ?? 0;
+            if (filling is not null)
+            {
+                filling.HeaderRoomOnTheNextPage = (previousRoom ?? 0) + RepeatedHeaderRoom;
+                filling.FooterRoomOnTheNextPage = previousFooterRoom + RepeatedFooterHeight;
+            }
 
             try
             {
@@ -4450,7 +4464,7 @@ namespace PeachBrackets.Html.Dom
             finally
             {
                 _tableBox.SlicedRowGrid = previousGrid;
-                if (filling is not null) filling.HeaderRoomOfTheRow = previousRoom;
+                if (filling is not null) (filling.HeaderRoomOnTheNextPage, filling.FooterRoomOnTheNextPage) = (previousRoom, previousFooterRoom);
             }
         }
 
@@ -4959,10 +4973,21 @@ namespace PeachBrackets.Html.Dom
             var header = HeaderIsDetached && _headerBox is not null ? _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
             var height = startY - tableTop + header + EstimateRowHeight(_bodyRows[0]);
 
-            if (tableTop - HtmlContainerInt.PageBoundaryEpsilon <= pages.PageTopOf(slot)
+            var goesOnInTheNextPass = EndsThePassAtTheFootOfAPage(container, out var filled);
+            var pageTop = pages.PageTopOf(slot) + (goesOnInTheNextPass && filled!.SlotIndex == slot ? filled.ResumeContentInset : 0);
+            var roomOnTheNextPage = pages.PageBandHeightOf(slot + 1)
+                                    - (goesOnInTheNextPass ? filled!.HeaderRoomOnTheNextPage!.Value + filled.FooterRoomOnTheNextPage : 0);
+
+            if (tableTop - HtmlContainerInt.PageBoundaryEpsilon <= pageTop
                 || tableTop + height + RoomBelowRow(0) + RoomTheFootKeepsIn(container, slot) <= pages.PageBottomOf(slot)
-                || height + RoomBelowRow(0) > pages.PageBandHeightOf(slot + 1))
+                || height + RoomBelowRow(0) > roomOnTheNextPage)
                 return startY;
+
+            if (goesOnInTheNextPass)
+            {
+                cursor.StopBefore(0, slot + 1);
+                return startY;
+            }
 
             var offset = PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot,
                 pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
@@ -5004,7 +5029,7 @@ namespace PeachBrackets.Html.Dom
             // about a *later* band and reads _headerRepeats.
             var resumedHeaderRoom = 0d;
 
-            if (HeaderIsDetached && _headerBox != null && (_headerRepeats || !_continuesAPreviousPass))
+            if (HeaderIsDetached && _headerBox != null && !cursor.StoppedBeforeARow && (_headerRepeats || !_continuesAPreviousPass))
             {
                 var headerProxy = CreateHeaderProxy(cursor.CurrentY);
                 if (headerProxy != null)
@@ -5023,7 +5048,7 @@ namespace PeachBrackets.Html.Dom
             // The body rows this table has reached, this pass or an earlier one - which is every body
             // row unless the loop below stops. Steps 5 and 6 close the table over them rather than over
             // its markup, because a row no pass has placed has no geometry to close over.
-            var placedRows = _bodyRows.Count;
+            var placedRows = cursor.StoppedBeforeARow ? 0 : _bodyRows.Count;
 
             // What every row owes the footer this table repeats at the foot of the band it is placed in.
             // Every row, not only the one a continuation re-enters as the header's room is: the cursor
@@ -5071,7 +5096,7 @@ namespace PeachBrackets.Html.Dom
                 _spansCutByAColumn.UnionWith(cursor.RowSpannedBoxes.Values.SelectMany(cells => cells));
             }
 
-            for (var i = ResumeRowIndex; i < _bodyRows.Count; i++)
+            for (var i = ResumeRowIndex; i < placedRows; i++)
             {
                 var row = _bodyRows[i];
                 cursor.RowIndex = i;
@@ -5117,6 +5142,13 @@ namespace PeachBrackets.Html.Dom
                     && (ForcedBreakFallsBeforeRow(i)
                         || WillCrossPageBoundary(container, cursor.CurrentY + estimatedRowHeight, availableHeight, slot, pageHeight)))
                 {
+                    if (EndsThePassAtTheFootOfAPage(container, out _))
+                    {
+                        placedRows = StopThePageBefore(i, slot, container, cursor, rowPlacements, rowSlots, rowTops, estimatedRowHeight);
+                        bandTheStopLeaves = slot;
+                        break;
+                    }
+
                     // If this break is a used-name transition (issue #166), the row's own name must be
                     // registered at the target slot's top BEFORE TakeBreakBeforeRow queries that slot's
                     // geometry (cursor.MoveToSlot -> container.PageTopOf/PageBandHeightOf) - mirroring
@@ -5202,6 +5234,13 @@ namespace PeachBrackets.Html.Dom
                     cursor.Retract(placement);
                     PassRewind.RollBackTo(null, row.Boxes);
 
+                    if (EndsThePassAtTheFootOfAPage(container, out _))
+                    {
+                        placedRows = StopThePageBefore(i, slot, container!, cursor, rowPlacements, rowSlots, rowTops, measuredHeight);
+                        bandTheStopLeaves = slot;
+                        break;
+                    }
+
                     var pulledHead = BreakBeforeRowIsAvoided(i)
                         ? AvoidRunHead(i, slot, container!, cursor, rowSlots, rowTops, measuredHeight)
                         : -1;
@@ -5284,7 +5323,9 @@ namespace PeachBrackets.Html.Dom
                 // At the foot of a column it is under the rows: how tall the columns are is known only when all of them are filled.
                 var pageFooterProxy = CreateFooterProxy(column is not null
                     ? Math.Max(Math.Min(cursor.MaxBottom, column.BandBottom - RepeatedFooterHeight), column.BandTop)
-                    : CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, leaving));
+                    : cursor.StoppedBeforeARow
+                        ? Math.Min(cursor.CurrentY, CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, leaving))
+                        : CalculateFooterPositionAtPageBottom(container, cursor.CurrentY, leaving));
 
                 if (pageFooterProxy != null)
                 {
@@ -6695,6 +6736,14 @@ namespace PeachBrackets.Html.Dom
             Canvas g, HtmlContainerInt container, TableRowCursor cursor, int slot, int head, int i,
             TableRowCursor.RowPlacement headPlacement)
         {
+            TakeBackTheRowsFrom(head, i, container, cursor, headPlacement);
+
+            return await TakeBreakBeforeRow(g, container, cursor, slot);
+        }
+
+        /// <summary>Takes back rows <paramref name="head"/> to <paramref name="i"/> − 1.</summary>
+        private void TakeBackTheRowsFrom(int head, int i, HtmlContainerInt container, TableRowCursor cursor, TableRowCursor.RowPlacement headPlacement)
+        {
             foreach (var spanning in cursor.ForeignCellsWrittenSince(headPlacement))
             {
                 container.ClearContinuationShells(spanning);
@@ -6707,8 +6756,6 @@ namespace PeachBrackets.Html.Dom
             }
 
             cursor.Retract(headPlacement);
-
-            return await TakeBreakBeforeRow(g, container, cursor, slot);
         }
 
         /// <summary>
@@ -6880,6 +6927,85 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether this table repeats a header or footer in a cell of a table that does so too. Its rows go on in the pass that fills the next page, below the header
+        /// of the outer table and above its footer: what a table repeats is drawn where it was laid out, and does not follow the strips of a row that is cut.
+        /// </summary>
+        private bool EndsThePassAtTheFootOfAPage(HtmlContainerInt? container, [NotNullWhen(true)] out FragmentainerContext? page)
+        {
+            page = container is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling }
+                   && !_isVertical && _enclosingGrid is not null && EnclosingGrid is null
+                ? filling
+                : null;
+
+            return page is not null;
+        }
+
+        /// <summary>
+        /// Ends the pass before row <paramref name="i"/>, which is not placed, or before the first of the rows that stay with it. Returns how many rows keep their place.
+        /// </summary>
+        private int StopThePageBefore(
+            int i, int slot, HtmlContainerInt container, TableRowCursor cursor, TableRowCursor.RowPlacement[] placements, int[] rowSlots, double[] rowTops, double height)
+        {
+            var head = BreakBeforeRowIsAvoided(i) ? AvoidRunHead(i, slot, container, cursor, rowSlots, rowTops, height) : -1;
+
+            if (head >= 0) TakeBackTheRowsFrom(head, i, container, cursor, placements[head]);
+            else head = i;
+
+            (_tableBox.PageBreakBottoms ??= [])[slot] = cursor.MaxBottom;
+            cursor.StopBefore(head, slot + 1);
+            return head;
+        }
+
+        /// <summary>The column of a multi-column box that is being filled, or null where the table is on the pages themselves or in a measurement.</summary>
+        private FragmentainerContext? ColumnOf(HtmlContainerInt? container) =>
+            !_isVertical && container is { CurrentFragmentainer: { HasOwnBand: true } column } && _enclosingGrid is null ? column : null;
+
+        /// <summary>
+        /// Whether a body row that ends at <paramref name="bottom"/> reaches out of the column, with the line under it or into the footer the table repeats at
+        /// its foot.
+        /// </summary>
+        private bool ReachesOutOf(FragmentainerContext column, int row, double bottom)
+        {
+            // The lines are thin, so the tolerance is that of the arithmetic and not of a page edge.
+            return bottom + RoomBelowRow(row) > column.BandBottom + 0.01;
+        }
+
+        /// <summary>What has to have room below a body row that ends a page or a column: the footer the table repeats there, or the half of a collapsed line under the row.</summary>
+        private double RoomBelowRow(int row) =>
+            RepeatedFooterHeight is > 0 and var footer ? footer : LineRoomBelow(HeaderRowCountInGrid + row + 1);
+
+        /// <summary>The half of a collapsed row line that is below the row it ends, 0 in a table of separate borders.</summary>
+        private double LineRoomBelow(int line) =>
+            _collapsedBorders is { } borders && line < borders.HorizontalLineWidth.Length ? borders.HorizontalLineWidth[line] / 2 : 0;
+
+        /// <summary>
+        /// Ends the pass before row <paramref name="i"/>, or before the first of the rows that stay with it (css-break-3 §3.1) where they do not begin the column
+        /// and fit one. Returns how many rows keep their place.
+        /// </summary>
+        private int StopTheColumnBefore(
+            int i, FragmentainerContext column, TableRowCursor cursor, TableRowCursor.RowPlacement[] placements, double[] rowTops, double height)
+        {
+            var head = i;
+            while (head > ResumeRowIndex && BreakBeforeRowIsAvoided(head)) head--;
+
+            // Rows that stay with the first one take the whole table along, where it has something above it.
+            var takesTheTable = head == 0 && !_continuesAPreviousPass && _tableBox.Location.Y > column.BandTop + 0.01;
+            var top = takesTheTable ? _tableBox.Location.Y : rowTops[head];
+
+            if ((head <= ResumeRowIndex && !takesTheTable) || (head < i && cursor.MaxBottom - top + height > column.BandHeight)) head = i;
+
+            if (head < i)
+            {
+                for (var row = i - 1; row >= head; row--) PassRewind.RollBackTo(null, _bodyRows[row].Boxes);
+
+                cursor.Retract(placements[head]);
+            }
+
+            cursor.StopBefore(head);
+            return head;
+        }
+
+        /// <summary>
         /// Whether the row just placed crossed out of the band it began in and should be taken back and
         /// placed in the next one instead.
         /// </summary>
@@ -6949,55 +7075,6 @@ namespace PeachBrackets.Html.Dom
         /// on why this, not <c>container.PageSize.Height</c>, is the check that actually says whether this
         /// table's row loop paginates at all.
         /// </param>
-        /// <summary>The column of a multi-column box that is being filled, or null where the table is on the pages themselves or in a measurement.</summary>
-        private FragmentainerContext? ColumnOf(HtmlContainerInt? container) =>
-            !_isVertical && container is { CurrentFragmentainer: { HasOwnBand: true } column } && _enclosingGrid is null ? column : null;
-
-        /// <summary>
-        /// Whether a body row that ends at <paramref name="bottom"/> reaches out of the column, with the line under it or into the footer the table repeats at
-        /// its foot.
-        /// </summary>
-        private bool ReachesOutOf(FragmentainerContext column, int row, double bottom)
-        {
-            // The lines are thin, so the tolerance is that of the arithmetic and not of a page edge.
-            return bottom + RoomBelowRow(row) > column.BandBottom + 0.01;
-        }
-
-        /// <summary>What has to have room below a body row that ends a page or a column: the footer the table repeats there, or the half of a collapsed line under the row.</summary>
-        private double RoomBelowRow(int row) =>
-            RepeatedFooterHeight is > 0 and var footer ? footer : LineRoomBelow(HeaderRowCountInGrid + row + 1);
-
-        /// <summary>The half of a collapsed row line that is below the row it ends, 0 in a table of separate borders.</summary>
-        private double LineRoomBelow(int line) =>
-            _collapsedBorders is { } borders && line < borders.HorizontalLineWidth.Length ? borders.HorizontalLineWidth[line] / 2 : 0;
-
-        /// <summary>
-        /// Ends the pass before row <paramref name="i"/>, or before the first of the rows that stay with it (css-break-3 §3.1) where they do not begin the column
-        /// and fit one. Returns how many rows keep their place.
-        /// </summary>
-        private int StopTheColumnBefore(
-            int i, FragmentainerContext column, TableRowCursor cursor, TableRowCursor.RowPlacement[] placements, double[] rowTops, double height)
-        {
-            var head = i;
-            while (head > ResumeRowIndex && BreakBeforeRowIsAvoided(head)) head--;
-
-            // Rows that stay with the first one take the whole table along, where it has something above it.
-            var takesTheTable = head == 0 && !_continuesAPreviousPass && _tableBox.Location.Y > column.BandTop + 0.01;
-            var top = takesTheTable ? _tableBox.Location.Y : rowTops[head];
-
-            if ((head <= ResumeRowIndex && !takesTheTable) || (head < i && cursor.MaxBottom - top + height > column.BandHeight)) head = i;
-
-            if (head < i)
-            {
-                for (var row = i - 1; row >= head; row--) PassRewind.RollBackTo(null, _bodyRows[row].Boxes);
-
-                cursor.Retract(placements[head]);
-            }
-
-            cursor.StopBefore(head);
-            return head;
-        }
-
         private bool StraddleCorrectionAppliesTo(
             int rowIndex, HtmlContainerInt? container, TableRowCursor cursor, double rowTop, int slot, double pageHeight)
         {
@@ -7108,8 +7185,8 @@ namespace PeachBrackets.Html.Dom
         private double RoomTheFootKeepsIn(HtmlContainerInt? container, int slot) =>
             (container?.CurrentFragmentainer ?? container?.UnbrokenIn) switch
             {
-                { HasOwnBand: false, KeepsPageReservations: true } => container!.TotalBandEndReservationFor(slot),
                 { HasOwnBand: false } fragmentainer when EnclosingGrid is null => fragmentainer.BandEndInsetOf(slot),
+                { HasOwnBand: false, KeepsPageReservations: true } => container!.TotalBandEndReservationFor(slot),
                 _ => 0,
             };
 
