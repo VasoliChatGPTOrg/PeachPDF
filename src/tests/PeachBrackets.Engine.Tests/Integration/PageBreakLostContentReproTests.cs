@@ -187,12 +187,13 @@ body { margin: 0; font-family: Arial; font-size: 10pt; line-height: 12pt; } p,h3
         [Fact]
         public async Task AColumnsContainerInABreakInsideAvoidBlock_DrawsEachColumnOnce()
         {
-            // Issue 1436: text was drawn twice. The three pages against a browser's one is a separate pagination difference.
+            // Issue 1436: text was drawn twice. It was on three pages, because the columns were made higher than their content needs; it is on one, as in a browser.
             await AssertEveryWordIsInTheTreeOnceAsync(Document(
                 "@page{size:240pt 150.5pt;margin:20pt}body{margin:0;font:10pt/10pt Arial} h2{font-size:13pt}",
                 "<div style='border:1px solid #666;padding:0pt;margin:0 0 4pt;break-inside:avoid;'><div style='columns:2;column-gap:6pt'>" +
                 "w530_147 w530_148 w530_149 w530_150 w530_151 w530_152 w530_153 w530_154 w530_155 " +
-                "<h3 style='font-size:13pt;margin:6pt 0 4pt;'>w530_164 w530_165 w530_166 w530_167 w530_168 w530_169 w530_170 w530_171 w530_172 w530_173 w530_174 w530_175 w530_176</h3></div></div>"));
+                "<h3 style='font-size:13pt;margin:6pt 0 4pt;'>w530_164 w530_165 w530_166 w530_167 w530_168 w530_169 w530_170 w530_171 w530_172 w530_173 w530_174 w530_175 w530_176</h3></div></div>"),
+                expectedPages: 1);
         }
 
         [Fact]

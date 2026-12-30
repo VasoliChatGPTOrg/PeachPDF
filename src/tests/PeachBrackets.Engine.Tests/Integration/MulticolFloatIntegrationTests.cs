@@ -115,7 +115,10 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task FloatRight_InTheFirstColumn_SitsAtThatColumnsRightEdge()
         {
-            var (root, _) = await BuildAndLayout(TwoParagraphsAndAFloat);
+            // The second paragraph is twice as long as the first, so balanced columns are high enough for the float below the first one. With two equal paragraphs
+            // they are as high as five lines, and the float has its place in the second column, as in a browser.
+            var (root, _) = await BuildAndLayout(TwoParagraphsAndAFloat.Replace(
+                "<p id='p2' style='margin:0'>", "<p id='p2' style='margin:0'>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp ", StringComparison.Ordinal));
 
             var p1 = FindById(root, "p1")!;
             var f1 = FindById(root, "f1")!;

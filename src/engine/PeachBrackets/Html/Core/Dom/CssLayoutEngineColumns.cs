@@ -567,8 +567,14 @@ namespace PeachBrackets.Html.Dom
             await columnsBox.LayoutOutOfFlowChildrenAgain(g);
         }
 
-        private const int MaxFillAttempts = 4;
+        private const int MaxFillAttempts = 12;
         private const double TargetGrowthPerAttempt = 1.2;
+
+        /// <summary>How often columns that were too low are made higher by one line, before they are made higher by more.</summary>
+        private const int GrowthsByALine = 2;
+
+        /// <summary>How often the space between a height that was too low and one that was enough is halved.</summary>
+        private const int MaxHeightRefinements = 3;
 
         /// <summary>
         /// One piece of a column flow split by <c>column-span: all</c> — either an ordinary run of
@@ -764,9 +770,23 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var target = balances && resume is null
+            var lineHeight = Math.Max(1, columnsBox.ActualLineHeight);
+
+            // The height at which the children fit without being divided, which is enough and is often more than that: the fills begin at an even share.
+            var enoughForWholeChildren = balances && resume is null
                 ? EstimateBalancedColumnHeight(children, 0, columnCount, pageBudget)
                 : pageBudget;
+            var target = balances && resume is null
+                ? Math.Min(enoughForWholeChildren, Math.Max(lineHeight, EvenShareOf(children, columnCount)))
+                : pageBudget;
+
+            // Margins between the lines make a difference of less than a line worth looking for, but not every point of it.
+            var heightTolerance = lineHeight / 3;
+            var tooLow = 0.0;
+            double? enough = null;
+            var settled = false;
+            var growths = 0;
+            var refinements = 0;
 
             // The measurement pass above ran every child's prologue, which is once-per-box and owns
             // RectanglesReset. The real fill lays the same boxes out again from scratch, so it has to be
@@ -804,7 +824,7 @@ namespace PeachBrackets.Html.Dom
                 var finished = carry is null || IsColumnSpanBoundary(carry);
                 if (finished && target >= pageBudget) finishedAtTheFullBudget = true;
 
-                if (attempt >= MaxFillAttempts) break;
+                if (attempt >= MaxFillAttempts || settled) break;
 
                 // A forced page break ends the flow for this fragment as surely as running out of content
                 // does, so this *is* the fragment that balances - but it was filled at a target estimated
@@ -816,7 +836,9 @@ namespace PeachBrackets.Html.Dom
                 {
                     // An even share lower than the lines a paragraph keeps together: a column held its padding, or too few of its first or last lines,
                     // and the rest was in the column beside it.
-                    target = Math.Min(pageBudget, heightForLines);
+                    tooLow = target;
+                    target = Math.Min(enough ?? pageBudget, heightForLines);
+                    settled = target >= enough;
                 }
                 else if (carry is BlockBreakToken { EscapesNestedFragmentainer: true })
                 {
@@ -840,12 +862,25 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (target >= pageBudget) break;
 
+                    tooLow = target;
+
+                    if (enough is { } known)
+                    {
+                        // Between a height that was too low and one that was enough, until they are next to each other.
+                        settled = refinements++ >= MaxHeightRefinements || known - tooLow <= heightTolerance;
+                        target = settled ? known : (tooLow + known) / 2;
+                    }
                     // At least as far as the content reached: a float taller than the trial band (nothing in the content
                     // divides it) is carried over until the band covers it, and growing by a fifth of the band each time
                     // ran out of attempts first, deferring the container from page to page for ever. Only for a container
                     // that holds a float itself: any other content divides, and its trials are the estimate's to grow.
-                    target = Math.Min(pageBudget, Math.Max(target * TargetGrowthPerAttempt + 1,
-                        floats.Count > 0 ? Math.Max(contentBottom, FloatReach(floats)) - boxTop : 0));
+                    else
+                    {
+                        var higher = growths++ < GrowthsByALine ? target + lineHeight
+                            : target < enoughForWholeChildren && enoughForWholeChildren < pageBudget ? enoughForWholeChildren
+                            : target * TargetGrowthPerAttempt + 1;
+                        target = Math.Min(pageBudget, Math.Max(higher, floats.Count > 0 ? Math.Max(contentBottom, FloatReach(floats)) - boxTop : 0));
+                    }
                 }
                 // Only a fill that used the whole budget - it was not balanced, so this is the fragment
                 // that holds the end of the flow and now knows its real height. A fill made at the
@@ -857,7 +892,19 @@ namespace PeachBrackets.Html.Dom
                     // at the full budget and poured everything into the first column. Now that its real
                     // height is known, an even share of it is the target. All columns but the last it took are full.
                     rebalanced = true;
+                    tooLow = 0;
                     target = Math.Max(1, (contentBottom - boxTop) * Math.Max(1, filledColumns - 1) / columnCount);
+                }
+                else if (balances && target < pageBudget && contentBottom - boxTop > target + lineHeight && enough is null && growths++ < GrowthsByALine && !HoldsAFloat())
+                {
+                    // What does not divide made its column higher than the others were told to be: they have that room, too.
+                    tooLow = target;
+                    target = Math.Min(pageBudget, contentBottom - boxTop);
+                }
+                else if (balances && tooLow > 0 && target < pageBudget && contentBottom - boxTop - tooLow > heightTolerance && refinements++ < MaxHeightRefinements && !HoldsAFloat())
+                {
+                    enough = target;
+                    target = (tooLow + contentBottom - boxTop) / 2;
                 }
                 else
                 {
@@ -928,6 +975,11 @@ namespace PeachBrackets.Html.Dom
             }
 
             return (carry, contentBottom, filledColumns, ruleSegments);
+
+            // A float is placed where the columns it was tried in left room for it, and another height puts it in another column.
+            bool HoldsAFloat() => floats.Count > 0 || children.Exists(HasAFloat);
+
+            static bool HasAFloat(CssBox box) => box.IsFloated || box.Boxes.Exists(HasAFloat);
         }
 
         /// <summary>How many overflow columns a container makes at most, which stops content that cannot be divided (a box taller than the column) from making them for ever.</summary>
@@ -1855,6 +1907,10 @@ namespace PeachBrackets.Html.Dom
                     : block.ResumeTopOverride
             };
         }
+
+        /// <summary>The height of the columns that hold the children in equal parts, laid out one below the other.</summary>
+        private static double EvenShareOf(List<CssBox> children, int columnCount) =>
+            children.Count == 0 ? 1 : Math.Max(1, (children[^1].ActualBottom - children[0].Location.Y) / columnCount);
 
         /// <summary>
         /// Estimates a column height for <c>column-fill: balance</c>: the minimum (between 1 and
