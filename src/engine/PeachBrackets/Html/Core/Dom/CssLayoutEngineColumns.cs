@@ -1669,8 +1669,15 @@ namespace PeachBrackets.Html.Dom
                         continue;
                     }
 
+                    var before = ordinal;
                     ordinal += child.Words.Count;
                     Walk(child);
+
+                    if (CssLayoutEngine.TakesAPlaceWithoutWords(child, before, ordinal))
+                    {
+                        if (ordinal >= resumeOrdinal) beyond.Add(child);
+                        ordinal++;
+                    }
                 }
             }
         }

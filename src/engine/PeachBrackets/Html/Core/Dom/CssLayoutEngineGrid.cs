@@ -983,7 +983,13 @@ namespace PeachBrackets.Html.Dom
 
             for (var rowIndex = startRowIndex; rowIndex < rowGroups.Count; rowIndex++)
             {
-                var isResumedRow = rowIndex == startRowIndex && seedUnfinished is not null;
+                var isResumedRow = rowIndex == startRowIndex && seedUnfinished is { Count: > 0 };
+
+                if (!isResumedRow && LineRelocation.PageOfItsOwn(container, rowGroups[rowIndex]) is { } page)
+                {
+                    _gridBox.SetPendingBreakToken(new GridBreakToken(_gridBox, page, rowIndex, rowGroups, [], [], subgridContexts, placementOrigin));
+                    return;
+                }
 
                 var pending = isResumedRow
                     ? seedUnfinished!.Select(u => (Box: u.Item, Resume: (BreakToken?)u.Token)).ToList()
@@ -1104,7 +1110,7 @@ namespace PeachBrackets.Html.Dom
             var delta = ItemContentCommit.ResumeDelta(resume, resume.PlacementOrigin, _gridBox.Location);
 
             ItemContentCommit.RepositionForResume(resume.UnfinishedItems.Select(u => u.Item), delta);
-            for (var rowIndex = resume.ResumeRowIndex + 1; rowIndex < resume.Rows.Count; rowIndex++)
+            for (var rowIndex = resume.ResumeRowIndex + (resume.UnfinishedItems.Count > 0 ? 1 : 0); rowIndex < resume.Rows.Count; rowIndex++)
                 ItemContentCommit.RepositionForResume(resume.Rows[rowIndex], delta);
 
             await CommitItemContent(

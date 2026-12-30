@@ -1237,9 +1237,10 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task InAWrappingColumnContainer_ALineThatMayNotBeCut_MovesOnlyThatLine()
         {
             // Container at 170; both lines span 170–210 and cross slot 0's bottom at 180. A has no break
-            // value of its own and is simply cut by the boundary; B's break-inside: avoid moves B alone.
+            // value of its own and is simply cut by the boundary; B's break-inside: avoid moves B alone. A's line of text fits
+            // the 10pt it has above the boundary: an item whose first line does not is moved as well.
             var (root, container) = await LayoutHarness.LayoutAsync(
-                WrappingColumn(150, string.Empty, "break-inside:avoid"), pageHeight: PageHeight);
+                WrappingColumn(150, "line-height:9pt", "break-inside:avoid"), pageHeight: PageHeight);
 
             var a = LayoutHarness.FindById(root, "a")!;
             var b = LayoutHarness.FindById(root, "b")!;

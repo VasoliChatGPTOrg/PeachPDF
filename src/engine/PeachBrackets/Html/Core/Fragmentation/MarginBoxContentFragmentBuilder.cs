@@ -76,7 +76,10 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             var whole = double.IsInfinity(part.From);
-            var words = box.Words.Where(w => whole || part.Holds(part.InPieces is null ? w.Line?.LineTop ?? w.Top : w.Top)).Select(w => new TextFragment(part.Local(w.Rectangle), w)).ToList();
+
+            // An annotation stands above the line its base is on, and goes with that line.
+            var rise = whole || part.InPieces is not null ? 0 : CssLayoutEngine.RubyRiseOf(box);
+            var words = box.Words.Where(w => whole || part.Holds(part.InPieces is null ? rise + (w.Line?.LineTop ?? w.Top) : w.Top)).Select(w => new TextFragment(part.Local(w.Rectangle), w)).ToList();
             var forChildren = box.Boxes.Count > 0 && DomUtils.ClipsItsOverflow(box) ? ClipSource.Of(box) : clip;
             var ownClip = forChildren is not null && !ReferenceEquals(forChildren, clip);
             var children = box.Boxes
@@ -90,7 +93,7 @@ namespace PeachBrackets.Html.Fragmentation
 
             if (box.RectangleCount > 0)
             {
-                lines = [.. box.Rectangles.Where(kv => whole || part.Holds(part.InPieces is null ? kv.Key.LineTop : kv.Value.Top)).Select(kv =>
+                lines = [.. box.Rectangles.Where(kv => whole || part.Holds(part.InPieces is null ? rise + kv.Key.LineTop : kv.Value.Top)).Select(kv =>
                 {
                     var rect = part.Local(kv.Value);
                     return new LineFragment(rect, kv.Key, new SliceGeometry(rect, rect, true, true));

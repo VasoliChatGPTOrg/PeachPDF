@@ -2138,7 +2138,13 @@ namespace PeachBrackets.Html.Dom
 
             for (var lineIndex = startLineIndex; lineIndex < lines.Count; lineIndex++)
             {
-                var isResumedLine = lineIndex == startLineIndex && seedUnfinished is not null;
+                var isResumedLine = lineIndex == startLineIndex && seedUnfinished is { Count: > 0 };
+
+                if (!isResumedLine && LineRelocation.PageOfItsOwn(container, lines[lineIndex]) is { } page)
+                {
+                    _flexBox.SetPendingBreakToken(new FlexBreakToken(_flexBox, page, lineIndex, lines, [], [], placementOrigin, measures, bottoms));
+                    return;
+                }
 
                 // A line that has not started is still free to be sized for the page it now lands on: an
                 // earlier line that grew, or a definite-height container that spread its lines, can have put
@@ -2452,13 +2458,13 @@ namespace PeachBrackets.Html.Dom
             var delta = ItemContentCommit.ResumeDelta(resume, resume.PlacementOrigin, _flexBox.Location);
 
             ItemContentCommit.RepositionForResume(resume.UnfinishedItems.Select(u => u.Item), delta);
-            for (var lineIndex = resume.ResumeLineIndex + 1; lineIndex < resume.Lines.Count; lineIndex++)
+            for (var lineIndex = resume.ResumeLineIndex + (resume.UnfinishedItems.Count > 0 ? 1 : 0); lineIndex < resume.Lines.Count; lineIndex++)
                 ItemContentCommit.RepositionForResume(resume.Lines[lineIndex], delta);
 
             var lineMeasures = resume.LineMeasures;
             var refitLine = resume.RefitLine;
 
-            if (lineMeasures is not null && await RefitStartedLine(g, resume, lineMeasures) is { } measure)
+            if (lineMeasures is not null && resume.UnfinishedItems.Count > 0 && await RefitStartedLine(g, resume, lineMeasures) is { } measure)
             {
                 var updated = lineMeasures.ToList();
                 updated[resume.ResumeLineIndex] = measure;
@@ -2842,6 +2848,12 @@ namespace PeachBrackets.Html.Dom
                     var box = items[itemIndex];
                     var itemResume = itemIndex == startItemIndex ? seed?.ItemToken : null;
 
+                    if (itemResume is null && LineRelocation.PageOfItsOwn(container, [box]) is { } page)
+                    {
+                        stillUnfinished = new ColumnLineCursor(lineIndex, itemIndex, null, page);
+                        break;
+                    }
+
                     await ItemContentCommit.CommitLayout(g, box, itemResume);
 
                     if (box.PendingBreakToken is { } token)
@@ -2861,7 +2873,7 @@ namespace PeachBrackets.Html.Dom
 
             if (unfinishedLines.Count > 0)
             {
-                var resumeSlot = unfinishedLines.Max(c => c.ItemToken.ResumeSlotIndex);
+                var resumeSlot = unfinishedLines.Max(c => c.ResumeSlotIndex);
                 _flexBox.SetPendingBreakToken(new FlexColumnBreakToken(
                     _flexBox, resumeSlot, lines, unfinishedLines, finishedLines, placementOrigin));
             }

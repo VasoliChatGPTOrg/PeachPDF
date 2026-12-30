@@ -4216,6 +4216,12 @@ namespace PeachBrackets.Html
 
                     foreach (var line in column.UnfinishedLines)
                     {
+                        if (line.ItemToken is null)
+                        {
+                            columnLines.Add(line with { PageOfItsOwn = 0 });
+                            continue;
+                        }
+
                         if (SlotNeutral(line.ItemToken) is not { } neutral) return null;
                         columnLines.Add(line with { ItemToken = neutral });
                     }

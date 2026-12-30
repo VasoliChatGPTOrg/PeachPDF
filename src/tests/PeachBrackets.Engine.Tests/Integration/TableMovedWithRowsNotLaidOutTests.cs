@@ -17,7 +17,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task WordsOfARowThatIsNotLaidOutYet_AreNotOnThePageTheTableLeft()
         {
-            const string row = "<p>y1<br>y2<br>y3<br>y4</p><p>z1<br>z2 <span style='display: inline-block; width: 20pt; height: 15pt'></span>, i</p>";
+            const string row = "<p>y1<br>y2<br>y3<br>y4</p><p>z1<br>z2 <span style='display: inline-block; width: 20pt; height: 10pt'></span>, i</p>";
 
             var (_, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
                 "<style>body, p { margin: 0; font: 10pt/20pt serif } table { border-spacing: 0; width: 100% } td, th { padding: 0; font: 10pt/20pt serif }</style>"

@@ -201,13 +201,20 @@ namespace PeachBrackets.Html.Fragmentation
         private static double ContentBottomOf(CssBox box)
         {
             var bottom = double.MinValue;
-            foreach (var line in box.LineBoxes) bottom = Math.Max(bottom, line.LineBottom);
+            foreach (var line in box.LineBoxes)
+            {
+                // The letters end above the line they stand on, where it is higher than they are.
+                bottom = Math.Max(bottom, Math.Max(line.LineBottom, line.LineTop + (line.BaselineExtent?.Height ?? 0)));
+            }
 
             foreach (var child in box.Boxes)
             {
                 if (child.IsOutOfFlow || child.IsInline || child.DerivedStyle.ActualDisplay == Keywords.None) continue;
                 bottom = Math.Max(bottom, child.StaticBottom + child.GetEffectiveBottomMargin());
             }
+
+            // An item holds the floats in it (css 2.1 10.6.7), and one that went on over a page boundary ends further down than it was measured.
+            if (box.HoldsAFloatThatRanAcrossFragmentainers()) bottom = Math.Max(bottom, DomUtils.LowestFloatBottomInOwnFormattingContext(box));
 
             return bottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
         }

@@ -5743,7 +5743,7 @@ namespace PeachBrackets.Html.Dom
             coordinates.Line.AtomicInlineRight = Math.Max(coordinates.Line.AtomicInlineRight,
                 startX + Math.Max(usedContentWidth, contentWidth) + trailingSpacing + box.ActualMarginRight);
 
-            if (coordinates.WordOrdinal != startOrdinal) return;
+            if (coordinates.WordOrdinal != startOrdinal && !HoldsOnlyEmptyInlineBlocks(box)) return;
 
             coordinates.Line.Rectangles[box] = new Rect(
                 startX - leadingSpacing,
@@ -6358,7 +6358,7 @@ namespace PeachBrackets.Html.Dom
         /// question on every page.
         /// </remarks>
         private static bool BreaksBeforeAnAtomicInlineThatStraddles(
-            CssBox blockBox, CssBox box, CssBox atomic, CssLineBoxCoordinates coordinates)
+            CssBox blockBox, CssBox box, CssBox atomic, CssLineBoxCoordinates coordinates, double? lineBottom = null)
         {
             if (box.IsFixed || coordinates.Fragmentainer is null
                 || atomic.DerivedStyle.ActualDisplay is not (Keywords.InlineBlock or Keywords.InlineTable)
@@ -6368,7 +6368,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             var lineTop = coordinates.Line.FlowTop ?? atomic.Location.Y - atomic.ActualMarginTop;
-            var bottom = atomic.Location.Y + atomic.ActualBoxSizingHeight + atomic.ActualMarginBottom;
+            var bottom = lineBottom ?? atomic.Location.Y + atomic.ActualBoxSizingHeight + atomic.ActualMarginBottom;
             var (clonedTop, clonedBottom) = MonolithicContent.ClonedBlockInsets(blockBox, container);
             var slot = container.SlotStartingAt(lineTop);
             var reservedEnd = clonedBottom + (container.CurrentFragmentainer?.BandEndInsetOf(slot) ?? 0);
@@ -6389,6 +6389,19 @@ namespace PeachBrackets.Html.Dom
 
             return true;
         }
+
+        /// <summary>
+        /// Whether <paramref name="box"/> is an inline-block without any words, which takes one place in the order of the flow all the same: the flow was at
+        /// <paramref name="before"/> in front of it and is at <paramref name="after"/> behind what it holds.
+        /// </summary>
+        internal static bool TakesAPlaceWithoutWords(CssBox box, int before, int after) =>
+            before == after && box.DerivedStyle.ActualDisplay is Keywords.InlineBlock && !box.IsFloated && !box.IsAbsolutelyPositioned;
+
+        /// <summary>Whether nothing below <paramref name="box"/> has a place in the order of the flow but inline-blocks without words (<see cref="TakesAPlaceWithoutWords"/>).</summary>
+        private static bool HoldsOnlyEmptyInlineBlocks(CssBox box) =>
+            box.Words.Count == 0 && box.Boxes.TrueForAll(child => child.IsExcludedFromFlow
+                || child.DerivedStyle.ActualDisplay is Keywords.None
+                || (child.DerivedStyle.ActualDisplay is Keywords.Inline or Keywords.InlineBlock && HoldsOnlyEmptyInlineBlocks(child)));
 
         /// <summary>
         /// Leaves out of the fragmentainer being filled the boxes on the discarded <paramref name="line"/> that keep their content in lines of their own: their words are not among
@@ -9207,6 +9220,15 @@ namespace PeachBrackets.Html.Dom
                 if (coordinates.PlacedSince(childStartOrdinal))
                 {
                     coordinates.CurrentX += rightSpacing;
+                }
+
+                // A sized inline-block with nothing in it has no word that would ask whether the line it made higher still fits the page, nor one to say where in the
+                // order it is: the line was left lying over the foot, and what it holds with it, and the box was placed again on the next page.
+                if (!ReferenceEquals(b, box) && TakesAPlaceWithoutWords(b, childStartOrdinal, coordinates.WordOrdinal))
+                {
+                    coordinates.WordOrdinal++;
+
+                    if (childOpensHere && BreaksBeforeAnAtomicInlineThatStraddles(blockBox, box, b, coordinates, coordinates.MaxBottom)) return;
                 }
             }
 

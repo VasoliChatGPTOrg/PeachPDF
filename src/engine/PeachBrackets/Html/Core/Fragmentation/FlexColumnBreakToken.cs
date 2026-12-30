@@ -11,7 +11,11 @@ namespace PeachBrackets.Html.Fragmentation
     /// (by index into its line's block-axis-ordered item list) the sequential walk stopped at, and that
     /// item's own content break token.
     /// </summary>
-    internal sealed record ColumnLineCursor(int LineIndex, int ResumeItemIndex, BreakToken ItemToken);
+    internal sealed record ColumnLineCursor(int LineIndex, int ResumeItemIndex, BreakToken? ItemToken, int? PageOfItsOwn = null)
+    {
+        /// <summary>The page the line goes on.</summary>
+        internal int ResumeSlotIndex => PageOfItsOwn ?? ItemToken!.ResumeSlotIndex;
+    }
 
     /// <summary>
     /// A column-direction flex container's lines are laid out for real (<see cref="Dom.CssLayoutEngineFlex"/>'s
@@ -71,7 +75,7 @@ namespace PeachBrackets.Html.Fragmentation
     {
         /// <inheritdoc />
         internal override IReadOnlyList<BreakToken> FanOutContinuations =>
-            [.. UnfinishedLines.Select(line => line.ItemToken)];
+            [.. UnfinishedLines.Select(line => line.ItemToken).OfType<BreakToken>()];
 
         /// <summary>
         /// Compared by <b>contents</b>, for the same reason <see cref="FlexBreakToken"/> states it — see

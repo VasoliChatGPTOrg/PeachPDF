@@ -4326,7 +4326,7 @@ namespace PeachBrackets.Html.Dom
             // box inside a fragmentainer with a band of its own - a column - and does nothing on the page
             // grid), so startY still names the top of the page the table *began* on. The rows this pass
             // places belong to the fragmentainer the break fell in, which is what the record names.
-            var cursor = ContinuedRowLoop is { } carried
+            var cursor = ContinuedRowLoop is { } stopped && OnThePageBeingFilled(container, stopped) is var carried
                 ? TableRowCursor.Continuing(carried, ResumedRowTop(container, carried, startY, pageHeight), _isVertical)
                 : new TableRowCursor(
                     startY, startX,
@@ -4379,6 +4379,15 @@ namespace PeachBrackets.Html.Dom
             // Step 4: Layout body rows with page break detection.
             await LayoutBodyRows(g, cursor, startX, startY, container, pageHeight);
         }
+
+        /// <summary>
+        /// The record <paramref name="stopped"/>, naming the page this pass fills where that is a later one: content beside the table (another item of a flex row or
+        /// a grid) that reached over more pages puts the next pass past the page the table stopped before, and its rows and the lines in them go on together.
+        /// </summary>
+        private static TableBreakToken OnThePageBeingFilled(HtmlContainerInt? container, TableBreakToken stopped) =>
+            container?.CurrentFragmentainer is { HasOwnBand: false } filling && filling.SlotIndex > stopped.ResumeSlotIndex
+                ? stopped with { ResumeSlotIndex = filling.SlotIndex }
+                : stopped;
 
         /// <summary>
         /// Where a continuation's first row goes: the content top of the fragmentainer
@@ -7783,12 +7792,14 @@ namespace PeachBrackets.Html.Dom
                     // one place logical and physical coordinates actually meet. See the axis-mapping
                     // fields' own remarks for why this assumes forward growth even for vertical-rl.
                     cell.Location = _isVertical ? new PaintPoint(currentY, currentX) : new PaintPoint(MirrorColumnAxis(currentX, width, startX), currentY);
-                    // A row laid out again over cells an earlier run placed - a §4.3 relocation of the whole table after a
-                    // cell's own break - starts from no height of its own: ActualBottom is the location plus a stored height,
-                    // so moving the location alone leaves the cell as tall as it was where it first broke, and the row, the
-                    // table and everything after it carry the gap that run's break left inside the cell.
-                    if (!_isVertical) cell.ActualBottom = cell.Location.Y;
                 }
+
+                // A row laid out again over cells an earlier run placed - a §4.3 relocation of the whole table after a
+                // cell's own break - starts from no height of its own: ActualBottom is the location plus a stored height,
+                // so moving the location alone leaves the cell as tall as it was where it first broke, and the row, the
+                // table and everything after it carry the gap that run's break left inside the cell. So does a cell that goes on:
+                // the pass that stopped in it could only estimate its height (from the places a flex or grid item had before it was reached).
+                if (!_isVertical) cell.ActualBottom = cell.Location.Y;
                 if (_isVertical) StateVerticalCellRoom(cell, width, isExtent: true);
 
                 // width is the cell's column-axis extent (from _columnWidths[], physical Y for a vertical

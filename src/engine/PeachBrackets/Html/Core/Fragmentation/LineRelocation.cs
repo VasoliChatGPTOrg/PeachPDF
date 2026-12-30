@@ -240,10 +240,16 @@ namespace PeachBrackets.Html.Fragmentation
         {
             var slot = container.SlotStartingAt(top);
 
+            if (forcedBreak is null && RoomAheadOf(container, slot, top) is > 0 and var ahead)
+            {
+                var toItsPage = ahead + DeltaFor(container, owner, top + ahead, bottom + ahead, null, mayNotBeCut);
+                return toItsPage;
+            }
+
             // Whether the line's top already sits on this slot's own content top. SlotStartingAt resolves a
             // top edge flush on a boundary to the *later* slot, so such a line does not merely reach this
             // fragmentainer — it *begins* it.
-            var flush = top - container.PageTopOf(slot) <= HtmlContainerInt.PageBoundaryEpsilon;
+            var flush = top - ContentTopOf(container, slot) <= HtmlContainerInt.PageBoundaryEpsilon;
 
             // §4.4: a forced break must not produce an empty fragmentainer, and a break at a point that
             // already *is* a fragmentainer boundary has already happened. Without this the line is moved a
@@ -259,13 +265,13 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             var straddles = mayNotBeCut
-                            && bottom - HtmlContainerInt.PageBoundaryEpsilon > container.PageBottomOf(slot);
+                            && bottom - HtmlContainerInt.PageBoundaryEpsilon > ContentBottomOf(container, slot);
 
             if (forcedBreak is null && !straddles) return 0;
 
             // A line taller than a whole band has nowhere better to be, and moving it would ask the same
             // question again on the next fragmentainer, forever.
-            if (forcedBreak is null && bottom - top > container.PageBandHeightOf(slot + 1)) return 0;
+            if (forcedBreak is null && bottom - top > ContentBottomOf(container, slot + 1) - ContentTopOf(container, slot + 1)) return 0;
 
             var target = slot + 1;
 
@@ -290,7 +296,7 @@ namespace PeachBrackets.Html.Fragmentation
                 if (stepsOver) target++;
             }
 
-            var delta = container.PageTopOf(target) - top;
+            var delta = ContentTopOf(container, target) - top;
 
             if (delta <= 0) return 0;
 
@@ -298,10 +304,51 @@ namespace PeachBrackets.Html.Fragmentation
             // with, by relocation rather than by a break record - the same shape as a forced break's own
             // step-over (CssBox.PlaceBlockChild), and for the same reason: any further line this pass
             // places (or fragmentation question it asks) has to see a truthful "band being filled" - #435.
-            container.CurrentFragmentainer?.StepOverTo(target);
+            //
+            // Under a repeated header the pass ends before the line instead (PageOfItsOwn).
+            if (PageUnderRepeatedGroups(container) is null) container.CurrentFragmentainer?.StepOverTo(target);
 
             return delta;
         }
+
+        /// <summary>
+        /// The page that is filled, where each page after it is filled by a pass of its own because a table around the container repeats its header or footer there.
+        /// </summary>
+        private static FragmentainerContext? PageUnderRepeatedGroups(HtmlContainerInt container) =>
+            container.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling ? filling : null;
+
+        /// <summary>Where content begins on the page at <paramref name="slot"/>, below the header a table around the container repeats there.</summary>
+        private static double ContentTopOf(HtmlContainerInt container, int slot) =>
+            container.PageTopOf(slot) + (PageUnderRepeatedGroups(container) is not { } filling ? 0
+                : slot > filling.SlotIndex ? filling.HeaderRoomOnTheNextPage!.Value
+                : slot == filling.SlotIndex ? filling.ResumeContentInset : 0);
+
+        /// <summary>Where the room for content ends on the page at <paramref name="slot"/>, above the footer a table around the container repeats there.</summary>
+        private static double ContentBottomOf(HtmlContainerInt container, int slot) =>
+            container.PageBottomOf(slot) - (PageUnderRepeatedGroups(container) is not { } filling ? 0
+                : slot > filling.SlotIndex ? filling.FooterRoomOnTheNextPage
+                : filling.BandEndInsetOf(slot));
+
+        /// <summary>
+        /// How far a line at <paramref name="top"/> is above the place content can take on a page that is filled after this one: in the room of the repeated header, or in
+        /// that of the footer on the page before. 0 where it is not.
+        /// </summary>
+        private static double RoomAheadOf(HtmlContainerInt container, int slot, double top)
+        {
+            if (PageUnderRepeatedGroups(container) is not { } filling) return 0;
+
+            if (top >= ContentBottomOf(container, slot) - HtmlContainerInt.PageBoundaryEpsilon) return ContentTopOf(container, slot + 1) - top;
+
+            return slot > filling.SlotIndex && ContentTopOf(container, slot) - top is > HtmlContainerInt.PageBoundaryEpsilon and var ahead ? ahead : 0;
+        }
+
+        /// <summary>
+        /// The page the line of <paramref name="boxes"/> begins on, when that is after the one being filled and a pass of its own has to fill it, which takes the room of the
+        /// repeated headers and footers there; null when the line is laid out by this pass.
+        /// </summary>
+        internal static int? PageOfItsOwn(HtmlContainerInt container, IReadOnlyList<CssBox> boxes) =>
+            PageUnderRepeatedGroups(container) is { } filling
+            && container.SlotStartingAt(boxes.Min(box => box.Location.Y)) is var page && page > filling.SlotIndex ? page : null;
 
         /// <summary>
         /// One pass down a container's lines, carrying the running displacement and where each line has
@@ -342,8 +389,9 @@ namespace PeachBrackets.Html.Fragmentation
                     // group's internal spacing is measured in, since the delta below is this line's alone.
                     var naturalTop = top + shiftBefore;
 
-                    shift += DeltaFor(
-                        container, boxes[0], naturalTop, bottom + shiftBefore, forced, MayNotBeCut(boxes));
+                    shift += forced is null && LeavesAnItemWithoutItsFirstContent(boxes, top, naturalTop) is { } firstContentBottom
+                        ? DeltaFor(container, boxes[0], naturalTop, firstContentBottom, null, mayNotBeCut: true)
+                        : DeltaFor(container, boxes[0], naturalTop, bottom + shiftBefore, forced, MayNotBeCut(boxes));
 
                     Displace(index, shift);
 
@@ -372,6 +420,31 @@ namespace PeachBrackets.Html.Fragmentation
                     Displacements.AddOrUpdate(lines[index].Boxes[0], new StrongBox<double>(_applied[index]));
 
                 return shift;
+            }
+
+            /// <summary>
+            /// Where the first content of the items of a line at <paramref name="naturalTop"/> ends when the page does not hold it for each of them, null when it does.
+            /// Such an item would begin with a line alone on the page, or go on without a line on it while the items beside it stay: the whole line goes on instead,
+            /// where the next page has the room.
+            /// </summary>
+            private double? LeavesAnItemWithoutItsFirstContent(IReadOnlyList<CssBox> boxes, double top, double naturalTop)
+            {
+                // The page a line is on is still changing while the pages' own widths settle; orphans wait for that in block flow too.
+                if (!container.PageWidthsSettled) return null;
+
+                var slot = container.SlotStartingAt(naturalTop);
+                var pageBottom = ContentBottomOf(container, slot) + HtmlContainerInt.PageBoundaryEpsilon;
+                double? lowest = null;
+
+                foreach (var box in boxes)
+                {
+                    if (box.ActualBottom - top + naturalTop <= pageBottom || CssBox.BottomOfTheFirstContent(box) is not { } bottom) continue;
+
+                    bottom += naturalTop - top;
+                    if (bottom > pageBottom) lowest = Math.Max(lowest ?? bottom, bottom);
+                }
+
+                return lowest is { } needed && needed - naturalTop <= ContentBottomOf(container, slot + 1) - ContentTopOf(container, slot + 1) ? needed : null;
             }
 
             /// <summary>
