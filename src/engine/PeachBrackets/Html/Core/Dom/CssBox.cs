@@ -1036,11 +1036,11 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         /// <remarks>
         /// A break taken between two rows is recorded in <see cref="PageBreakBottoms"/>; one taken inside a
-        /// row is not, because the slice bottom that dictionary holds clips the table's borders. This is the
+        /// row, or before a caption below the rows, is not, because the slice bottom that dictionary holds clips the table's borders. This is the
         /// other half of "the table fragmented", which is what <see cref="PaginatedItsOwnContentWithoutBreaking"/>
         /// has to read, or a table that fragmented inside a row is moved whole as if it had not.
         /// </remarks>
-        internal bool TableBrokeInsideARow { get => _rare is not null && _rare.TableBrokeInsideARow; set { if (_rare is null) { if (!value) return; _rare = new BoxRareState(); } _rare.TableBrokeInsideARow = value; } }
+        internal bool TableBrokeOutsideItsRowGaps { get => _rare is not null && _rare.TableBrokeOutsideItsRowGaps; set { if (_rare is null) { if (!value) return; _rare = new BoxRareState(); } _rare.TableBrokeOutsideItsRowGaps = value; } }
 
         internal Dictionary<int, double>? PageBreakBottoms { get => _rare is null ? default(Dictionary<int, double>?) : _rare.PageBreakBottoms; set { if (_rare is null) { if (EqualityComparer<Dictionary<int, double>?>.Default.Equals(value, default(Dictionary<int, double>?))) return; _rare = new BoxRareState(); } _rare.PageBreakBottoms = value; } }
 
@@ -1191,6 +1191,7 @@ namespace PeachBrackets.Html.Dom
                        box.DerivedStyle.ActualDisplay != Keywords.ListItem &&
                        box.DerivedStyle.ActualDisplay != Keywords.Table &&
                        box.DerivedStyle.ActualDisplay != Keywords.TableCell &&
+                       box.DerivedStyle.ActualDisplay != Keywords.TableCaption &&
                        box.DerivedStyle.ActualDisplay != Keywords.Flex &&
                        box.DerivedStyle.ActualDisplay != Keywords.InlineFlex &&
                        box.DerivedStyle.ActualDisplay != Keywords.Grid &&
@@ -5434,7 +5435,7 @@ namespace PeachBrackets.Html.Dom
             && DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
             && HtmlContainer is { IsFragmenting: true }
             && PageBreakBottoms is not { Count: > 0 }
-            && !TableBrokeInsideARow;
+            && !TableBrokeOutsideItsRowGaps;
 
         /// <summary>
         /// Whether this box, with the decorations §6.2 makes each fragment re-open and close with, fits

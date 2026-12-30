@@ -4031,7 +4031,14 @@ namespace PeachBrackets.Html.Dom
                 else
                 {
                     caption.ActualRight = columnAxisStart + columnAxisExtent;
-                    await caption.LayoutContentAtItsAssignedPosition(g);
+                    await LayoutUndivided(g, caption);
+
+                    // Below the rows it is moved alone; above them it takes the table along (MoveTheTableOffAFootWithoutRoomForItsFirstRow).
+                    if (ReferenceEquals(captions, _bottomCaptions) && TopOfThePageThatHolds(caption) is { } pageTop)
+                    {
+                        caption.OffsetTop(pageTop - caption.Location.Y);
+                        _tableBox.TableBrokeOutsideItsRowGaps = true;
+                    }
                 }
 
                 currentPos = _isVertical
@@ -4040,6 +4047,39 @@ namespace PeachBrackets.Html.Dom
             }
 
             return currentPos;
+        }
+
+        /// <summary>
+        /// Lays a caption out in one piece. Nothing goes on with a caption on a later page - the record of a table names rows - so a line that stopped at the foot
+        /// was on no page at all.
+        /// </summary>
+        private static async ValueTask LayoutUndivided(Canvas g, CssBox caption)
+        {
+            var container = caption.HtmlContainer;
+            var fragmentainer = container?.DetachFragmentainer();
+
+            try
+            {
+                await caption.LayoutContentAtItsAssignedPosition(g);
+            }
+            finally
+            {
+                container?.RestoreFragmentainer(fragmentainer);
+            }
+        }
+
+        /// <summary>The top of the page after the one a caption below the rows begins on, where it goes over the foot of that and has room there; null otherwise.</summary>
+        private double? TopOfThePageThatHolds(CssBox caption)
+        {
+            if (_tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } } container) return null;
+
+            var pages = Grid(container);
+            var slot = pages.SlotStartingAt(caption.Location.Y);
+
+            return HtmlContainerInt.FallsPast(caption.ActualBottom + RoomTheFootKeepsIn(container, slot), pages.BandOfSlot(slot))
+                   && caption.ActualBottom - caption.Location.Y <= pages.PageBandHeightOf(slot + 1)
+                ? pages.PageTopOf(slot + 1)
+                : null;
         }
 
         /// <summary>
@@ -4269,7 +4309,7 @@ namespace PeachBrackets.Html.Dom
             if (!_continuesAPreviousPass)
             {
                 _tableBox.PageBreakBottoms = null;
-                _tableBox.TableBrokeInsideARow = false;
+                _tableBox.TableBrokeOutsideItsRowGaps = false;
             }
             else
             {
@@ -4867,6 +4907,47 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Moves the table to the next page where this one has no room for its first row together with what stands above it - the captions and the header, which would
+        /// be left alone at the foot - and, with a repeated footer, below it. Returns where its rows start.
+        /// </summary>
+        /// <remarks>
+        /// The row loop breaks between rows only, so the place of the first one is decided here, once per table: what a continuation has behind it is on its page.
+        /// A first row the next page has no room for either stays, as moving it would only leave a page empty. The estimate is one line to a cell, so a higher row
+        /// is moved only where not even one line of it fits; the rest of it goes on on the next page.
+        /// </remarks>
+        private double MoveTheTableOffAFootWithoutRoomForItsFirstRow(HtmlContainerInt? container, TableRowCursor cursor, double startY, double pageHeight)
+        {
+            if (_bodyRows.Count == 0 || _continuesAPreviousPass || container is null || pageHeight >= double.MaxValue - 1 || ColumnOf(container) is not null) return startY;
+
+            var pages = Grid(container);
+            var tableTop = _tableBox.Location.Y;
+            var slot = pages.SlotStartingAt(tableTop);
+
+            // Below text whose leading reaches over the foot the table begins a little into the next page, which this pass has not come to.
+            if (_enclosingGrid is null && container.CurrentFragmentainer is { HasOwnBand: false } page) slot = Math.Min(slot, page.SlotIndex);
+
+            var header = HeaderIsDetached && _headerBox is not null ? _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
+            var height = startY - tableTop + header + EstimateRowHeight(_bodyRows[0]);
+
+            if (tableTop - HtmlContainerInt.PageBoundaryEpsilon <= pages.PageTopOf(slot)
+                || tableTop + height + RoomBelowRow(0) + RoomTheFootKeepsIn(container, slot) <= pages.PageBottomOf(slot)
+                || height + RoomBelowRow(0) > pages.PageBandHeightOf(slot + 1))
+                return startY;
+
+            var offset = PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot,
+                pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
+
+            // OffsetTop and not a new Location: the page name the table registered moves with it before the rows are divided over pages (issue #149). The captions
+            // are children of the table, the header is detached from it.
+            _tableBox.OffsetTop(offset);
+            _headerBox?.OffsetTop(offset);
+
+            startY = Math.Max(_tableBox.ClientTop + _topCaptionsHeight + StartYSpacing(), 0);
+            cursor.RestartAt(startY, pages.SlotStartingAt(startY), PassCursorOwner(container));
+            return startY;
+        }
+
+        /// <summary>
         /// Step 4 onwards: places the body rows, breaking between them as the page runs out, and settles
         /// the table's own dimensions.
         /// </summary>
@@ -4874,101 +4955,7 @@ namespace PeachBrackets.Html.Dom
             Canvas g, TableRowCursor cursor, double startX, double startY,
             HtmlContainerInt? container, double pageHeight)
         {
-            // The two whole-table pre-checks below move the table's own Location, so both are once per
-            // table: a continuation's earlier rows are already emitted at coordinates the table's own
-            // position is what makes sense of, and moving it now moves only the rows still to come.
-            //
-            // Pre-check: move the entire table to the next page when the first body row
-            // would cross a page boundary AND the full table body fits on one page.
-            // The per-row page-break check uses `i > 0` so it never fires for single-row
-            // tables; this pre-check handles that case by adjusting the table's location.
-            // Restricted to tables without repeating headers/footers to avoid repositioning
-            // proxy boxes that were already placed above.
-            if (_bodyRows.Count > 0
-                && !_continuesAPreviousPass
-                && pageHeight < double.MaxValue - 1
-                && _tableBox.HtmlContainer != null
-                && !HeaderIsDetached
-                && !FooterIsDetached)
-            {
-                var slot = cursor.SlotIndex;
-                var firstRowHeight = EstimateRowHeight(_bodyRows[0]);
-                // The band height already excludes both margins (PdfGenerator.SetContent) -
-                // subtracting them again here double-counted a marginTop+marginBottom-sized band
-                // out of every page's real capacity.
-                var availableHeight = container!.PageBandHeightOf(slot) - RepeatedFooterHeight;
-                var estimatedBodyHeight = _bodyRows.Sum(EstimateRowHeight);
-
-                if (WillCrossPageBoundary(container, cursor.CurrentY + firstRowHeight, availableHeight, slot, pageHeight)
-                    && estimatedBodyHeight <= availableHeight)
-                {
-                    var pageBreakOffset = CalculatePageBreakOffset(container, cursor.CurrentY, slot);
-                    pageBreakOffset = PullKeepWithNextRun(container, cursor.CurrentY, pageBreakOffset,
-                        slot, availableHeight, estimatedBodyHeight);
-
-                    // Routes through OffsetTop rather than a direct Location assignment (issue #149) so
-                    // RegisteredNamedPageElement re-syncs immediately, before the row loop below
-                    // paginates against this table's named-page geometry - a direct Location write left
-                    // that re-sync to PerformLayoutEpilogue's tail, after rows had already fragmented
-                    // against the pre-relocation bands. Captions are _tableBox's own DOM children
-                    // (AssignBoxKinds's `foreach (var box in _tableBox.Boxes)` walk), so OffsetTop's own
-                    // recursion into Boxes already moves them - no separate per-caption loop needed here.
-                    _tableBox.OffsetTop(pageBreakOffset);
-                    startY = Math.Max(_tableBox.ClientTop + _topCaptionsHeight + StartYSpacing(), 0);
-                    // startY is a fresh restart point at the table's own content-top edge on the new
-                    // page, not an arbitrary interior coordinate - the same "top edge flush on a
-                    // boundary" case HtmlContainerInt.SlotStartingAt exists for (see the identical fix in
-                    // CssLayoutEngineColumns.Layout, #573's investigation).
-                    cursor.RestartAt(startY, Grid(container).SlotStartingAt(startY), PassCursorOwner(container));
-                }
-            }
-
-            // Pre-check: a detached <thead> is laid out above (Step 2) before any body row is
-            // attempted - if the header itself fits on the current page but no body row does, the
-            // per-row break check below can't catch it (it requires `i > 0`, since it exists to
-            // detect breaks *between* rows) and the whole header (plus any keep-with-next heading)
-            // would strand alone on the current page while every body row starts on the next.
-            // Mirrors the headerless pre-check above - "first body row after the header" instead
-            // of "first body row after the table's own top" - but deliberately NOT gated on the
-            // whole body fitting one page: a long repeating-header table should still start fresh
-            // on the next page rather than orphan its header, and fragments normally via the
-            // per-row check from there.
-            //
-            // Keyed to the header being detached, not to it repeating: a group §6.2 declines to repeat
-            // is still drawn once, here, and can strand here just the same.
-            if (_bodyRows.Count > 0
-                && !_continuesAPreviousPass
-                && pageHeight < double.MaxValue - 1
-                && container != null
-                && HeaderIsDetached && _headerBox != null)
-            {
-                var slot = cursor.SlotIndex;
-                var firstRowHeight = EstimateRowHeight(_bodyRows[0]);
-                var availableHeight = Grid(container).PageBandHeightOf(slot) - RepeatedFooterHeight;
-                var afterHeaderY = startY + _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid);
-
-                if (WillCrossPageBoundary(container, afterHeaderY + firstRowHeight, availableHeight, slot, pageHeight))
-                {
-                    var pageBreakOffset = CalculatePageBreakOffset(container, startY, slot);
-                    pageBreakOffset = PullKeepWithNextRun(container, startY, pageBreakOffset,
-                        slot, availableHeight, _headerHeight + firstRowHeight);
-
-                    // Routes through OffsetTop rather than a direct Location assignment (issue #149) -
-                    // see the identical rationale on the headerless pre-check above. _headerBox is
-                    // detached (ParentBox set null before this runs) so _tableBox's own recursion into
-                    // Boxes can't reach it - it keeps its own explicit OffsetTop call; captions, as
-                    // _tableBox's own DOM children, are already covered by that recursion.
-                    _tableBox.OffsetTop(pageBreakOffset);
-                    _headerBox.OffsetTop(pageBreakOffset);
-
-                    startY = Math.Max(_tableBox.ClientTop + _topCaptionsHeight + StartYSpacing(), 0);
-                    // startY is a fresh restart point at the table's own content-top edge on the new
-                    // page, not an arbitrary interior coordinate - the same "top edge flush on a
-                    // boundary" case HtmlContainerInt.SlotStartingAt exists for (see the identical fix in
-                    // CssLayoutEngineColumns.Layout, #573's investigation).
-                    cursor.RestartAt(startY, Grid(container).SlotStartingAt(startY), PassCursorOwner(container));
-                }
-            }
+            startY = MoveTheTableOffAFootWithoutRoomForItsFirstRow(container, cursor, startY, pageHeight);
 
             // Create the header proxy that references the already-laid-out header, now that its
             // final (possibly page-break-adjusted) position is settled. CreateHeaderProxy's
@@ -5526,10 +5513,10 @@ namespace PeachBrackets.Html.Dom
 
             if (_tableBox.TableContinuation is { } stopped)
             {
-                // A break inside a row, which PageBreakBottoms does not say: see CssBox.TableBrokeInsideARow.
+                // A break inside a row, which PageBreakBottoms does not say: see CssBox.TableBrokeOutsideItsRowGaps.
                 // Not one inside the first body row: nothing of the table is left above it on the page it
                 // leaves, so the table did not fragment - it can still be moved whole, as the mover does.
-                if (placedRows > 1) _tableBox.TableBrokeInsideARow = true;
+                if (placedRows > 1) _tableBox.TableBrokeOutsideItsRowGaps = true;
                 _tableBox.SetPendingBreakToken(stopped);
             }
 
@@ -9214,7 +9201,7 @@ namespace PeachBrackets.Html.Dom
         /// content the table itself still needs room for - the whole body, or just the header plus its
         /// first row, depending on the caller), it fits within <paramref name="availableHeight"/>. An
         /// unsatisfiable avoid is relaxed per spec and the returned offset is unchanged, moving the table
-        /// alone exactly as before. Shared by both whole-table pre-checks in <see cref="LayoutCells"/>.
+        /// alone.
         /// </summary>
         private double PullKeepWithNextRun(HtmlContainerInt container, double currentY, double pageBreakOffset,
             int currentPageNumber, double availableHeight, double trailingHeight)
