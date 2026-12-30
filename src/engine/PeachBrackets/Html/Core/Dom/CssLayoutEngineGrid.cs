@@ -520,11 +520,17 @@ namespace PeachBrackets.Html.Dom
                                 : 0;
                     }
 
-                    foreach (var p in normalItems.Where(p => p.RowSpan == 1 && !IsFixed(rows[p.RowStart].Def)))
+                    foreach (var p in normalItems.Where(p => p.RowSpan == 1 && !IsFixed(rows[p.RowStart].Def)
+                                 && rows[p.RowStart].Def is not { Kind: GridTrackKind.Minmax, Min.Kind: GridTrackKind.Length, Max.Kind: GridTrackKind.Length }))
                     {
                         var natural = await MeasureItemHeight(g, p.Box, SpanWidthOf(p))
                             + (p.RowStart > 0 ? _rowGapHalf : 0) + (p.RowStart + p.RowSpan < rowCount ? _rowGapHalf : 0);
                         natural = ClampToSpecifiedPercentage(p.Box, natural, rows[p.RowStart].Def);
+
+                        // The automatic minimum size is no more than a stated maximum of the row (css-grid-2 section 6.6): the content sticks out of it.
+                        if (rows[p.RowStart].Def is { Kind: GridTrackKind.Minmax, Min.Kind: GridTrackKind.Auto } def && LengthMaximumOf(def) is { } most
+                            && p.Box.Height.Equals(Keywords.Auto, StringComparison.OrdinalIgnoreCase))
+                            natural = Math.Min(natural, most);
                         var rowBase = expandsFlexRows && IsFlexTrack(rows[p.RowStart].Def)
                             ? FlexRowBaseContribution(rows[p.RowStart].Def, p.Box, natural)
                             : natural;
@@ -547,11 +553,16 @@ namespace PeachBrackets.Html.Dom
                     foreach (var p in placements.Where(p => IsSubgridItem(p.Box) && !spanningSubgrid.Contains(p)))
                         await MeasureSubgridItem(g, p, columns, rows, LineColumnGap(), LineRowGap(), colLineNames, rowLineNames);
 
-                    // Row-spanning items grow the last auto row they cover if their content exceeds the spanned rows.
+                    // Row-spanning items grow the auto rows they cover if their content exceeds them, those over fewer rows first.
                     var spanningNaturals = new List<(Placement Item, double Natural)>();
                     var ratioSizesFlexRows = !_vertical && !hasDefiniteBlock && !rowSubgrid && rows.Any(t => IsFlexTrack(t.Def));
-                    foreach (var p in placements.Where(p => p.RowSpan > 1 && (spanningSubgrid.Contains(p) || !IsSubgridItem(p.Box))))
+                    var growth = new double[rows.Length];
+                    var spanGrown = 0;
+                    foreach (var p in placements.Where(p => p.RowSpan > 1 && (spanningSubgrid.Contains(p) || !IsSubgridItem(p.Box))).OrderBy(p => p.RowSpan))
                     {
+                        if (p.RowSpan != spanGrown) TakeGrowth(rows, growth);
+                        spanGrown = p.RowSpan;
+
                         if (spanningSubgrid.Contains(p))
                         {
                             await MeasureSubgridItem(g, p, columns, rows, LineColumnGap(), LineRowGap(), colLineNames, rowLineNames);
@@ -567,8 +578,11 @@ namespace PeachBrackets.Html.Dom
                             continue;
                         }
 
-                        GrowSpannedAutoRows(rows, p, natural, rowGap);
+                        PlanGrowthOfSpannedRows(rows, growth, p, natural, rowGap);
                     }
+
+                    TakeGrowth(rows, growth);
+                    if (!_vertical) MaximizeRows(rows, hasDefiniteBlock, rowGap);
 
                 if (expandsFlexRows)
                     ExpandFlexibleRows(rows, BlockContentSize, rowGap);
@@ -1738,9 +1752,9 @@ namespace PeachBrackets.Html.Dom
                     stretches = def.Max.Kind == GridTrackKind.Auto;
                     break;
                 case GridTrackKind.FitContent:
-                    // fit-content(L): the measured max-content, capped at L (def.Value holds the L argument);
-                    // content wider than L overflows the track, matching browser cap behavior.
-                    baseSize = limit = Math.Min(maxContent, CssValueParser.ParseLength(def.Value, contentBase, _gridBox));
+                    // fit-content(L) is minmax(auto, max-content) whose maximum is no more than L (def.Value holds it): what cannot wrap makes it wider still.
+                    baseSize = minContent;
+                    limit = Math.Max(minContent, Math.Min(maxContent, CssValueParser.ParseLength(def.Value, contentBase, _gridBox)));
                     break;
                 case GridTrackKind.Auto:
                     // §12.4: `auto` is minmax(auto, auto) - the base comes from the *min* function (the
@@ -1871,7 +1885,7 @@ namespace PeachBrackets.Html.Dom
                     mx = Math.Max(mx, viaSubgrid);
                 }
                 if (HasAutoMinimum(colDefs[p.ColStart]))
-                    mn = _vertical ? AutoMinimumOfVertical(p.Box, mn, contentWidth) : AutoMinimumOf(p.Box, mn, contentWidth);
+                    mn = _vertical ? AutoMinimumOfVertical(p.Box, mn, contentWidth) : ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn, contentWidth), colDefs[p.ColStart], contentWidth);
                 min[p.ColStart] = Math.Max(min[p.ColStart], mn);
                 max[p.ColStart] = Math.Max(max[p.ColStart], mx);
 
@@ -1891,22 +1905,17 @@ namespace PeachBrackets.Html.Dom
                 max[column] = Math.Max(max[column], needed);
             }
 
-            // Spanning items: distribute the contribution the spanned tracks don't already cover across the
-            // intrinsic columns they span. Single-column contributions are settled first (loop above) so the
-            // "already covered" term reflects them.
+            // What the items over several columns need beyond them is added at the end, when every item in one column has been measured.
+            var spanning = new List<SpanningItem>();
             foreach (var p in placements.Where(p => p.ColSpan > 1 && !(IsSubgridItem(p.Box) && ChildColSubgrid(p.Box))))
             {
                 var lastCol = Math.Min(p.ColStart + p.ColSpan, colCount);
-                var intrinsicCols = new List<int>();
-                for (var c = p.ColStart; c < lastCol; c++)
-                    if (IsIntrinsic(colDefs[c])) intrinsicCols.Add(c);
-                if (intrinsicCols.Count == 0) continue;
+                if (!Enumerable.Range(p.ColStart, lastCol - p.ColStart).Any(c => IsIntrinsic(colDefs[c]) || HasIntrinsicMinimum(colDefs[c]))) continue;
 
                 var (mn, mx) = _vertical
                     ? await MeasureInlineContributionVertical(g, p.Box)
                     : await MeasureItemContribution(g, p.Box);
-                DistributeSpanContribution(min, colDefs, p, lastCol, intrinsicCols, mn, contentWidth, gap);
-                DistributeSpanContribution(max, colDefs, p, lastCol, intrinsicCols, mx, contentWidth, gap);
+                spanning.Add(new SpanningItem(p.Box, p.ColStart, lastCol, mn, mx, 0));
                 }
 
                 // A column subgrid's own items take part in this grid's sizing of the columns it spans (§9.3), not the subgrid as one box: each item
@@ -1926,7 +1935,6 @@ namespace PeachBrackets.Html.Dom
                             var lastCol = Math.Min(c.Start + c.Span, colCount);
                             if (c.Start >= colCount) continue;
 
-                            var spanned = new Placement { Box = c.Box, ColStart = c.Start, ColSpan = c.Span };
                             if (c.Span == 1)
                             {
                                 if (!IsIntrinsic(colDefs[c.Start]) && colDefs[c.Start].Kind != GridTrackKind.Flex) continue;
@@ -1937,13 +1945,12 @@ namespace PeachBrackets.Html.Dom
                                 continue;
                             }
 
-                            var intrinsicCols = Enumerable.Range(c.Start, lastCol - c.Start).Where(i => IsIntrinsic(colDefs[i])).ToList();
-                            if (intrinsicCols.Count == 0) continue;
-                            DistributeSpanContribution(min, colDefs, spanned, lastCol, intrinsicCols, c.Min + c.Edge, contentWidth, gap);
-                            DistributeSpanContribution(max, colDefs, spanned, lastCol, intrinsicCols, c.Max + c.Edge, contentWidth, gap);
+                            spanning.Add(new SpanningItem(c.Box, c.Start, lastCol, c.Min + c.Edge, c.Max + c.Edge, c.Edge));
                         }
                     }
                 }
+
+                AddSpanContributions(min, max, colDefs, spanning, contentWidth, gap, measuring: false);
 
                 return (min, max);
                 }
@@ -2169,9 +2176,9 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// A grid container's min-content and max-content widths: the sum of its column track sizes plus
         /// gutters when sized under a min-/max-content constraint (css-grid-2 §5.2). Tracks are sized with no
-        /// definite space: <c>auto</c> and the intrinsic keywords take their measured contributions, a
-        /// <c>fr</c> track takes its items' contribution divided by its flex factor (§7.2.4, indefinite
-        /// space), and a percentage track behaves as <c>auto</c> (§7.2.1). Returns false, so the caller keeps
+        /// definite space: <c>auto</c> and the intrinsic keywords take their measured contributions, the
+        /// <c>fr</c> tracks of the max-content width share the widest contribution divided by its flex factor (§7.2.4, indefinite
+        /// space) while those of the min-content width stay at their minimum, and a percentage track behaves as <c>auto</c> (§7.2.1). Returns false, so the caller keeps
         /// its generic walk, for a grid whose column axis needs layout to resolve: a subgrid, an
         /// <c>auto-fill</c>/<c>auto-fit</c> repeat, <c>grid-template-areas</c>, or column auto-flow.
         /// </summary>
@@ -2229,7 +2236,7 @@ namespace PeachBrackets.Html.Dom
             {
                 var (mn, mx) = MeasureItemContributionSync(g, p.Box);
                 if (TransferredFromFixedRowsSync(p) is { } transferred) (mn, mx) = (transferred, transferred);
-                if (HasAutoMinimum(colDefs[p.ColStart])) mn = AutoMinimumOf(p.Box, mn, 0);
+                if (HasAutoMinimum(colDefs[p.ColStart])) mn = ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn, 0), colDefs[p.ColStart], 0);
                 min[p.ColStart] = Math.Max(min[p.ColStart], mn);
                 max[p.ColStart] = Math.Max(max[p.ColStart], mx);
             }
@@ -2251,39 +2258,52 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
+            var spanning = new List<SpanningItem>();
             foreach (var p in placements.Where(p => p.ColSpan > 1 && !IsSubgridItem(p.Box)))
             {
                 var lastCol = Math.Min(p.ColStart + p.ColSpan, colCount);
-                var spanned = Enumerable.Range(p.ColStart, lastCol - p.ColStart).Where(c => !IsFixed(colDefs[c])).ToList();
-                if (spanned.Count == 0) continue;
+                if (Enumerable.Range(p.ColStart, lastCol - p.ColStart).All(c => IsFixed(colDefs[c]))) continue;
 
                 var (mn, mx) = MeasureItemContributionSync(g, p.Box);
-                DistributeSpanContribution(min, colDefs, p, lastCol, spanned, mn, 0, gap);
-                DistributeSpanContribution(max, colDefs, p, lastCol, spanned, mx, 0, gap);
+                spanning.Add(new SpanningItem(p.Box, p.ColStart, lastCol, mn, mx, 0));
             }
 
-            double minSum = 0, maxSum = 0, minFr = 0, maxFr = 0;
+            AddSpanContributions(min, max, colDefs, spanning, 0, gap, measuring: true);
+
+            double minSum = 0, maxSum = 0, maxFr = 0;
             var flexTracks = new List<(int Index, double Flex, double Base)>();
+            var sizes = new double[colCount];
             for (var i = 0; i < colCount; i++)
             {
                 InitTrack(colDefs[i], 0, min[i], max[i], out var baseSize, out var limit, out var flex, out _);
                 if (flex > 0)
                 {
                     // §7.2.4: the hypothetical fr size divides by the flex factor only when it exceeds one.
-                    var divisor = Math.Max(flex, 1);
-                    minFr = Math.Max(minFr, Math.Max(min[i], baseSize) / divisor);
-                    maxFr = Math.Max(maxFr, Math.Max(max[i], baseSize) / divisor);
+                    maxFr = Math.Max(maxFr, Math.Max(max[i], baseSize) / Math.Max(flex, 1));
                     flexTracks.Add((i, flex, baseSize));
+                    sizes[i] = baseSize;
                     continue;
                 }
 
                 minSum += baseSize;
-                maxSum += double.IsPositiveInfinity(limit) ? baseSize : limit;
+                maxSum += sizes[i] = double.IsPositiveInfinity(limit) ? baseSize : limit;
+            }
+
+            // An item over several tracks asks for the fr that gives it its max-content width beside the other tracks it crosses.
+            foreach (var item in spanning)
+            {
+                var flexes = Enumerable.Range(item.Start, item.End - item.Start).Select(c => FlexOf(colDefs[c])).ToArray();
+                if (flexes.All(flex => flex <= 0)) continue;
+
+                var bases = sizes[item.Start..item.End];
+                var others = Enumerable.Range(0, flexes.Length).Where(c => flexes[c] <= 0).Sum(c => bases[c]);
+                maxFr = Math.Max(maxFr, FindFlexFraction(bases, flexes, item.Max - others - gap * (flexes.Length - 1)));
             }
 
             foreach (var (_, flex, baseSize) in flexTracks)
             {
-                minSum += Math.Max(baseSize, minFr * flex);
+                // Under a min-content constraint the fr is zero (css-grid-2 section 12.7.1): each track is as wide as its own content needs.
+                minSum += baseSize;
                 maxSum += Math.Max(baseSize, maxFr * flex);
             }
 
@@ -2444,23 +2464,202 @@ namespace PeachBrackets.Html.Dom
             return (minContent + outerExtra, maxContent + outerExtra);
         }
 
-        /// <summary>Adds a spanning item's uncovered contribution equally to the intrinsic columns it spans:
-        /// the part of <paramref name="contribution"/> not already met by the span's fixed-track sizes, its
-        /// interior gaps, and the spanned columns' current contributions is shared across
-        /// <paramref name="intrinsicCols"/> (§11.5.1, simplified — no per-span-count ordering or growth-limit
-        /// distinction).</summary>
-        private void DistributeSpanContribution(double[] arr, IReadOnlyList<GridTrackSize> colDefs, Placement p,
-            int lastCol, List<int> intrinsicCols, double contribution, double contentWidth, double gap)
+        /// <summary>An item over several columns, with its outer min-content and max-content widths; both hold <paramref name="Edge"/>, what a subgrid it is in adds beside it.</summary>
+        private readonly record struct SpanningItem(CssBox Box, int Start, int End, double Min, double Max, double Edge);
+
+        /// <summary>A column while the items over several of them are given room.</summary>
+        private sealed class GrowingColumn(GridTrackSize def, double least, double most)
         {
-            double covered = gap * (p.ColSpan - 1);
-            for (var c = p.ColStart; c < lastCol; c++)
-                covered += IsFixed(colDefs[c]) ? ResolveFixedLength(colDefs[c], contentWidth) : arr[c];
+            public GridTrackSize Def { get; } = def;
 
-            var extra = contribution - covered;
-            if (extra <= 0) return;
+            /// <summary>The least it takes.</summary>
+            public double Least { get; set; } = least;
 
-            var share = extra / intrinsicCols.Count;
-            foreach (var c in intrinsicCols) arr[c] += share;
+            /// <summary>The most it takes, infinite until something says it.</summary>
+            public double Most { get; set; } = most;
+
+            /// <summary>Whether the items of the group at hand were the first to say the most it takes, so that it gets what they need before the others do.</summary>
+            public bool IsOpen { get; set; }
+
+            /// <summary>The largest share an item of the group at hand asks for.</summary>
+            public double Growth { get; set; }
+        }
+
+        /// <summary>
+        /// Adds what the items over several columns need beyond those columns (css-grid-2 section 12.5): those over fewer columns first, those over a flexible one last, and
+        /// items over as many columns as one another together, so none depends on the order they are in. Where one of the columns is flexible only the flexible
+        /// ones grow, and those only where their least depends on the content: a heading over the whole of <c>auto 1fr</c> does not widen the first column.
+        /// </summary>
+        /// <param name="min">the min-content widths of the columns so far</param>
+        /// <param name="max">the max-content widths of the columns so far</param>
+        /// <param name="defs">the columns</param>
+        /// <param name="items">the items</param>
+        /// <param name="contentWidth">what percentages are of</param>
+        /// <param name="gap">the gap between two columns</param>
+        /// <param name="measuring">whether the grid itself is measured, where an item asks for its min-content width whatever its minimum is</param>
+        private void AddSpanContributions(double[] min, double[] max, IReadOnlyList<GridTrackSize> defs, List<SpanningItem> items,
+            double contentWidth, double gap, bool measuring)
+        {
+            var groups = items
+                .GroupBy(item => (IsFlexible: Enumerable.Range(item.Start, item.End - item.Start).Any(c => FlexOf(defs[c]) > 0), Span: item.End - item.Start))
+                .OrderBy(group => group.Key.IsFlexible)
+                .ThenBy(group => group.Key.Span);
+
+            foreach (var group in groups)
+            {
+                var columns = new GrowingColumn[defs.Count];
+                for (var c = 0; c < columns.Length; c++)
+                {
+                    InitTrack(defs[c], contentWidth, min[c], max[c], out var least, out var most, out _, out _);
+
+                    // Nothing has said yet how wide a column gets that no item is in alone.
+                    columns[c] = new GrowingColumn(defs[c], least, max[c] <= 0 && HasIntrinsicMaximum(defs[c]) ? double.PositiveInfinity : most);
+                }
+
+                GrowLeast(columns, group, group.Key.IsFlexible, contentWidth, gap, measuring);
+                if (!group.Key.IsFlexible) GrowMost(columns, group, gap);
+
+                for (var c = 0; c < columns.Length; c++)
+                {
+                    var column = columns[c];
+                    if (HasIntrinsicMinimum(defs[c])) (TakesMaxContent(defs[c]) ? max : min)[c] = column.Least;
+                    if (!HasIntrinsicMaximum(defs[c]) || double.IsPositiveInfinity(column.Most)) continue;
+
+                    var limit = IsMinContentMaximum(defs[c]) ? min : max;
+                    limit[c] = Math.Max(limit[c], column.Most);
+                }
+            }
+        }
+
+        /// <summary>Raises the least the columns take to what <paramref name="items"/> cannot do without.</summary>
+        private void GrowLeast(GrowingColumn[] columns, IEnumerable<SpanningItem> items, bool isFlexible, double contentWidth, double gap, bool measuring)
+        {
+            foreach (var item in items)
+            {
+                var spanned = columns[item.Start..item.End];
+                var growing = spanned.Where(column => HasIntrinsicMinimum(column.Def) && (!isFlexible || FlexOf(column.Def) > 0)).ToList();
+                if (growing.Count == 0) continue;
+
+                var own = item.Min - item.Edge;
+                var needed = growing.Any(column => TakesMaxContent(column.Def)) ? item.Max
+                    : measuring || !growing.All(column => HasAutoMinimum(column.Def)) ? item.Min
+                    : item.Edge + (isFlexible ? MinimumAcrossFlexibleTracks(item.Box, own, contentWidth)
+                        : _vertical ? AutoMinimumOfVertical(item.Box, own, contentWidth)
+                        : AutoMinimumOf(item.Box, own, contentWidth));
+
+                var extra = needed - gap * (spanned.Length - 1) - spanned.Sum(column => column.Least);
+                var factors = growing.Sum(column => FlexOf(column.Def));
+                if (extra > 0 && factors > 0)
+                {
+                    foreach (var column in growing) column.Growth = Math.Max(column.Growth, extra * FlexOf(column.Def) / factors);
+                    continue;
+                }
+
+                var beyond = growing.Where(column => HasIntrinsicMaximum(column.Def)).ToList();
+                ShareGrowth(growing, beyond.Count > 0 ? beyond : growing, extra, column => column.Most - column.Least);
+            }
+
+            foreach (var column in columns)
+            {
+                column.Least += column.Growth;
+                column.Most = Math.Max(column.Most, column.Least);
+                column.Growth = 0;
+            }
+        }
+
+        /// <summary>Raises the most the columns take to the min-content widths of <paramref name="items"/>, and then to their max-content widths.</summary>
+        private static void GrowMost(GrowingColumn[] columns, IEnumerable<SpanningItem> items, double gap)
+        {
+            foreach (var isMaxContent in new[] { false, true })
+            {
+                var covered = new HashSet<GrowingColumn>();
+                foreach (var item in items)
+                {
+                    var spanned = columns[item.Start..item.End];
+                    var growing = spanned.Where(column => HasIntrinsicMaximum(column.Def) && !(isMaxContent && IsMinContentMaximum(column.Def))).ToList();
+                    covered.UnionWith(growing);
+
+                    var extra = (isMaxContent ? item.Max : item.Min) - gap * (spanned.Length - 1) - spanned.Sum(SizeOf);
+                    ShareGrowth(growing, growing, extra, column => column.IsOpen || double.IsPositiveInfinity(column.Most) ? double.PositiveInfinity : 0);
+                }
+
+                foreach (var column in covered)
+                {
+                    column.IsOpen |= double.IsPositiveInfinity(column.Most);
+                    column.Most = SizeOf(column) + column.Growth;
+                    column.Growth = 0;
+                }
+            }
+
+            return;
+
+            static double SizeOf(GrowingColumn column) => double.IsPositiveInfinity(column.Most) ? column.Least : column.Most;
+        }
+
+        /// <summary>
+        /// Shares <paramref name="extra"/> equally between <paramref name="growing"/>, each up to the room <paramref name="roomOf"/> says it has, and what is left then between
+        /// <paramref name="beyond"/> (css-grid-2 section 12.5.1). Each column keeps the largest share it is asked for.
+        /// </summary>
+        private static void ShareGrowth(List<GrowingColumn> growing, List<GrowingColumn> beyond, double extra, Func<GrowingColumn, double> roomOf)
+        {
+            if (extra <= 0 || growing.Count == 0) return;
+
+            var shares = growing.ToDictionary(column => column, _ => 0.0);
+            var open = growing.Where(column => roomOf(column) > 0).ToList();
+            while (open.Count > 0 && extra > 0)
+            {
+                var each = Math.Min(extra / open.Count, open.Min(column => roomOf(column) - shares[column]));
+                foreach (var column in open) shares[column] += each;
+                extra -= each * open.Count;
+                if (open.RemoveAll(column => roomOf(column) - shares[column] <= 0) == 0) break;
+            }
+
+            if (extra > 0) foreach (var column in beyond) shares[column] += extra / beyond.Count;
+            foreach (var (column, share) in shares) column.Growth = Math.Max(column.Growth, share);
+        }
+
+        /// <summary>The flex factor of a column, 0 where it has none.</summary>
+        private static double FlexOf(GridTrackSize def) => def.Kind switch
+        {
+            GridTrackKind.Flex => def.Flex,
+            GridTrackKind.Minmax when def.Max.Kind == GridTrackKind.Flex => def.Max.Flex,
+            _ => 0
+        };
+
+        /// <summary>Whether the least a column or row may take depends on its content.</summary>
+        private static bool HasIntrinsicMinimum(GridTrackSize def) =>
+            def.Kind == GridTrackKind.Minmax ? !IsFixed(def.Min) : !IsFixed(def);
+
+        /// <summary>Whether the most a column or row may take depends on its content.</summary>
+        private static bool HasIntrinsicMaximum(GridTrackSize def) =>
+            def.Kind == GridTrackKind.Minmax ? IsIntrinsic(def.Max) : IsIntrinsic(def);
+
+        /// <summary>Whether the least a column takes is its max-content width.</summary>
+        private static bool TakesMaxContent(GridTrackSize def) => (def.Kind == GridTrackKind.Minmax ? def.Min : def).Kind == GridTrackKind.MaxContent;
+
+        /// <summary>Whether the most a column takes is its min-content width.</summary>
+        private static bool IsMinContentMaximum(GridTrackSize def) => (def.Kind == GridTrackKind.Minmax ? def.Max : def).Kind == GridTrackKind.MinContent;
+
+        /// <summary>
+        /// The automatic minimum size of an item is no more than the stated maximum of the column it is in (css-grid-2 section 6.6): its content sticks out of the column.
+        /// A declared width or <c>min-width</c> is not automatic.
+        /// </summary>
+        private double ClampToLengthMaximum(CssBox box, double minimum, GridTrackSize def, double basis) =>
+            def.Kind == GridTrackKind.Minmax && IsFixed(def.Max) && !CssValueParser.IsValidLength(box.Width) && !CssValueParser.IsValidLength(box.MinWidth)
+                ? Math.Min(minimum, ResolveFixedLength(def.Max, basis))
+                : minimum;
+
+        /// <summary>
+        /// The minimum contribution of an item over several columns of which one is flexible: its declared size, or its <c>min-width</c>, but nothing for its content,
+        /// as its automatic minimum size is zero there (css-grid-2 section 6.6).
+        /// </summary>
+        private double MinimumAcrossFlexibleTracks(CssBox box, double minContentOuter, double basis)
+        {
+            var (size, least) = _vertical ? (box.Height, box.MinHeight) : (box.Width, box.MinWidth);
+            var declared = CssValueParser.IsValidLength(size) && !size.Contains('%');
+            var hasLeast = CssValueParser.IsValidLength(least);
+            var smallest = !hasLeast ? 0 : _vertical ? AutoMinimumOfVertical(box, minContentOuter, basis) : AutoMinimumOf(box, minContentOuter, basis);
+            return Math.Max(declared ? minContentOuter : 0, smallest);
         }
 
         /// <summary>
@@ -2488,11 +2687,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Whether the track's minimum sizing function is <c>auto</c> (CSS Grid §12.4: <c>auto</c> is <c>minmax(auto, auto)</c> and a bare
-        /// <c>&lt;flex&gt;</c> is <c>minmax(auto, &lt;flex&gt;)</c>), so the items' minimum contribution is their automatic minimum size (§6.6,
-        /// §12.5) with its exemptions, not their min-content. A <c>min-content</c>/<c>max-content</c> minimum takes the content contribution itself.
-        /// </summary>
-        /// <summary>
         /// An item's automatic minimum size in a row is the smaller of its content size and its specified size (css-grid-1 section 6.6). A percentage height
         /// is definite for that when the row has a fixed growth limit, which it resolves against: <c>minmax(auto, 100px)</c> holds a <c>height: 100%</c>
         /// item to 100px however tall its content is.
@@ -2508,8 +2702,13 @@ namespace PeachBrackets.Html.Dom
             return Math.Min(natural, specified);
         }
 
+        /// <summary>
+        /// Whether the track's minimum sizing function is <c>auto</c> (CSS Grid §12.4: <c>auto</c> is <c>minmax(auto, auto)</c> and a bare
+        /// <c>&lt;flex&gt;</c> is <c>minmax(auto, &lt;flex&gt;)</c>; <c>fit-content()</c> has one too, §7.2.1), so the items' minimum contribution is their automatic minimum size (§6.6,
+        /// §12.5) with its exemptions, not their min-content. A <c>min-content</c>/<c>max-content</c> minimum takes the content contribution itself.
+        /// </summary>
         private static bool HasAutoMinimum(GridTrackSize def) =>
-            def.Kind is GridTrackKind.Flex or GridTrackKind.Auto
+            def.Kind is GridTrackKind.Flex or GridTrackKind.Auto or GridTrackKind.FitContent
             || (def.Kind == GridTrackKind.Minmax && def.Min.Kind == GridTrackKind.Auto);
 
         private static bool IsIntrinsic(GridTrackSize def) =>
@@ -3139,19 +3338,73 @@ namespace PeachBrackets.Html.Dom
             return context;
         }
 
-        /// <summary>Grows the last auto row a placement spans by the amount its content exceeds the spanned
-        /// rows + gaps (a no-op if it already fits, or if every spanned row is fixed).</summary>
-        private static void GrowSpannedAutoRows(Track[] rows, Placement p, double natural, double rowGap)
+        /// <summary>
+        /// Shares what the content of an item over several rows needs beyond those rows and their gaps between the rows that are sized by their content
+        /// (css-grid-2 section 12.5.1): equally, first up to the most each may take, which for a row that nothing else is in has no end. The largest share
+        /// each row is asked for is kept in <paramref name="growth"/>: items over as many rows as one another are taken together, so none depends on the order they are in.
+        /// </summary>
+        private void PlanGrowthOfSpannedRows(Track[] rows, double[] growth, Placement p, double natural, double rowGap)
         {
-            var spanned = 0.0;
-            for (var r = p.RowStart; r < p.RowStart + p.RowSpan && r < rows.Length; r++) spanned += rows[r].Size;
-            spanned += rowGap * (p.RowSpan - 1);
-            if (natural <= spanned) return;
+            var spanned = Enumerable.Range(p.RowStart, Math.Min(p.RowSpan, rows.Length - p.RowStart)).Where(r => !rows[r].Collapsed).ToList();
+            var extra = natural - rowGap * (p.RowSpan - 1) - spanned.Sum(r => rows[r].Size);
+            if (extra <= 0) return;
 
-            var lastAuto = -1;
-            for (var r = p.RowStart; r < p.RowStart + p.RowSpan && r < rows.Length; r++)
-                if (!IsFixed(rows[r].Def)) lastAuto = r;
-            if (lastAuto >= 0) rows[lastAuto].Size += natural - spanned;
+            var growing = spanned.Where(r => HasIntrinsicMinimum(rows[r].Def)).ToList();
+            if (growing.Count == 0) growing = spanned.Where(r => HasIntrinsicMaximum(rows[r].Def)).ToList();
+
+            var share = new double[rows.Length];
+            var open = growing.Where(r => RoomToGrow(rows[r]) > 0).ToList();
+            while (open.Count > 0 && extra > 0)
+            {
+                var each = Math.Min(extra / open.Count, open.Min(r => RoomToGrow(rows[r]) - share[r]));
+                foreach (var r in open) share[r] += each;
+                extra -= each * open.Count;
+                if (open.RemoveAll(r => RoomToGrow(rows[r]) - share[r] <= 0) == 0) break;
+            }
+
+            var beyond = growing.Where(r => HasIntrinsicMaximum(rows[r].Def)).ToList();
+            if (beyond.Count == 0) beyond = growing;
+            if (extra > 0) foreach (var r in beyond) share[r] += extra / beyond.Count;
+            foreach (var r in growing) growth[r] = Math.Max(growth[r], share[r]);
+        }
+
+        /// <summary>How much taller a row may get before it is as tall as its own content or its stated maximum.</summary>
+        private double RoomToGrow(Track row)
+        {
+            if (row.Size > 0 && row.Def.Kind != GridTrackKind.Minmax) return 0;
+            return LengthMaximumOf(row.Def) is { } most ? Math.Max(0, most - row.Size) : row.Size > 0 ? 0 : double.PositiveInfinity;
+        }
+
+        /// <summary>The most a row may take where that is a length, null where its content says it.</summary>
+        private double? LengthMaximumOf(GridTrackSize def) => def.Kind switch
+        {
+            GridTrackKind.Minmax when IsFixed(def.Max) => ResolveFixedLength(def.Max, BlockContentSize),
+            GridTrackKind.FitContent => CssValueParser.ParseLength(def.Value, BlockContentSize, _gridBox),
+            _ => null
+        };
+
+        /// <summary>
+        /// Makes the rows whose most is a length as tall as that where there is room (css-grid-2 section 12.6): there always is in a grid without a height of its own.
+        /// </summary>
+        private void MaximizeRows(Track[] rows, bool hasDefiniteBlock, double rowGap)
+        {
+            var open = rows.Where(row => row.Def.Kind == GridTrackKind.Minmax && !row.Collapsed && RoomToGrow(row) is > 0 and < double.PositiveInfinity).ToList();
+            var free = hasDefiniteBlock ? BlockContentSize - rows.Sum(row => row.Size) - rowGap * (rows.Count(row => !row.Collapsed) - 1) : double.PositiveInfinity;
+
+            while (open.Count > 0 && free > 0)
+            {
+                var each = Math.Min(free / open.Count, open.Min(RoomToGrow));
+                foreach (var row in open) row.Size += each;
+                free -= each * open.Count;
+                if (open.RemoveAll(row => RoomToGrow(row) <= 0) == 0) break;
+            }
+        }
+
+        /// <summary>Makes each row as much taller as <paramref name="growth"/> says, and clears it.</summary>
+        private static void TakeGrowth(Track[] rows, double[] growth)
+        {
+            for (var r = 0; r < rows.Length; r++) rows[r].Size += growth[r];
+            Array.Clear(growth);
         }
 
         /// <summary>
@@ -3214,7 +3467,9 @@ namespace PeachBrackets.Html.Dom
                 }
                 else
                 {
-                    GrowSpannedAutoRows(rows, p, natural, rowGap);
+                    var growth = new double[rows.Length];
+                    PlanGrowthOfSpannedRows(rows, growth, p, natural, rowGap);
+                    TakeGrowth(rows, growth);
                 }
             }
         }

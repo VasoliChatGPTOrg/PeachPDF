@@ -727,14 +727,15 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var html = Wrap(@"
                 <div id='container' style='display:grid; width:400pt; grid-template-columns:fit-content(50pt) 1fr;'>
-                    <div id='a' style='width:200pt; height:10pt;'></div>
+                    <div id='a' style='overflow:hidden; height:10pt;'><div style='width:200pt; height:10pt;'></div></div>
                     <div id='b' style='height:10pt;'></div>
                 </div>");
             var (root, _) = await BuildAndLayout(html);
             var container = FindById(root, "container")!;
             var b = FindById(root, "b")!;
             // The item wants 200pt but fit-content(50pt) caps the track at 50pt, so the 1fr column (b)
-            // starts at the content-left + 50pt.
+            // starts at the content-left + 50pt. The cap gives way to the track's auto minimum (css-grid-2 section 7.2.1), as in Chromium, which a
+            // scroll container does not have; an item of width:200pt would hold the track at 200pt (GridTracksUnderSpanningItemsTests).
             Assert.Equal(container.ClientLeft + 50, b.Location.X, 2.0);
         }
 
@@ -1223,7 +1224,7 @@ namespace PeachBrackets.Engine.Tests.Integration
                     <div id='a' style='height:10pt;'></div>
                     <div id='b' style='height:10pt;'></div>
                     <div id='c' style='height:10pt;'></div>
-                    <div id='d' style='width:200pt; height:10pt;'></div>
+                    <div id='d' style='overflow:hidden; height:10pt;'><div style='width:200pt; height:10pt;'></div></div>
                     <div id='e' style='height:10pt;'></div>
                 </div>");
             var (root, _) = await BuildAndLayout(html);
@@ -1235,7 +1236,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(50, a.ActualBoxSizingWidth, 1.0);        // calc(30pt + 20pt)
             Assert.Equal(50, b.Location.X - a.Location.X, 1.0);   // first repeat(2, calc(25pt*2)) track
             Assert.Equal(50, c.Location.X - b.Location.X, 1.0);   // second repeat track
-            // d wants 200pt but fit-content(calc(60pt+20pt)) caps the track at 80pt (d overflows it), so the
+            // d's content wants 200pt but fit-content(calc(60pt+20pt)) caps the track at 80pt (d, a scroll container, has no minimum), so the
             // following 1fr column (e) starts exactly 80pt after d.
             Assert.Equal(80, e.Location.X - d.Location.X, 1.5);
         }

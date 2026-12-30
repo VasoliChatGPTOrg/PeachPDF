@@ -1178,7 +1178,9 @@ namespace PeachBrackets.Html.Dom
             {
                 if (requestedLanes[item.Box] >= 0)
                 {
-                    GrowSpannedAutoRows(rows, new Placement { Box = item.Box, RowStart = item.Start, RowSpan = item.Span }, outerHeights[item.Box], rowGap);
+                    var growth = new double[rows.Length];
+                    PlanGrowthOfSpannedRows(rows, growth, new Placement { Box = item.Box, RowStart = item.Start, RowSpan = item.Span }, outerHeights[item.Box], rowGap);
+                    TakeGrowth(rows, growth);
                     continue;
                 }
 
