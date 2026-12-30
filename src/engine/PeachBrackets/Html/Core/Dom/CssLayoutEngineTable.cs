@@ -784,6 +784,20 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Takes the column widths the first pass over the table settled, where this one goes on with it in the same room. Working them out
+        /// measures every cell of the table, and a long table was measured whole again for each page it is on.
+        /// </summary>
+        private bool TakesOverTheColumnWidths()
+        {
+            if (!_continuesAPreviousPass || _isVertical || _setup.Columns is not { } settled
+                || settled.Widths.Length != _columnCount || Math.Abs(settled.AvailableWidth - GetAvailableTableWidth()) > 0.001) return false;
+
+            _columnWidths = [.. settled.Widths];
+            _columnWidthDeclared = settled.Declared;
+            return true;
+        }
+
+        /// <summary>
         /// Analyzes the Table and assigns values to this CssTable object.
         /// To be called from the constructor
         /// </summary>
@@ -874,7 +888,13 @@ namespace PeachBrackets.Html.Dom
             // do not affect column widths." So this is a fork, not a flag threaded through the auto
             // steps: EnforceMaximumSize/EnforceMinimumSize and everything they call are content
             // negotiation with nothing to negotiate under fixed layout.
-            if (_isFixedLayout)
+            var takenOver = TakesOverTheColumnWidths();
+
+            if (takenOver)
+            {
+                // The cells are the ones they were settled for.
+            }
+            else if (_isFixedLayout)
             {
                 CalculateFixedColumnWidths();
             }
@@ -893,13 +913,18 @@ namespace PeachBrackets.Html.Dom
                 EnforceMinimumSize();
             }
 
-            EnforceMinimumTableWidth();
+            if (!takenOver)
+            {
+                EnforceMinimumTableWidth();
 
-            // A collapsed <col>/<colgroup> (CSS 2.1 §17.6.1) must not compete for space with the
-            // rest of the table, so this runs last - after every other step that could size a
-            // column up from its content has already run - and nothing after it may spread width
-            // back into a column this zeroes.
-            CollapseColumnWidths();
+                // A collapsed <col>/<colgroup> (CSS 2.1 §17.6.1) must not compete for space with the
+                // rest of the table, so this runs last - after every other step that could size a
+                // column up from its content has already run - and nothing after it may spread width
+                // back into a column this zeroes.
+                CollapseColumnWidths();
+
+                if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!], _columnWidthDeclared);
+            }
 
             // CssBox.PerformLayoutImp's Static/Relative branch already positioned this box at
             // ClientLeft + ActualMarginLeft before dispatching here (ActualMarginLeft calls
@@ -4414,6 +4439,10 @@ namespace PeachBrackets.Html.Dom
             var previousGrid = _tableBox.SlicedRowGrid;
             _tableBox.SlicedRowGrid = SlicedRowGridFor(cursor.CurrentY);
 
+            var filling = _tableBox.SlicedRowGrid is null ? null : _tableBox.HtmlContainer?.CurrentFragmentainer;
+            var previousRoom = filling?.HeaderRoomOfTheRow;
+            if (filling is not null) filling.HeaderRoomOfTheRow = (previousRoom ?? 0) + RepeatedHeaderRoom;
+
             try
             {
                 await LayoutBodyRowReservingTheRepeatedGroups(g, row, startX, cursor, slot, headerRoom, footerRoom);
@@ -4421,6 +4450,7 @@ namespace PeachBrackets.Html.Dom
             finally
             {
                 _tableBox.SlicedRowGrid = previousGrid;
+                if (filling is not null) filling.HeaderRoomOfTheRow = previousRoom;
             }
         }
 

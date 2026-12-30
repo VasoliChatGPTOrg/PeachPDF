@@ -25,6 +25,12 @@ namespace PeachBrackets.Html.Fragmentation
     /// </param>
     internal sealed record DetachedRowGroup(CssBox Box, int Index, double Height, bool Repeats);
 
+    /// <summary>The column widths of a table and the room they were settled for.</summary>
+    /// <param name="AvailableWidth">the width the table had to fit in</param>
+    /// <param name="Widths">the width of each column</param>
+    /// <param name="Declared">which columns a cell or a <c>&lt;col&gt;</c> gave a width of their own; null under the fixed layout</param>
+    internal sealed record SettledColumns(double AvailableWidth, double[] Widths, bool[]? Declared);
+
     /// <summary>
     /// What <c>CssLayoutEngineTable</c> settles once for a table, which a resumed fragmentainer pass
     /// inherits rather than works out again.
@@ -71,15 +77,17 @@ namespace PeachBrackets.Html.Fragmentation
     /// </list>
     /// </para>
     /// <para>
-    /// Two things deliberately absent. <c>InsertEmptyBoxes</c> is already once-only per box
-    /// (<c>CssBox._tableFixed</c>) and the column widths are recomputed deterministically from style and
-    /// word metrics, so neither needs carrying. And where the row loop had got to is <b>not</b> here: that
+    /// Deliberately absent: <c>InsertEmptyBoxes</c>, which is already once-only per box
+    /// (<c>CssBox._tableFixed</c>). And where the row loop had got to is <b>not</b> here: that
     /// is <see cref="TableRowCursor"/>, and a pass that resumes the loop rather than restarting it is the
     /// step after this one.
     /// </para>
     /// </remarks>
     internal sealed class TableSetup
     {
+        /// <summary>The column widths, which would come out the same again but only by measuring every cell of the table on every page.</summary>
+        internal SettledColumns? Columns { get; set; }
+
         /// <summary>The detached repeating <c>&lt;thead&gt;</c>, or null when the table has none.</summary>
         internal DetachedRowGroup? Header { get; set; }
 

@@ -5448,10 +5448,23 @@ namespace PeachBrackets.Html.Dom
             // RemainingBlockSize, not the raw NextBandHeight: destination is always a fresh band-top
             // constraint (BlockOffset 0) from a caller's own AtNextSlot(), so this already accounts for
             // whatever destination's own BandEndInset reserves (a repeating table <tfoot>, a page's
-            // footnote area) - the room actually available there, not the band's nominal height.
+            // footnote area) - the room actually available there, not the band's nominal height. The header a table
+            // repeats is reserved by the pass that fills that band only, so a box in one of its rows is asked with its room taken off.
             return MonolithicContent.FitsInBand(
-                ActualBottom - EffectiveContentTop - BlankBetweenLines(), clonedStart, clonedEnd, destination.RemainingBlockSize);
+                ActualBottom - EffectiveContentTop - BlankBetweenLines(), clonedStart, clonedEnd,
+                destination.RemainingBlockSize - (HtmlContainer!.CurrentFragmentainer?.HeaderRoomOfTheRow ?? 0));
         }
+
+        /// <summary>
+        /// Whether <paramref name="child"/> is placed exactly at the foot of the page that is filled, which is the top of the next, where that is a break it has to be
+        /// asked about: a heading above it goes along, and in a row of a table that repeats its header the next page is filled by a pass of its own.
+        /// </summary>
+        private static bool BeginsTheNextPageWithWhatIsAboveIt(CssBox child, double top, BlockConstraint boundary) =>
+            child.Boxes.Count > 0
+            && child.HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } filling }
+            && Math.Abs(top - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
+            && Math.Abs(filling.BandBottom - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
+            && (filling.HeaderRoomOfTheRow is not null || DomUtils.GetPrecedingKeepWithNextRun(child, FragmentationContext.Page).Count > 0);
 
         /// <summary>
         /// What is blank between the lines of this box because they are on different pages: the foot of a page that a footnote area takes. It is not part
@@ -5936,6 +5949,8 @@ namespace PeachBrackets.Html.Dom
                     {
                         _requestedChildRestart = null;
 
+                        if (EndsThePassBefore(restart, start)) return true;
+
                         if (TryRestartAt(restart, start, i, ref restartedHeads, out var resumeFrom))
                         {
                             i = resumeFrom - 1;
@@ -6080,11 +6095,15 @@ namespace PeachBrackets.Html.Dom
                             if (propagatedTop is { } runTarget
                                 && HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: true }
                                 && EarlyBreak.Discover(childBox, runTarget, EarlyBreakReason.KeepWithNext)
-                                    is { KeepWithNextRun.Count: > 0 } pull
-                                && TryRestartAt(pull, start, i, ref restartedHeads, out var pulledFrom))
+                                    is { KeepWithNextRun.Count: > 0 } pull)
                             {
-                                i = pulledFrom - 1;
-                                continue;
+                                if (EndsThePassBefore(pull, start)) return true;
+
+                                if (TryRestartAt(pull, start, i, ref restartedHeads, out var pulledFrom))
+                                {
+                                    i = pulledFrom - 1;
+                                    continue;
+                                }
                             }
 
                             PendingBreakToken = new BlockBreakToken(
@@ -6148,11 +6167,15 @@ namespace PeachBrackets.Html.Dom
                             // at.
                             if (HtmlContainer.CurrentFragmentainer is not { HasOwnBand: true }
                                 && EarlyBreak.Discover(childBox, orphanTarget, EarlyBreakReason.OrphansWidows)
-                                    is { KeepWithNextRun.Count: > 0 } orphanPull
-                                && TryRestartAt(orphanPull, start, i, ref restartedHeads, out var orphanFrom))
+                                    is { KeepWithNextRun.Count: > 0 } orphanPull)
                             {
-                                i = orphanFrom - 1;
-                                continue;
+                                if (EndsThePassBefore(orphanPull, start)) return true;
+
+                                if (TryRestartAt(orphanPull, start, i, ref restartedHeads, out var orphanFrom))
+                                {
+                                    i = orphanFrom - 1;
+                                    continue;
+                                }
                             }
 
                             // A column has no lower coordinate to pull the run to, so the break is stated before
@@ -6206,8 +6229,13 @@ namespace PeachBrackets.Html.Dom
                         // The child cannot name itself in a token - only this box knows its index - so it
                         // asked, and this is where the ask becomes a link in the chain. The slot travels up
                         // unchanged: every link in a chain resumes in the same fragmentainer.
+                        // A heading above it goes along; elsewhere than in such a row it was moved when the child asked.
+                        var head = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOfTheRow: not null } row
+                                   && RunHeadAfter(childBox, start, FragmentationContext.Page) is { } above && Boxes[above].Location.Y > row.BandTop
+                            ? above
+                            : i;
                         PendingBreakToken = new BlockBreakToken(
-                            this, childBox.RequestedBreakBeforeSlot, i, null, IsBreakBefore: true, childTop);
+                            this, childBox.RequestedBreakBeforeSlot, head, null, IsBreakBefore: true, childTop);
                         return true;
                     }
 
@@ -7084,11 +7112,11 @@ namespace PeachBrackets.Html.Dom
         /// The index of the earliest member of the keep-with-next run chained to <paramref name="childBox"/> that
         /// lies after <paramref name="start"/>, or null when none does.
         /// </summary>
-        private int? RunHeadAfter(CssBox childBox, int start)
+        private int? RunHeadAfter(CssBox childBox, int start, FragmentationContext context = FragmentationContext.Column)
         {
             int? head = null;
 
-            foreach (var member in DomUtils.GetPrecedingKeepWithNextRun(childBox, FragmentationContext.Column))
+            foreach (var member in DomUtils.GetPrecedingKeepWithNextRun(childBox, context))
             {
                 var index = Boxes.IndexOf(member);
                 if (index > start && (head is null || index < head)) head = index;
@@ -8042,7 +8070,7 @@ namespace PeachBrackets.Html.Dom
                             return null;
                         }
 
-                        if (boundary.FallsPast(top))
+                        if (boundary.FallsPast(top) || BeginsTheNextPageWithWhatIsAboveIt(child, top, boundary))
                         {
                             // The band's own bottom, which is the next one's top: bands are contiguous,
                             // so "start at the next slot" and "start where this band ends" are the same
@@ -8087,7 +8115,10 @@ namespace PeachBrackets.Html.Dom
                                 // page it left, which is exactly the defect the per-page reflow loop exists
                                 // to remove, and worse than the stranded-run this pull was trying to avoid
                                 // (mirrors CssBox.TryKeepFewerLinesForWidows's identical §5.4 decline).
+                                // In a row of a table that repeats its header the run is laid out again on the next page, under
+                                // the header: this child states the break, and the loop that placed the run puts it before the run.
                                 if (extraAbove > 0 && runStartsOnSamePage
+                                    && child.HtmlContainer.CurrentFragmentainer?.HeaderRoomOfTheRow is null
                                     && extraAbove <= boundary.AtNextSlot().NextBandHeight
                                     && child.HtmlContainer.MeasureIsSharedBetween(
                                         boundary.Fragmentainer.SlotIndex, boundary.Fragmentainer.SlotIndex + 1))
@@ -8160,6 +8191,14 @@ namespace PeachBrackets.Html.Dom
                         && columnContext.BandStartInsetOf(columnContext.SlotIndex) is > 0 and var columnTopInset)
                     {
                         top = Math.Max(top, columnContext.BandTop + columnTopInset);
+                    }
+
+                    // A block that goes to the page this pass fills, in the cell of a row that goes on there, begins
+                    // under the header the table repeats, as the lines of a text that goes on do.
+                    if (child.HtmlContainer is { HasRealPageGrid: true, IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, ResumeContentInset: > 0 } resumed }
+                        && top >= resumed.BandTop - HtmlContainerInt.PageBoundaryEpsilon)
+                    {
+                        top = Math.Max(top, resumed.ResumeContentTop);
                     }
 
                     return new BlockChildOffset(left, top, PositionedInBlockFlow: true);
@@ -12370,6 +12409,14 @@ namespace PeachBrackets.Html.Dom
                 decision.Subject,
                 Math.Min(decision.Top, Math.Min(decision.BeforeBox.Location.Y, decision.Subject.Location.Y)));
 
+            if (decision.BeforeBox == this && EndsThePassForABreakBefore(decision)
+                && ParentBox is { _canRestartChildLoop: true } parent && PlacesItselfAsBlockBox)
+            {
+                parent._requestedChildRestart = decision;
+                _earlyBreakTaken = true;
+                return true;
+            }
+
             if (decision.BeforeBox == this && CanBeLaidOutAgain(decision))
             {
                 _earlyBreakRetryTop = decision.Top;
@@ -12413,6 +12460,25 @@ namespace PeachBrackets.Html.Dom
             TranslateForEarlyBreak(decision);
             _earlyBreakTaken = true;
             return false;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="decision"/> is carried out by ending the pass: in a row of a table that repeats its header or footer the next page is
+        /// filled by a pass of its own, which takes their room there. Not for a box that already begins the page, which moving gives no more room.
+        /// </summary>
+        private bool EndsThePassForABreakBefore(EarlyBreak decision) =>
+            HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOfTheRow: not null } filling }
+            && decision.Slot == filling.SlotIndex + 1
+            && decision.BeforeBox.Location.Y > filling.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon;
+
+        /// <summary>Records the break before the box <paramref name="decision"/> names, a child of this one, where that is how it is carried out.</summary>
+        private bool EndsThePassBefore(EarlyBreak decision, int start)
+        {
+            var index = Boxes.IndexOf(decision.BeforeBox);
+            if (index < start || !EndsThePassForABreakBefore(decision)) return false;
+
+            PendingBreakToken = new BlockBreakToken(this, decision.Slot, index, null, IsBreakBefore: true, decision.Top);
+            return true;
         }
 
         /// <summary>
@@ -12636,7 +12702,9 @@ namespace PeachBrackets.Html.Dom
         {
             // Resuming into the next fragmentainer moves where the rest of this box starts; what it already
             // placed in the earlier one stays exactly where it was, so that fragmentainer is not superseded.
-            if (_resumingIntoTheNextFragmentainer)
+            // The location of an inline box is no place on a page (see OwnGeometryTop): it is 0 for a run of text, which named the first
+            // page, and every page from there on was emitted again for each run that was moved. Its rectangles and words say what moved.
+            if (_resumingIntoTheNextFragmentainer || DerivedStyle.ActualDisplay is Keywords.Inline)
             {
                 DiscardEmittedNothing();
                 return;

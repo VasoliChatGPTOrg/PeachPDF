@@ -258,6 +258,12 @@ namespace PeachBrackets.Html.Fragmentation
             return previous;
         }
 
+        /// <summary>
+        /// The room a table that repeats its header or footer takes for the header at the top of each following page, while one of its rows is laid out;
+        /// null otherwise. A box in the row that goes to the next page ends this pass: only the pass that fills the next page takes the room of the header and footer there.
+        /// </summary>
+        internal double? HeaderRoomOfTheRow { get; set; }
+
         /// <summary>Puts back the reservation <see cref="ReserveResumeContent"/> returned.</summary>
         /// <param name="reservation">what that call handed back</param>
         internal void RestoreResumeContent((int Slot, double Amount)? reservation) =>
