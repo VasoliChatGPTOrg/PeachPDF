@@ -88,6 +88,24 @@ namespace PeachPDF.Tests.Integration
             Assert.Contains("/DeviceRGB", pdfText);
         }
 
+        /// <summary>
+        /// Outside of the area it is sized to, a gradient is repeated or absent (css-backgrounds-3 section 3.4); its last color was carried on under the border and padding.
+        /// The gradient of one tile is a form that is drawn in its place, one for the whole painted area is a fill with a shading.
+        /// </summary>
+        [Theory]
+        [InlineData("background-origin: border-box", false)]
+        [InlineData("background-origin: content-box; background-clip: content-box", false)]
+        [InlineData("", true)]
+        [InlineData("background-origin: content-box", true)]
+        [InlineData("background-origin: content-box; background-repeat: no-repeat", true)]
+        public async Task AGradientEndsWhereItsAreaDoes(string css, bool isTiled)
+        {
+            var pdfText = await GetPdfText(BoxHtml($"background-image: linear-gradient(to right, red, blue); border-color: transparent; {css};"));
+
+            Assert.Contains("/ShadingType", pdfText);
+            Assert.Equal(isTiled, pdfText.Contains("/Subtype/Form") || pdfText.Contains("/Subtype /Form") || pdfText.Contains("/PatternType 1"));
+        }
+
         [Fact]
         public async Task BackgroundOriginAndClip_Shorthand_ExpandsCorrectly()
         {

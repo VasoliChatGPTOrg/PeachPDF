@@ -106,7 +106,7 @@ namespace PeachBrackets.Html.Handlers
 
         /// <summary>
         /// Resolves this gradient layer's background-size against <paramref name="originRect"/>. When it
-        /// equals the full box (the common case - no explicit background-size, or cover/contain/auto,
+        /// equals the positioning area, and nothing is painted outside that (the common case - no explicit background-size, or cover/contain/auto,
         /// which are all equivalent to 100%/100% for a "generated image" with no intrinsic ratio), keeps
         /// the existing untiled full-box brush fill unchanged. Otherwise renders the gradient once into a
         /// tile sized to the resolved layer size and hands it to <see cref="BackgroundImageDrawHandler"/>
@@ -129,7 +129,13 @@ namespace PeachBrackets.Html.Handlers
 
             const double epsilon = 0.01;
             var isFullBox = Math.Abs(tileWidth - originRect.Width) < epsilon && Math.Abs(tileHeight - originRect.Height) < epsilon;
-            if (isFullBox)
+
+            // What is painted outside the positioning area - under a border one can see through, or for a mask that begins at the padding or content box - is not the
+            // gradient going on with its last color: it is the next tile, or nothing under no-repeat (css-backgrounds-3 section 3.4).
+            var isAllThatIsPainted = clipRect.Left >= originRect.Left - epsilon && clipRect.Top >= originRect.Top - epsilon
+                && clipRect.Right <= originRect.Right + epsilon && clipRect.Bottom <= originRect.Bottom + epsilon;
+
+            if (isFullBox && isAllThatIsPainted)
             {
                 drawBrush(createBrush(g, originRect));
                 return;
