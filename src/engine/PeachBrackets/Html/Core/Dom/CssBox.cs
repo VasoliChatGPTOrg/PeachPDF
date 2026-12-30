@@ -12406,7 +12406,10 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var word in Words)
             {
+                // A word no pass has placed yet is not placed by moving the box around it: it was printed at the page's corner, as far down as the box was moved.
+                var awaitsPlacement = word.AwaitsTheNextFragmentainer;
                 word.Top += amount;
+                word.AwaitsTheNextFragmentainer = awaitsPlacement;
             }
 
             OffsetOwnLineBoxesTop(amount);
