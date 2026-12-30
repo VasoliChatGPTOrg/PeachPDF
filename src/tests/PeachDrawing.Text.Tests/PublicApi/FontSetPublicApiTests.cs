@@ -287,6 +287,16 @@ namespace PeachDrawing.Text.Tests.PublicApi
         }
 
         [Fact]
+        public void ResolveGeneric_WithoutAMathFont_AnswersWithTheSerif()
+        {
+            // A formula among a book's text was set in the platform's default font, a sans-serif on Linux.
+            var set = new FontSet();
+            var serif = set.ResolveGeneric(GenericFamily.Serif, _ => true);
+
+            Assert.Equal(serif, set.ResolveGeneric(GenericFamily.Math, family => family == serif));
+        }
+
+        [Fact]
         public void ResolveGeneric_ByDefault_ChecksTheFamiliesOfTheSet()
         {
             var set = new FontSet();

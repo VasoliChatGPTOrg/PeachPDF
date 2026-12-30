@@ -23,11 +23,11 @@ namespace PeachBrackets.Engine.Tests.Integration
         static string Wrap(string mathHtml) =>
             $"<html><head><style>math {{ font-family: TestMath; font-size: 20pt; }}</style></head><body>{mathHtml}</body></html>";
 
-        static async Task<MathBox> LayoutMath(string mathHtml)
+        static async Task<MathBox> LayoutMath(string mathHtml, string? fontFile = null)
         {
             var html = Wrap(mathHtml);
             var renderContext = new HtmlRenderContext { PixelsPerPoint = 1.0 };
-            await BundledFonts.RegisterFont(renderContext, BundledFonts.Math, "TestMath");
+            await BundledFonts.RegisterFont(renderContext, fontFile ?? BundledFonts.Math, "TestMath");
             var container = new HtmlContainerInt(renderContext);
             await container.SetHtml(html, null);
 
@@ -731,6 +731,51 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.True(sign.Glyphs![0].Y > radical.RuleY, "the glyph's baseline is below the top of the vinculum");
         }
     
+
+        [Theory]
+        [InlineData("<mi>x</mi>")]
+        [InlineData("<mfrac><mrow><mi>a</mi><mo>+</mo><mn>1</mn></mrow><mi>b</mi></mfrac>")]
+        [InlineData("<mfrac><mi>a</mi><mfrac><mi>b</mi><mi>c</mi></mfrac></mfrac>")]
+        public async Task ARadicalInAFontWithoutAMathTable_HasItsSign_AsTallAsTheRadicandAsksFor(string radicand)
+        {
+            // Source Sans 3 has the character but no MATH table: the sign was left out, and the formula read as its radicand with a line above.
+            var formula = $"<math display=\"block\"><msqrt>{radicand}</msqrt></math>";
+            var root = Flatten(await LayoutMath(formula, BundledFonts.Ttf)).Select(f => f.Box).First(b => b.Children.Any(c => c.Box.Text == "\u221A"));
+            var sign = root.Children.Single(c => c.Box.Text == "\u221A");
+            var (top, bottom) = InkOf(sign.Box);
+
+            Assert.Equal(root.RuleY, top, 0.1);
+            Assert.True(bottom >= root.Children.Last().Box.Descent - 0.1, "the sign reaches as low as the radicand");
+            Assert.Equal(root.RuleX, sign.X + sign.Box.InlineSize, 3);
+        }
+
+        [Fact]
+        public async Task ARadicalSignBuiltFromParts_HangsFromTheVinculum_WithoutAGapBetweenItsParts()
+        {
+            // Six rows are taller than any ready-made sign of STIX Two Math. The parts were put at their offsets by their baselines and not by their ink.
+            var rows = string.Concat(Enumerable.Repeat("<mtr><mtd><mn>1</mn></mtd></mtr>", 6));
+            var root = Flatten(await LayoutMath($"<math display=\"block\"><msqrt><mtable>{rows}</mtable></msqrt></math>")).Select(f => f.Box).First(b => b.Children.Any(c => c.Box.Text == "\u221A"));
+            var sign = root.Children.Single(c => c.Box.Text == "\u221A").Box;
+            var parts = sign.Glyphs!.Select(glyph => InkOf(sign.Font!, glyph)).OrderBy(part => part.Top).ToList();
+
+            Assert.True(parts.Count > 1);
+            Assert.Equal(root.RuleY, parts[0].Top, 0.5);
+            Assert.All(parts.Zip(parts.Skip(1)), pair => Assert.True(pair.Second.Top <= pair.First.Bottom + 0.01, "each part begins inside the one above it"));
+        }
+
+        static (double Top, double Bottom) InkOf(MathBox box)
+        {
+            var parts = box.Glyphs!.Select(glyph => InkOf(box.Font!, glyph)).ToList();
+            return (parts.Min(part => part.Top), parts.Max(part => part.Bottom));
+        }
+
+        static (double Top, double Bottom) InkOf(Font font, MathPositionedGlyph glyph)
+        {
+            Assert.True(font.Typeface!.TryGetOutline((ushort)glyph.GlyphIndex, out var outline));
+            var ys = outline.Contours.SelectMany(contour => contour.Segments.Select(segment => segment.End.Y).Append(contour.Start.Y)).ToList();
+            var scale = font.Size / font.FontUnitsPerEm;
+            return (glyph.Y - ys.Max() * scale, glyph.Y - ys.Min() * scale);
+        }
 
         [Fact]
         public async Task AnElementWithAFontOfItsOwn_IsSetInIt()

@@ -137,7 +137,8 @@ what MathML Core derives from the font's own metrics where the font has them (th
 thickness and multiples of it; the shifts and baseline drops of fractions, stacks and scripts are none) and otherwise a fixed ratio of the current
 font size (e.g. axis height ≈ 0.25em, fraction rule thickness ≈ 0.04em) —
 MathML Core's own documented fallback strategy for this case. Structural correctness (fractions,
-radicals, scripts, tables) is preserved; stretchy operators fall back to their plain, unstretched glyph,
+radicals, scripts, tables) is preserved; the radical sign is the font's own (or another font's, where it has none), set as large as
+the radicand asks for; other stretchy operators fall back to their plain, unstretched glyph,
 since `MathVariants` data doesn't exist to stretch from.
 
 ## Elementary Math

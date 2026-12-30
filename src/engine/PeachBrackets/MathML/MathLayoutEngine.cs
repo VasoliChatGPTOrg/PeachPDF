@@ -1057,6 +1057,15 @@ namespace PeachBrackets.MathML
                 }
             }
 
+            // A font without taller signs (any that is not a math font) still has the sign itself, or another font does: that one is set as large as the radicand asks for.
+            ushort plainGlyphId = 0;
+            if (signVariant is null && PlainRadicalSign(sizePt, target, IsRightToLeft(rad, metrics), metrics) is { } plain)
+            {
+                (signFont, plainGlyphId, signWidth) = (plain.Font, plain.GlyphId, plain.Width);
+                signInkAscent = plain.Ink.Ascent;
+                signSize = plain.Ink.Ascent + plain.Ink.Descent;
+            }
+
             if (signSize > target)
                 gap += (signSize - target) / 2;
 
@@ -1065,7 +1074,7 @@ namespace PeachBrackets.MathML
             var descent = Math.Max(radicand.Descent, signSize - vinculumTop);
 
             MathBox? signBox = null;
-            if (signVariant is { } chosen)
+            if (signSize > 0)
             {
                 signBox = new MathBox
                 {
@@ -1076,9 +1085,9 @@ namespace PeachBrackets.MathML
                     PaintKind = MathPaintKind.Glyphs,
                     Text = "\u221A",
                     Font = signFont,
-                    Glyphs = chosen.IsAssembly
-                        ? PositionStretchedGlyphs(chosen, signSize - vinculumTop, signScale)
-                        : [new MathPositionedGlyph(chosen.Parts[0].GlyphId, 0, -vinculumTop + signInkAscent)],
+                    Glyphs = signVariant is { IsAssembly: true } assembly
+                        ? PositionStretchedGlyphs(assembly, signSize - vinculumTop, signScale, signFont)
+                        : [new MathPositionedGlyph(signVariant?.Parts[0].GlyphId ?? plainGlyphId, 0, -vinculumTop + signInkAscent)],
                     PaintColor = rad.PaintColor,
                 };
             }
@@ -1124,6 +1133,41 @@ namespace PeachBrackets.MathML
                 PaintColor = rad.PaintColor,
             };
         }
+
+        /// <summary>
+        /// The radical sign (U+221A) of the formula's own font, or of the one that has it where that has none, at the size at which it is at least as tall as
+        /// <paramref name="target"/>. Its width is where its ink ends, which is where the vinculum begins. Null when no font has the sign.
+        /// </summary>
+        static (Font Font, ushort GlyphId, double Width, (double Ascent, double Descent) Ink)? PlainRadicalSign(double sizePt, double target, bool isRightToLeft, MathMetrics metrics)
+        {
+            var sign = new System.Text.Rune(0x221A);
+            if (At(sizePt) is not { } plain) return null;
+
+            var height = plain.Ink.Ascent + plain.Ink.Descent;
+            return height < target && height > 0 && At(sizePt * target / height) is { } taller ? taller : plain;
+
+            (Font Font, ushort GlyphId, double Width, (double Ascent, double Descent) Ink)? At(double size)
+            {
+                var font = metrics.ResolveFont(size);
+                if (!font.HasGlyph(sign)) font = metrics.FallbackFont?.Invoke(size, sign);
+                if (font is not { FontUnitsPerEm: > 0 }) return null;
+
+                var glyphId = (ushort)font.GetGlyphIndex(sign);
+                if (isRightToLeft) glyphId = RightToLeftForm(font, glyphId, sign);
+
+                var scale = size / font.FontUnitsPerEm * metrics.PixelsPerPoint;
+                if (InkExtent(font, glyphId, scale) is not { } ink) return null;
+
+                var advance = font.GetGlyphAdvanceWidthDesignUnits(glyphId) * scale;
+                return (font, glyphId, isRightToLeft ? advance : InkRight(font, glyphId, scale) ?? advance, ink);
+            }
+        }
+
+        /// <summary>How far right of its origin one glyph's ink reaches, in the units the font is scaled to by <paramref name="scale"/>; null when it has no outline.</summary>
+        static double? InkRight(Font font, ushort glyphId, double scale) =>
+            font.Typeface is { } typeface && typeface.TryGetOutline(glyphId, out var outline) && !outline.IsEmpty
+                ? outline.Contours.Max(contour => Math.Max(contour.Start.X, contour.Segments.Max(segment => segment.End.X))) * scale
+                : null;
 
         /// <summary>How far the ink of a token's text reaches above and below its baseline (the tallest and deepest glyph); null when none of its glyphs has an outline.</summary>
         static (double Ascent, double Descent)? TextInk(string text, Font font, double sizePt, MathMetrics metrics)

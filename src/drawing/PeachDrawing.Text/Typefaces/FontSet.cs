@@ -342,7 +342,10 @@ namespace PeachDrawing.Text
                 operatingSystemAnswer = LinuxSystemFontResolver.ResolveGenericFamily(GenericFamilyTable.CssName(GenericFamilyTable.Equivalent(generic)));
             }
 
-            return GenericFamilyTable.Resolve(generic, operatingSystemAnswer, OperatingSystem.IsWindows(), isMac, isAndroid, isAvailable, isIOS: isApple && !isMac);
+            var family = GenericFamilyTable.Resolve(generic, operatingSystemAnswer, OperatingSystem.IsWindows(), isMac, isAndroid, isAvailable, isIOS: isApple && !isMac);
+
+            // Without a math font a formula is set as the text of a book is, in the serif: a browser's own default font is one, the platform's here may be a sans-serif.
+            return family is null && generic == GenericFamily.Math ? ResolveGeneric(GenericFamily.Serif, isAvailable) : family;
         }
 
         /// <summary>
