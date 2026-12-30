@@ -5276,7 +5276,7 @@ namespace PeachBrackets.Html.Dom
 
                     // The row loop stopped, so the rows after it belong to the next fragmentainer and this
                     // box's epilogue - which judges a complete table - waits for the pass that completes it.
-                    if (PendingBreakToken is not null) return;
+                    if (PendingBreakToken is not null || RequestedBreakBeforeTop is not null) return;
                 }
                 else if (WritingMode.Value.IsVertical() && EstablishesMultiColumnContext && PlacesItselfAsBlockBox
                          && Boxes.Count > 0 && await TryLayoutVerticalColumnsAsync(g))
@@ -7740,14 +7740,7 @@ namespace PeachBrackets.Html.Dom
             // fragmentainer than the one this pass is filling. Laying it out here would break its first line
             // with an inline token, and resuming that puts the line at the top of the band instead of at the
             // clearance, so the break falls before the box instead, at the clearance (css-break-3 �4.4).
-            if ((child.Clear.Value is not ClearMode.None || child.RoomBesideFloats is not null)
-                && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false } context } container
-                && container.SlotStartingAt(child.Location.Y) > context.SlotIndex
-                && Fragmentation.EarlyBreak.HoldsAFragmentedFloatBefore(this, Boxes.IndexOf(child)))
-            {
-                child.RequestBreakBefore(child.Location.Y);
-                return false;
-            }
+            if (child.RequestBreakBelowFloats()) return false;
 
             HtmlContainer?.InvalidateEmittedFragmentsForPlacement(child);
             return true;

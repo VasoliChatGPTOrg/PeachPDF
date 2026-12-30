@@ -626,6 +626,9 @@ namespace PeachBrackets.Html.Dom
                 await table.Layout(g);
                 var finished = table;
 
+                // Its place is on a later page, whose pass begins with it.
+                if (tableBox.RequestedBreakBeforeTop is not null) return;
+
                 if (tableBox.PendingBreakToken is not null)
                 {
                     // This pass's own row loop itself did not finish and must continue into a separate,
@@ -952,6 +955,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             PlaceBesideFloats();
+            if (MayStandBesideFloats && _tableBox.RequestBreakBelowFloats()) return;
 
             // CSS 2.1 §17.6.2: in the collapsing border model, the table element's own padding is
             // ignored (only cell padding and the half-border each participant keeps from
@@ -5046,8 +5050,10 @@ namespace PeachBrackets.Html.Dom
             var tableTop = _tableBox.Location.Y;
             var slot = pages.SlotStartingAt(tableTop);
 
-            // Below text whose leading reaches over the foot the table begins a little into the next page, which this pass has not come to.
-            if (_enclosingGrid is null && container.CurrentFragmentainer is { HasOwnBand: false } page) slot = Math.Min(slot, page.SlotIndex);
+            // Below text whose leading reaches over the foot the table begins a little into the next page, which this pass has not come to. Below a float that goes
+            // on over the foot it stays where that ends.
+            if (_enclosingGrid is null && _tableBox.RoomBesideFloats is null && container.CurrentFragmentainer is { HasOwnBand: false } page)
+                slot = Math.Min(slot, page.SlotIndex);
 
             var header = HeaderIsDetached && _headerBox is not null ? _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
             var height = startY - tableTop + header + EstimateRowHeight(_bodyRows[0]);

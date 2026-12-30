@@ -50,6 +50,46 @@ namespace PeachBrackets.Html.Dom
             return placedAt;
         }
 
+        /// <summary>
+        /// Asks for a break before this box where a float that goes on over the foot of the page, or clearance past one, has taken it to a later page than the
+        /// one being filled: the box is laid out by the pass of that page, in its place there.
+        /// </summary>
+        internal bool RequestBreakBelowFloats()
+        {
+            if (HtmlContainer is not { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false } context } container
+                || container.SlotStartingAt(Location.Y) <= context.SlotIndex
+                || !IsBelowAFragmentedFloat)
+                return false;
+
+            RequestBreakBefore(Location.Y);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a float that went on over the foot of a page, before this box in its formatting context, has pushed the box down. The gap that leaves above the box
+        /// is a break point of its own in the block that holds both (css-break-3 section 3.1, class C): the block keeps its place where the box is its first child.
+        /// </summary>
+        internal bool IsBelowAFragmentedFloat
+        {
+            get
+            {
+                if (Clear.Value is ClearMode.None && RoomBesideFloats is null) return false;
+
+                for (var (box, parent) = (this, ParentBox); parent is not null; (box, parent) = (parent, parent.ParentBox))
+                {
+                    var before = parent.Boxes.IndexOf(box);
+                    for (var i = 0; i < before; i++)
+                    {
+                        if (parent.Boxes[i].FragmentedAcrossFloatPasses || parent.Boxes[i].HoldsAFloatThatRanAcrossFragmentainers()) return true;
+                    }
+
+                    if (DomUtils.EstablishesIndependentFormattingContext(parent)) return false;
+                }
+
+                return false;
+            }
+        }
+
         private async ValueTask<double?> FindRoomBesideFloats(Canvas g, double top)
         {
             var isAuto = Width == Keywords.Auto || string.IsNullOrEmpty(Width);

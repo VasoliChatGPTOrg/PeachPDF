@@ -42,7 +42,38 @@ namespace PeachBrackets.Engine.Tests.Integration
             $"<div style='height:{above}px'>a</div><table style='width:100%'><tr><td style='width:120px'><table><tr><td>c<td>x {Words(30, "w")}</table><td>b"
             + $"<tr><td>b{Note}<td>{Words(20, "z")}</table>");
 
-        private static async Task AssertNoWordsOverEachOtherAsync(string body)
+        /// <summary>
+        /// What has no room beside a float that goes on over the foot of the page, or is cleared past it, stands below the end of the float on the next page
+        /// (css-break-3 section 4.4). A table began at the top of that page, over the float; as the first in its block it did so too, and other blocks were lost.
+        /// </summary>
+        [Theory]
+        [InlineData("{0}{1}")]
+        [InlineData("{0}<div>{1}</div>")]
+        [InlineData("{0}<div style='border:2px solid;padding:4px'><div>{1}</div></div>")]
+        [InlineData("{0}<ul><li>{1}</li></ul>")]
+        [InlineData("<div>{0}<p>p</p></div><div>{1}</div>")]
+        [InlineData("<div style='display:flex'><div style='width:100%'>{0}<div>{1}</div></div></div>")]
+        public async Task WhatStandsBelowAFloatThatGoesOn(string body)
+        {
+            foreach (var below in new[]
+            {
+                $"<table style='width:240px'><tr><td>{Words(12, "w")}</td><td>x</td></tr></table>", $"<table style='width:240px'><thead><tr><th>h</th></tr></thead><tr><td>{Words(12, "w")}</td></tr></table>",
+                $"<div style='overflow:hidden;width:240px'>{Words(12, "w")}</div>", $"<p style='clear:left'>{Words(12, "w")}</p>"
+            })
+            {
+                var pages = await AssertNoWordsOverEachOtherAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, body,
+                    $"<div style='float:left;width:40%'>{Words(80, "f")}</div>", below) + "<p>z</p>");
+
+                var words = pages.SelectMany((page, index) => All(page.Root).SelectMany(static fragment => fragment.Words).Select(word => (Page: index, word.Rect.Y, word.Word.Text))).ToList();
+                var (endPage, endTop, _) = words.Single(static word => word.Text == "f79");
+                var (page, top, _) = words.Single(static word => word.Text == "w0");
+                Assert.Equal((1, endPage), (endPage, page));
+                Assert.InRange(top, endTop + 14, endTop + 40);
+                Assert.Single(words, static word => word.Text == "z");
+            }
+        }
+
+        private static async Task<IReadOnlyList<FragmentainerFragment>> AssertNoWordsOverEachOtherAsync(string body)
         {
             var (_, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(Style + body), pageWidth: 300, pageHeight: 200, margin: 20);
             var pages = container.FragmentTree!.Fragmentainers;
@@ -62,6 +93,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                     }
                 }
             }
+
+            return pages;
         }
 
         private static IEnumerable<BoxFragment> All(BoxFragment fragment) => fragment.Children.SelectMany(All).Prepend(fragment);
