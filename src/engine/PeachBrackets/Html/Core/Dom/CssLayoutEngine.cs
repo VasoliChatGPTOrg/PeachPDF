@@ -7758,7 +7758,7 @@ namespace PeachBrackets.Html.Dom
             double? GrownLineTopOf(CssRect word)
             {
                 var height = line.BaselineExtent!.Value.Height;
-                var marginBottom = word.IsImage ? word.OwnerBox.ActualMarginBottom : 0;
+                var marginBottom = word.IsImage && !ReferenceEquals(word.OwnerBox, line.OwnerBox) ? word.OwnerBox.ActualMarginBottom : 0;
 
                 return EffectiveVerticalAlignOf(word.OwnerBox, line, out _).Value switch
                 {
@@ -7952,7 +7952,10 @@ namespace PeachBrackets.Html.Dom
                     // Grow the already-accumulated line on the side opposite the aligned edge instead.
                     // This also composes with earlier, taller baseline content: the margin box only asks
                     // that the final total height can contain it, not that it owns either baseline side.
-                    var atomicHeight = word.OwnerBox.ActualMarginTop + word.Height + word.OwnerBox.ActualMarginBottom;
+                    // A picture that is laid out for itself (a float) is the box its one line is in, and its margins are outside of that box.
+                    var isTheBoxOfItsLine = ReferenceEquals(word.OwnerBox, blockBox);
+                    var atomicMarginTop = isTheBoxOfItsLine ? 0 : word.OwnerBox.ActualMarginTop;
+                    var atomicHeight = atomicMarginTop + word.Height + (isTheBoxOfItsLine ? 0 : word.OwnerBox.ActualMarginBottom);
                     switch (EffectiveVerticalAlignOf(word.OwnerBox, line, out _).Value.Keyword)
                     {
                         case VerticalAlignment.Top:
@@ -7974,7 +7977,7 @@ namespace PeachBrackets.Html.Dom
                         default:
                             // A text entry or drop-down sits on its line of text: its margin box reaches above the baseline by the margin, the border,
                             // the padding and the centering above the text, and below it by the rest (AtomicInlineBaselineOf).
-                            var aboveBaseline = SitsOnItsTextLine(word.OwnerBox, line.OwnerBox) is { } textControl
+                            var aboveBaseline = !isTheBoxOfItsLine && SitsOnItsTextLine(word.OwnerBox, line.OwnerBox) is { } textControl
                                 ? word.OwnerBox.ActualMarginTop + textControl.TextLineBaselineOffset(word.Height)
                                 : atomicHeight;
                             baselineExtent = baselineExtent.Union(RaisedBy(
@@ -11645,7 +11648,7 @@ namespace PeachBrackets.Html.Dom
                 if (FirstReplacedWordOf(box, lineBox) is { } replaced
                     && lineBox.Rectangles.TryGetValue(replaced.OwnerBox, out var replacedRect))
                 {
-                    return baselineY - (replacedRect.Bottom + replaced.OwnerBox.ActualMarginBottom);
+                    return baselineY - (replacedRect.Bottom + (ReferenceEquals(replaced.OwnerBox, lineBox.OwnerBox) ? 0 : replaced.OwnerBox.ActualMarginBottom));
                 }
 
                 return null;
@@ -11816,7 +11819,7 @@ namespace PeachBrackets.Html.Dom
                 return baselineDelta - CssValueParser.ParseLength(lengthOrCalc, styledBox.ActualLineHeight, styledBox);
             }
 
-            var alignsMarginBox = styledBox.IsImage;
+            var alignsMarginBox = styledBox.IsImage && !ReferenceEquals(styledBox, lineBox.OwnerBox);
 
             //Important notes on http://www.w3.org/TR/CSS21/tables.html#height-layout
             switch (verticalAlign.Value.Keyword)
@@ -12216,6 +12219,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static double GetLineTextIndent(CssBox blockBox, bool isFirstLine, bool followsForcedBreak)
         {
+            // The one line that holds a picture laid out for itself (a float, display: block) is not a line of text; the indent is only inherited from the text around it.
+            if (blockBox.IsReplacedBlockWrapper || blockBox.IsImage) return 0;
+
             var selected = isFirstLine || (blockBox.ActualTextIndentEachLine && followsForcedBreak);
             var indent = (blockBox.ActualTextIndentHanging ? !selected : selected) ? blockBox.ActualTextIndent : 0d;
 
