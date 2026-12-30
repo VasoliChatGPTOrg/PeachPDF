@@ -298,8 +298,8 @@ namespace PeachBrackets.Engine.Tests.Svg
             var document = SvgTreeBuilder.Build(node, new HtmlRenderContext());
 
             Assert.Equal(32, Assert.IsType<SvgCircleElement>(document.Children[0]).R, 2);
-            // The resting text size, as it always was: nothing outside the document sets one.
-            Assert.Equal(11, Assert.IsType<SvgTextElement>(document.Children[1]).Font!.Size, 2);
+            // font-size: medium, 16 px, as the em beside it. It was the 11 points a page of text has here, which means nothing in the units of a drawing: Chromium has 16.
+            Assert.Equal(16, Assert.IsType<SvgTextElement>(document.Children[1]).Font!.Size, 2);
         }
     }
 }

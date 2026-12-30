@@ -87,7 +87,7 @@ namespace PeachBrackets.Svg
         /// The <c>rem</c> basis of this document, captured once in <see cref="BuildDocument"/>: the embedding document's root size for an inline svg
         /// (<see cref="_htmlRootFontSize"/>), else the root <c>&lt;svg&gt;</c>'s used <c>font-size</c>. Defaults to the UA initial font size until then.
         /// </summary>
-        private double _rootFontSize = Html.Utils.DefaultFontResolver.FontSize;
+        private double _rootFontSize = SvgValueParsers.DefaultEmPx;
 
         /// <summary>The embedding document's root font size in user units, when the SVG is inline in one: what <c>rem</c> is wherever it is
         /// written. Null for a standalone SVG, whose own root is the basis.</summary>
@@ -265,7 +265,7 @@ namespace PeachBrackets.Svg
             string? TextAlign = null)
         {
             public static readonly FontContext Default = new(
-                Html.Utils.DefaultFontResolver.DefaultFont, Html.Utils.DefaultFontResolver.FontSize, false, false,
+                Html.Utils.DefaultFontResolver.DefaultFont, SvgValueParsers.DefaultEmPx, false, false,
                 Html.Utils.FontStretchResolver.Normal, 0, 0, TextTransform.None,
                 LigatureSet.Default, CapsMode.None, NumeralSet.None, EastAsianSet.None,
                 [], true);
@@ -530,7 +530,12 @@ namespace PeachBrackets.Svg
             _htmlRootFontSize = root.RootFontSizePx;
             _rootNode = root;
             // Before the root's font is computed, not only after: the root's own font-size may be written in rem (svg { font-size: 2rem }).
-            _rootFontSize = _htmlRootFontSize ?? Html.Utils.DefaultFontResolver.FontSize;
+            _rootFontSize = _htmlRootFontSize ?? SvgValueParsers.DefaultEmPx;
+
+            // Every other inherited property of the HTML parent too: its values are read as an element's around the svg would be.
+            var paintSeed = _seed;
+            if (root.InheritedStyle is { } inheritedStyle)
+                (paintSeed, seed) = EnterDefinition(new InheritedStyleNode(inheritedStyle), _seed, seed);
 
             var rootFont = ComputeFontContext(root, seed);
             _rootFontSize = _htmlRootFontSize ?? rootFont.Size;
@@ -557,7 +562,7 @@ namespace PeachBrackets.Svg
             _lengthBasis = _rootBasis;
             _contextOnly = true;
             var rootElement = new SvgGroupElement();
-            var rootPaint = _rootPaint = ApplyCommon(rootElement, root, _seed);
+            var rootPaint = _rootPaint = ApplyCommon(rootElement, root, paintSeed);
             _contextOnly = false;
             _lengthBasis = null;
 
@@ -827,6 +832,22 @@ namespace PeachBrackets.Svg
         }
 
         /// <summary>What an element's children inherit, and the viewport they sit in: one step of <see cref="ResolveAncestorContext"/>'s replay, kept so it isn't repeated.</summary>
+        /// <summary>Stands for the HTML parent of an inline <c>&lt;svg&gt;</c>, with nothing but the computed values it hands down.</summary>
+        private sealed class InheritedStyleNode(IReadOnlyDictionary<string, string?> style) : ISvgSourceNode
+        {
+            public string Name => "g";
+
+            public IEnumerable<ISvgSourceNode> Children => [];
+
+            public IEnumerable<SvgContentNode> ContentNodes => [];
+
+            public string? GetAttribute(string name) => null;
+
+            public string GetTextContent() => "";
+
+            public IReadOnlyDictionary<string, string?> GetMatchedCssDeclarations() => style;
+        }
+
         private readonly record struct AncestorContext(InheritedPaint Paint, FontContext Font, double? ViewportWidth, double? ViewportHeight);
 
         private readonly Dictionary<ISvgSourceNode, AncestorContext> _ancestorContexts = [with(ReferenceEqualityComparer.Instance)];
@@ -2045,6 +2066,18 @@ namespace PeachBrackets.Svg
             return text is not null && text.Trim().Equals("initial", StringComparison.OrdinalIgnoreCase) ? SvgPropertyRegistry.GetInitialValue(name) : text;
         }
 
+        /// <summary>
+        /// A text property's declared value, with <c>initial</c> as the value it stands for: a <c>font</c> shorthand sets every part it does not name to it, and none may be left to the
+        /// inherited one. The keywords that mean the inherited value for these properties are no declaration.
+        /// </summary>
+        private static string? DeclaredText(ISvgSourceNode node, string name)
+        {
+            var text = ResolveStyledAttr(node, name);
+            return text is null || !CssGlobalKeywords.TryParse(text.Trim(), out var keyword) ? text
+                : keyword == CssGlobalKeyword.Initial ? CssDefaults.GetInitialValue(name) ?? SvgPropertyRegistry.GetInitialValue(name) ?? text
+                : null;
+        }
+
         // What the initial keyword stands for: the property's initial value, which for font-size is the CSS medium (16px), not the size an element inherits.
         private static string? InitialKeywordValue(string name) =>
             name.Equals("font-size", StringComparison.OrdinalIgnoreCase) ? string.Create(CultureInfo.InvariantCulture, $"{SvgValueParsers.DefaultEmPx}px") : SvgPropertyRegistry.GetInitialValue(name);
@@ -2053,6 +2086,7 @@ namespace PeachBrackets.Svg
         // inherits from its HTML parent (the resting text size for a standalone one) - font-size is inherited, and the initial keyword is InitialKeywordValue's.
         private static string? AnimatedInitialValue(ISvgSourceNode node, string name) =>
             name.Equals("font-size", StringComparison.OrdinalIgnoreCase) ? string.Create(CultureInfo.InvariantCulture, $"{RootOf(node).InheritedFontSizePx ?? FontContext.Default.Size}px")
+            : RootOf(node).InheritedStyle is { } style && style.TryGetValue(name, out var inherited) ? inherited
             : SvgPropertyRegistry.GetInitialValue(name);
 
         // The SVG properties that are inherited (css-properties.json, "inherited": true, beside the HTML ones in CssDefaults.InheritedProperties).
@@ -2135,7 +2169,7 @@ namespace PeachBrackets.Svg
         /// </summary>
         private FontContext ComputeFontContext(ISvgSourceNode node, FontContext inherited)
         {
-            var familyAttr = ResolveStyledAttr(node, "font-family");
+            var familyAttr = DeclaredText(node, "font-family");
             var family = string.IsNullOrWhiteSpace(familyAttr) || familyAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Family
                 : NormalizeFamilyList(familyAttr);
@@ -2143,7 +2177,7 @@ namespace PeachBrackets.Svg
             var declaredSize = ResolveFontSize(ResolveStyledAttr(node, "font-size"), inherited);
             var size = Math.Max(0, declaredSize ?? inherited.Size);
 
-            var weightAttr = ResolveStyledAttr(node, "font-weight");
+            var weightAttr = DeclaredText(node, "font-weight");
             var weight = ResolveNumericWeight(weightAttr, inherited.Weight);
             var bold = weightAttr switch
             {
@@ -2154,7 +2188,7 @@ namespace PeachBrackets.Svg
                 _ => false,
             };
 
-            var styleAttr = ResolveStyledAttr(node, "font-style");
+            var styleAttr = DeclaredText(node, "font-style");
             var italic = styleAttr is null || styleAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Italic
                 : styleAttr.Trim().StartsWith("italic", StringComparison.OrdinalIgnoreCase) || styleAttr.Trim().StartsWith("oblique", StringComparison.OrdinalIgnoreCase);
@@ -2162,7 +2196,7 @@ namespace PeachBrackets.Svg
                 ? inherited.ObliqueSkewSinus
                 : FontObliqueAngleResolver.ResolveSkewSinus(styleAttr.Trim().ToLowerInvariant());
 
-            var stretchAttr = ResolveStyledAttr(node, "font-stretch");
+            var stretchAttr = DeclaredText(node, "font-stretch");
             var stretch = stretchAttr is null || stretchAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Stretch
                 : Html.Utils.FontStretchResolver.Resolve(stretchAttr.Trim());
@@ -2174,7 +2208,7 @@ namespace PeachBrackets.Svg
             var letterSpacing = ResolveSpacingLength(DeclaredOrInitial(node, "letter-spacing"), ownFont, inherited.LetterSpacing);
             var wordSpacing = ResolveSpacingLength(DeclaredOrInitial(node, "word-spacing"), ownFont, inherited.WordSpacing);
 
-            var textTransformAttr = ResolveStyledAttr(node, "text-transform");
+            var textTransformAttr = DeclaredText(node, "text-transform");
             var textTransform = textTransformAttr is null || textTransformAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.TextTransform
                 : Map.TextTransforms.GetValueOrDefault(textTransformAttr.Trim(), inherited.TextTransform);
@@ -2184,7 +2218,7 @@ namespace PeachBrackets.Svg
             // NOT be folded) - lowercase before resolving so a presentation attribute's raw, unnormalized
             // case (e.g. font-kerning="NONE") matches the resolvers' keyword constants the same way a
             // CSS-cascade-tokenized value would for HTML.
-            var ligaturesAttr = ResolveStyledAttr(node, "font-variant-ligatures");
+            var ligaturesAttr = DeclaredText(node, "font-variant-ligatures");
             var ligatures = ligaturesAttr is null || ligaturesAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Ligatures
                 : TextShapingFeatureResolver.ResolveLigatures(ligaturesAttr.Trim().ToLowerInvariant());
@@ -2193,32 +2227,32 @@ namespace PeachBrackets.Svg
                 ? inherited.LigaturesNormal
                 : ligaturesAttr.Trim().Equals("normal", StringComparison.OrdinalIgnoreCase);
 
-            var capsAttr = ResolveStyledAttr(node, "font-variant-caps");
+            var capsAttr = DeclaredText(node, "font-variant-caps");
             var capsRequested = capsAttr is null || capsAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.CapsRequested
                 : TextShapingFeatureResolver.ResolveCapsRequested(capsAttr.Trim().ToLowerInvariant());
 
-            var positionAttr = ResolveStyledAttr(node, "font-variant-position");
+            var positionAttr = DeclaredText(node, "font-variant-position");
             var positionRequested = positionAttr is null || positionAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.PositionRequested
                 : TextShapingFeatureResolver.ResolvePositionRequested(positionAttr.Trim().ToLowerInvariant());
 
-            var numericAttr = ResolveStyledAttr(node, "font-variant-numeric");
+            var numericAttr = DeclaredText(node, "font-variant-numeric");
             var numeric = numericAttr is null || numericAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Numeric
                 : TextShapingFeatureResolver.ResolveNumeric(numericAttr.Trim().ToLowerInvariant());
 
-            var eastAsianAttr = ResolveStyledAttr(node, "font-variant-east-asian");
+            var eastAsianAttr = DeclaredText(node, "font-variant-east-asian");
             var eastAsian = eastAsianAttr is null || eastAsianAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.EastAsian
                 : TextShapingFeatureResolver.ResolveEastAsian(eastAsianAttr.Trim().ToLowerInvariant());
 
-            var featureSettingsAttr = ResolveStyledAttr(node, "font-feature-settings");
+            var featureSettingsAttr = DeclaredText(node, "font-feature-settings");
             var featureSettings = featureSettingsAttr is null || featureSettingsAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.FeatureSettings
                 : TextShapingFeatureResolver.ResolveFeatureSettings(featureSettingsAttr.Trim());
 
-            var kerningAttr = ResolveStyledAttr(node, "font-kerning");
+            var kerningAttr = DeclaredText(node, "font-kerning");
             var kerning = kerningAttr is null || kerningAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.Kerning
                 : TextShapingFeatureResolver.ResolveKerning(kerningAttr.Trim().ToLowerInvariant());
@@ -2228,7 +2262,7 @@ namespace PeachBrackets.Svg
 
             // text-rendering: optimizeSpeed turns kerning and the optional ligatures off where the font-* properties were left at their initial values
             // (applied where the run's shaping settings are built); every other keyword changes nothing for PDF output.
-            var textRenderingAttr = ResolveStyledAttr(node, "text-rendering")?.Trim().ToLowerInvariant();
+            var textRenderingAttr = DeclaredText(node, "text-rendering")?.Trim().ToLowerInvariant();
             var optimizeSpeed = textRenderingAttr switch
             {
                 null or "" or "inherit" => inherited.OptimizeSpeed,
@@ -2238,7 +2272,7 @@ namespace PeachBrackets.Svg
             };
 
             // font-language-override: normal resets, a valid string selects that OpenType language system, an invalid value is ignored.
-            var languageOverrideAttr = ResolveStyledAttr(node, "font-language-override")?.Trim();
+            var languageOverrideAttr = DeclaredText(node, "font-language-override")?.Trim();
             var languageSystemTag = inherited.LanguageSystemTag;
             if (!string.IsNullOrEmpty(languageOverrideAttr) && !languageOverrideAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase))
             {
@@ -2249,9 +2283,9 @@ namespace PeachBrackets.Svg
             }
 
             // -webkit-text-stroke (and its width/colour longhands): inherited; the colour travels as authored text and is parsed as a paint where the run is built.
-            var strokeWidthAttr = ResolveStyledAttr(node, "-webkit-text-stroke-width");
+            var strokeWidthAttr = DeclaredText(node, "-webkit-text-stroke-width");
             var textStrokeWidth = Math.Max(0, ResolveSpacingLength(strokeWidthAttr, ownFont, inherited.TextStrokeWidth));
-            var strokeColorAttr = ResolveStyledAttr(node, "-webkit-text-stroke-color");
+            var strokeColorAttr = DeclaredText(node, "-webkit-text-stroke-color");
             var textStrokeColor = string.IsNullOrWhiteSpace(strokeColorAttr) || strokeColorAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.TextStrokeColor
                 : strokeColorAttr.Trim();
@@ -2259,17 +2293,17 @@ namespace PeachBrackets.Svg
             // The remaining font properties are all inherited keyword/string grammars that the HTML resolvers
             // (FontVariantAlternatesResolver, FontPaletteResolver, FontVariationSettingsResolver) interpret
             // later, once the run's used font is known - so only the raw cascaded text travels in the context.
-            var paletteAttr = ResolveStyledAttr(node, "font-palette");
+            var paletteAttr = DeclaredText(node, "font-palette");
             var fontPalette = string.IsNullOrWhiteSpace(paletteAttr) || paletteAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.FontPalette
                 : paletteAttr.Trim();
 
-            var alternatesAttr = ResolveStyledAttr(node, "font-variant-alternates");
+            var alternatesAttr = DeclaredText(node, "font-variant-alternates");
             var alternates = string.IsNullOrWhiteSpace(alternatesAttr) || alternatesAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.FontVariantAlternates
                 : alternatesAttr.Trim();
 
-            var emojiAttr = ResolveStyledAttr(node, "font-variant-emoji")?.Trim().ToLowerInvariant();
+            var emojiAttr = DeclaredText(node, "font-variant-emoji")?.Trim().ToLowerInvariant();
             var emoji = emojiAttr switch
             {
                 null or "inherit" or "" => inherited.Emoji,
@@ -2279,12 +2313,12 @@ namespace PeachBrackets.Svg
                 _ => EmojiMode.Normal,
             };
 
-            var variationAttr = ResolveStyledAttr(node, "font-variation-settings");
+            var variationAttr = DeclaredText(node, "font-variation-settings");
             var variationSettings = string.IsNullOrWhiteSpace(variationAttr) || variationAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.VariationSettings
                 : variationAttr.Trim();
 
-            var opticalAttr = ResolveStyledAttr(node, "font-optical-sizing")?.Trim().ToLowerInvariant();
+            var opticalAttr = DeclaredText(node, "font-optical-sizing")?.Trim().ToLowerInvariant();
             var opticalNone = opticalAttr switch
             {
                 null or "inherit" or "" => inherited.OpticalSizingNone,
@@ -2292,25 +2326,25 @@ namespace PeachBrackets.Svg
                 _ => false,
             };
 
-            var underlineOffsetAttr = ResolveStyledAttr(node, "text-underline-offset");
+            var underlineOffsetAttr = DeclaredText(node, "text-underline-offset");
             var underlineOffset = string.IsNullOrWhiteSpace(underlineOffsetAttr) || underlineOffsetAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.UnderlineOffset
                 : underlineOffsetAttr.Trim();
 
-            var underlinePositionAttr = ResolveStyledAttr(node, "text-underline-position")?.Trim().ToLowerInvariant();
+            var underlinePositionAttr = DeclaredText(node, "text-underline-position")?.Trim().ToLowerInvariant();
             var underlinePosition = string.IsNullOrEmpty(underlinePositionAttr) || underlinePositionAttr == "inherit"
                 ? inherited.UnderlinePosition
                 : underlinePositionAttr;
 
-            var skipInkAttr = ResolveStyledAttr(node, "text-decoration-skip-ink")?.Trim().ToLowerInvariant();
+            var skipInkAttr = DeclaredText(node, "text-decoration-skip-ink")?.Trim().ToLowerInvariant();
             var skipInk = skipInkAttr is "auto" or "none" or "all" ? skipInkAttr : inherited.SkipInk;
 
-            var textShadowAttr = ResolveStyledAttr(node, "text-shadow");
+            var textShadowAttr = DeclaredText(node, "text-shadow");
             var textShadow = string.IsNullOrWhiteSpace(textShadowAttr) || textShadowAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.TextShadow
                 : textShadowAttr.Trim();
 
-            var paintOrderAttr = ResolveStyledAttr(node, "paint-order");
+            var paintOrderAttr = DeclaredText(node, "paint-order");
             var paintOrder = string.IsNullOrWhiteSpace(paintOrderAttr) || paintOrderAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.PaintOrder
                 : paintOrderAttr.Trim().ToLowerInvariant();
@@ -2318,12 +2352,12 @@ namespace PeachBrackets.Svg
             // Whitespace handling. SVG 1.1's xml:space="preserve" and the CSS white-space values that preserve spaces (pre, pre-wrap, break-spaces)
             // keep every space; newlines and tabs become spaces, since SVG text does not wrap or break lines of its own accord (a tab becomes
             // tab-size spaces under white-space, one under xml:space). PreservedTabSpaces is 0 when whitespace collapses.
-            var tabSizeAttr = ResolveStyledAttr(node, "tab-size")?.Trim();
+            var tabSizeAttr = DeclaredText(node, "tab-size")?.Trim();
             var tabSize = int.TryParse(tabSizeAttr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTabSize) && parsedTabSize >= 0
                 ? parsedTabSize
                 : tabSizeAttr is null or "inherit" ? inherited.TabSize : 8;
 
-            var whiteSpaceAttr = ResolveStyledAttr(node, "white-space")?.Trim().ToLowerInvariant();
+            var whiteSpaceAttr = DeclaredText(node, "white-space")?.Trim().ToLowerInvariant();
             var preservedTabSpaces = whiteSpaceAttr switch
             {
                 "pre" or "pre-wrap" or "break-spaces" => Math.Max(tabSize, 1),
@@ -2338,23 +2372,23 @@ namespace PeachBrackets.Svg
 
             // dominant-baseline inherits; alignment-baseline does not (read per run in BuildTextRunCore). baseline-shift does not inherit
             // either, but it is relative to the parent's baseline, so a text content element's shift adds to its parent's total.
-            var dominantAttr = ResolveStyledAttr(node, "dominant-baseline")?.Trim().ToLowerInvariant();
+            var dominantAttr = DeclaredText(node, "dominant-baseline")?.Trim().ToLowerInvariant();
             var dominantBaseline = string.IsNullOrEmpty(dominantAttr) || dominantAttr == "inherit" ? inherited.DominantBaseline : dominantAttr;
 
             // font-size-adjust is resolved where a glyph font is created (GetFontFor/CreateFontFallback), never into Size: em
             // resolution keeps the unadjusted size. font-synthesis (its shorthand is expanded by SvgTextShorthands) only
             // matters for weight and style here; SVG text has no small-caps or sub/superscript synthesis.
-            var sizeAdjustAttr = ResolveStyledAttr(node, "font-size-adjust");
+            var sizeAdjustAttr = DeclaredText(node, "font-size-adjust");
             var sizeAdjust = string.IsNullOrWhiteSpace(sizeAdjustAttr) || sizeAdjustAttr.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? inherited.SizeAdjust
                 : sizeAdjustAttr.Trim();
 
             var noSyntheticBold = inherited.NoSyntheticBold;
             var noSyntheticItalic = inherited.NoSyntheticItalic;
-            var synthesisWeightAttr = ResolveStyledAttr(node, "font-synthesis-weight")?.Trim().ToLowerInvariant();
+            var synthesisWeightAttr = DeclaredText(node, "font-synthesis-weight")?.Trim().ToLowerInvariant();
             if (synthesisWeightAttr is "auto" or "none") noSyntheticBold = synthesisWeightAttr == "none";
 
-            var synthesisStyleAttr = ResolveStyledAttr(node, "font-synthesis-style")?.Trim().ToLowerInvariant();
+            var synthesisStyleAttr = DeclaredText(node, "font-synthesis-style")?.Trim().ToLowerInvariant();
             if (synthesisStyleAttr is "auto" or "none") noSyntheticItalic = synthesisStyleAttr == "none";
 
             var baselineShift = inherited.BaselineShift;
@@ -2373,12 +2407,12 @@ namespace PeachBrackets.Svg
             // The wrapped-text properties (SVG 2 §11.7). They only have an effect on a <text> laid out with inline-size/shape-inside, but all inherit.
             var whiteSpace = whiteSpaceAttr is "normal" or "nowrap" or "pre" or "pre-wrap" or "pre-line" or "break-spaces" ? whiteSpaceAttr : inherited.WhiteSpace;
 
-            var hyphensAttr = ResolveStyledAttr(node, "hyphens")?.Trim().ToLowerInvariant();
+            var hyphensAttr = DeclaredText(node, "hyphens")?.Trim().ToLowerInvariant();
             var hyphens = hyphensAttr is "none" or "manual" or "auto" ? hyphensAttr : inherited.Hyphens;
 
             var lineHeightNumber = inherited.LineHeightNumber;
             var lineHeightLength = inherited.LineHeightLength;
-            var lineHeightAttr = ResolveStyledAttr(node, "line-height")?.Trim().ToLowerInvariant();
+            var lineHeightAttr = DeclaredText(node, "line-height")?.Trim().ToLowerInvariant();
             if (lineHeightAttr == "normal")
             {
                 lineHeightNumber = lineHeightLength = double.NaN;
@@ -2400,7 +2434,7 @@ namespace PeachBrackets.Svg
             // text-indent: the first token is the length-percentage (the hanging/each-line keywords are not applied). A length is fixed here against
             // this element's own font, as an absolute px string; a percentage stays symbolic until the wrapped box's width is known.
             var textIndent = inherited.TextIndent;
-            var textIndentToken = ResolveStyledAttr(node, "text-indent")?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant();
+            var textIndentToken = DeclaredText(node, "text-indent")?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant();
             if (!string.IsNullOrEmpty(textIndentToken) && textIndentToken != "inherit")
             {
                 if (textIndentToken.EndsWith('%') && double.TryParse(textIndentToken.AsSpan()[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
@@ -2409,7 +2443,7 @@ namespace PeachBrackets.Svg
                     textIndent = indentLength.ToString("R", CultureInfo.InvariantCulture) + "px";
             }
 
-            var textAlignAttr = ResolveStyledAttr(node, "text-align")?.Trim().ToLowerInvariant();
+            var textAlignAttr = DeclaredText(node, "text-align")?.Trim().ToLowerInvariant();
             var textAlign = textAlignAttr is "start" or "end" or "left" or "right" or "center" or "justify" or "match-parent" ? textAlignAttr : inherited.TextAlign;
 
             return new FontContext(family, size, bold, italic, stretch, letterSpacing, wordSpacing, textTransform,

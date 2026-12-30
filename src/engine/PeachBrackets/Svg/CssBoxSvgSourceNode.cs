@@ -203,6 +203,28 @@ namespace PeachBrackets.Svg
         /// like any other element's, against this.</summary>
         public double? InheritedFontSizePx => HasFonts && _box.ParentBox is { } parent ? parent.GetEmHeight() / Length.PointsPerPx : null;
 
+        // The font size has a member of its own (see InheritedFontSizePx). A browser's own style sheet collapses the white space of an SVG text whatever is around the svg, and it paints
+        // no shadow or stroke of text outside on it.
+        private static readonly HashSet<string> NotHandedDown = [with(StringComparer.OrdinalIgnoreCase),
+            "font-size", "white-space", "white-space-collapse", "text-wrap-mode", "tab-size", "text-shadow", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
+        ];
+
+        /// <summary>The computed inherited properties of the HTML parent that reach the text of an inline <c>&lt;svg&gt;</c>, the font size apart (see <see cref="InheritedFontSizePx"/>).</summary>
+        public IReadOnlyDictionary<string, string?>? InheritedStyle
+        {
+            get
+            {
+                if (!HasFonts || _box.ParentBox is not { } parent) return null;
+
+                var style = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                foreach (var name in CssDefaults.InheritedProperties)
+                    if (!NotHandedDown.Contains(name) && Html.Utils.CssUtils.GetPropertyValue(parent, name) is { Length: > 0 } value)
+                        style[name] = value;
+
+                return style;
+            }
+        }
+
         /// <summary>The plain-length CSS <c>width</c> of the inline <c>&lt;svg&gt;</c>, in CSS px.</summary>
         public double? CssWidthPx => HasFonts ? CssLengthPx(_box.Width) : null;
 

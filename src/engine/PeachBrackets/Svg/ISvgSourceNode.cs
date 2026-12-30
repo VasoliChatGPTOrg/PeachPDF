@@ -140,6 +140,12 @@ namespace PeachBrackets.Svg
         double? InheritedFontSizePx => null;
 
         /// <summary>
+        /// The computed values of the other inherited properties of the HTML parent an inline <c>&lt;svg&gt;</c> stands in: its font, letter-spacing, direction and
+        /// so on, which text in the svg inherits as text beside it does. Null (the default) for a source with no such context.
+        /// </summary>
+        IReadOnlyDictionary<string, string?>? InheritedStyle => null;
+
+        /// <summary>
         /// The <c>font-size</c>, in CSS px, of the root element of the document that embeds this SVG, which is what <c>rem</c> is (CSS Values 4
         /// §6.1.1) wherever the <c>rem</c> is written, inside an inline <c>&lt;svg&gt;</c> included. Null (the default) for a standalone SVG,
         /// whose root <c>&lt;svg&gt;</c> is the root element.
