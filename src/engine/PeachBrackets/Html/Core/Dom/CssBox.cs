@@ -5536,10 +5536,11 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Whether this box is broken on the next page as it is here: it does not fit that one, and begins at the top of this one, or what it holds begins at the
-        /// top of the next one already.
+        /// top of the next one already. In a row of a table that repeats its header or footer it was asked where it broke first (<see cref="LayoutBlockChildren"/>).
         /// </summary>
         private bool MovingItDoesNotHelp(BlockConstraint constraint)
         {
+            if (_layoutWasResumed && HtmlContainer!.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOnTheNextPage: not null }) return true;
             if (constraint.BlockOffset <= HtmlContainerInt.PageBoundaryEpsilon) return !FitsInFragmentainer(constraint.AtNextSlot());
 
             return HtmlContainer!.SlotEndingAt(ActualBottom) > constraint.Fragmentainer!.SlotIndex + 1
@@ -6232,6 +6233,20 @@ namespace PeachBrackets.Html.Dom
                             // Where the lines it kept do not say it, a line that found no room is higher than they are: a little more is tried.
                             var height = HeightOfTheFirstLines(childBox) + childBox.ClientTop - lowColumn.BandTop;
                             lowColumn.HeightForItsFirstLines = height > lowColumn.BandHeight ? height : lowColumn.BandHeight + childBox.ActualLineHeight / 2;
+                        }
+
+                        // In a row of a table that repeats its header or footer each page is filled by a pass of its own. A child that may not be broken goes to the
+                        // next before that begins: the epilogue would find it broken over all its pages, and move what was laid out for them.
+                        if (!childBox._layoutWasResumed && BreakValues.AvoidsBreak(childBox.BreakInside.Value, FragmentationContext.Page)
+                            && HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } row }
+                            && childToken.ResumeSlotIndex == row.SlotIndex + 1
+                            && !EndsAtAForcedPageBreak(childToken)
+                            && (RunHeadAfter(childBox, start - 1, FragmentationContext.Page) ?? i) is var first
+                            && Boxes[first].Location.Y > row.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon)
+                        {
+                            PendingBreakToken = new BlockBreakToken(
+                                this, childToken.ResumeSlotIndex, first, null, IsBreakBefore: true, HtmlContainer.PageTopOf(childToken.ResumeSlotIndex));
+                            return true;
                         }
 
                         // A child that kept too few lines here to satisfy its own orphans minimum - none
@@ -12825,6 +12840,16 @@ namespace PeachBrackets.Html.Dom
             }
 
             return token is TableBreakToken { HasNoRowYet: true };
+        }
+
+        /// <summary>Whether <paramref name="token"/> stops at a break the document asks for, which a box that may not be broken has all the same.</summary>
+        private static bool EndsAtAForcedPageBreak(BreakToken token)
+        {
+            while (token is BlockBreakToken { ChildToken: { } child }) token = child;
+
+            return token is BlockBreakToken { IsBreakBefore: true } before && before.ResumeChildIndex is var index && index < before.Box.Boxes.Count
+                   && (BreakValues.IsForcedPageBreak(before.Box.Boxes[index].BreakBefore.Value)
+                       || index > 0 && BreakValues.IsForcedPageBreak(before.Box.Boxes[index - 1].BreakAfter.Value));
         }
 
         private void OnBlockAxisRelocated(double fromY, double toY)
