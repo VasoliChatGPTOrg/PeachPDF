@@ -6324,6 +6324,7 @@ namespace PeachBrackets.Html.Dom
                         // unchanged: every link in a chain resumes in the same fragmentainer.
                         // A heading above it goes along; elsewhere than in such a row it was moved when the child asked.
                         var head = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } row
+                                   && !childBox._escapedForcedBreakPending
                                    && RunHeadAfter(childBox, start, FragmentationContext.Page) is { } above && Boxes[above].Location.Y > row.BandTop
                             ? above
                             : i;
@@ -8089,12 +8090,16 @@ namespace PeachBrackets.Html.Dom
                         // What this arm settled travels with the request, because the pass that places the
                         // box takes the resumed-target branch above and never re-enters this one - and the
                         // prologue the engine re-opens in between retracts both of them.
+                        //
+                        // In a flex or grid item, in a float, or in a row of a table that repeats its header, the pass ends there too: what is beside
+                        // the child is still to be laid out on this page, and what follows the container is placed below what goes on.
                         if (child.HtmlContainer!.IsFragmenting
-                            && child.HtmlContainer.CurrentFragmentainer is { HasOwnBand: true })
+                            && child.HtmlContainer.CurrentFragmentainer is { } filling
+                            && (filling is { HasOwnBand: true } or { HeaderRoomOnTheNextPage: not null } or { KeepsPageReservations: true, ContextRoot.ParentBox: not null }))
                         {
                             child._escapedForcedBreakPending = true;
                             child._escapedForcedBreakBlankSlot = reservedBlankSlot;
-                            child.RequestBreakBefore(top, escapesNestedFragmentainer: true);
+                            child.RequestBreakBefore(top, escapesNestedFragmentainer: filling.HasOwnBand);
                             return null;
                         }
 
