@@ -1381,8 +1381,8 @@ namespace PeachBrackets.Html.Utils
                 {
                     Left = left,
                     Top = coordinates.CurrentY,
-                    MarginLeft = box.ActualMarginLeft,
-                    MarginRight = box.ActualMarginRight,
+                    MarginLeft = 0,
+                    MarginRight = 0,
                     MaxBottom = coordinates.MaxBottom,
                     ReferenceWidth = 0,
                     Right = coordinates.MaxRight,
@@ -1403,6 +1403,31 @@ namespace PeachBrackets.Html.Utils
             }
 
             return lastIntersectingFloat;
+        }
+
+        /// <summary>The box whose formatting context the content of <paramref name="box"/> is in: itself, or the nearest one above it.</summary>
+        internal static CssBox FormattingContextOf(CssBox box)
+        {
+            while (box.ParentBox is { } parent && !EstablishesIndependentFormattingContext(box)) box = parent;
+
+            return box;
+        }
+
+        /// <summary>Whether <paramref name="first"/> comes before <paramref name="second"/> in the document and does not hold it.</summary>
+        internal static bool ComesBefore(CssBox first, CssBox second)
+        {
+            var firstPath = new List<CssBox>();
+            for (CssBox? node = first; node is not null; node = node.ParentBox) firstPath.Add(node);
+
+            for (var node = second; node.ParentBox is { } parent; node = parent)
+            {
+                var at = firstPath.IndexOf(parent);
+                if (at < 0) continue;
+
+                return at > 0 && parent.IndexOfChild(firstPath[at - 1]) < parent.IndexOfChild(node);
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -2335,7 +2360,8 @@ namespace PeachBrackets.Html.Utils
 
             switch (floatProp)
             {
-                case Floating.Left when coordinates.SeekPastGap && targetRight > currentLeft
+                // A left float never goes to the left of an earlier one it is beside, also not into a gap there (CSS 2.1 section 9.5.1 rule 2).
+                case Floating.Left when (coordinates.SeekPastGap || !coordinates.LeftFloatsOnly) && targetRight > currentLeft
                     && targetBox.EffectiveFloatSide == Floating.Left:
                 case Floating.Left when targetRight > currentLeft && targetLeft <= currentLeft
                     && (!coordinates.LeftFloatsOnly || targetBox.EffectiveFloatSide == Floating.Left):

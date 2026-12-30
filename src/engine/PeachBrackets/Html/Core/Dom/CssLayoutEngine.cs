@@ -3314,6 +3314,14 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
+            var writtenAt = box.Location.Y;
+            PlaceFloatOrClear(box);
+            if (box.IsFloated && box.EffectiveFloatSide is Floating.Left or Floating.Right) box.HtmlContainer?.NoteFloatPushedDown(box, box.Location.Y > writtenAt + 0.01);
+        }
+
+        private static void PlaceFloatOrClear(CssBox box)
+        {
+
             var containingBox = box.ContainingBlock!;
 
             //Get the start x and y of the blockBox
@@ -3643,7 +3651,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal static bool IsInFlowBlockLevel(CssBox box) =>
             FillsContainingBlockWidth(box)
-            && box.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem;
+            && box.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem or Keywords.Flex or Keywords.Grid;
 
         /// <summary>
         /// The containing block's content width that <paramref name="box"/>'s <c>auto</c> margins are resolved
@@ -3957,6 +3965,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static double LineContentRightOf(CssBox blockBox, double y)
         {
+            if (blockBox.RoomBesideFloats is not null) return blockBox.ClientRight;
+
             if (blockBox.Width != Keywords.Auto && !string.IsNullOrEmpty(blockBox.Width))
             {
                 return blockBox.ClientRight;
@@ -3978,8 +3988,17 @@ namespace PeachBrackets.Html.Dom
                 return blockBox.ClientRight;
             }
 
-            return ContentRightOf(blockBox.ContainingBlock, y)
-                   - blockBox.ActualMarginRight - blockBox.ActualBorderRightWidth - blockBox.ActualPaddingRight;
+            // A block with a relative offset has been moved with its lines (CSS 2.1 section 9.4.3).
+            var edges = blockBox.ActualMarginRight + blockBox.ActualBorderRightWidth + blockBox.ActualPaddingRight - blockBox.RelativeOffsetX;
+
+            // A `max-width` or `min-width` that took effect makes the width a stated one (CSS 2.1 section 10.4): it does not fill the page.
+            if ((CssValueParser.IsValidLength(blockBox.MaxWidth) || (blockBox.MinWidth != "0" && CssValueParser.IsValidLength(blockBox.MinWidth)))
+                && Math.Abs(ContentRightOf(blockBox.ContainingBlock, blockBox.Location.Y) - edges - blockBox.ClientRight) > 0.01)
+            {
+                return blockBox.ClientRight;
+            }
+
+            return ContentRightOf(blockBox.ContainingBlock, y) - edges;
         }
 
         /// <summary>
@@ -4038,7 +4057,9 @@ namespace PeachBrackets.Html.Dom
             // Location.Y has already been written and is the same answer.
             var availableRight = ContentRightOf(box.ContainingBlock, blockTop ?? box.Location.Y);
 
-            var width = availableRight - box.ContainingBlock.ClientLeft - box.ActualMarginLeft - box.ActualMarginRight;
+            var width = box.RoomBesideFloats is { } room
+                ? room.Width
+                : availableRight - box.ContainingBlock.ClientLeft - box.ActualMarginLeft - box.ActualMarginRight;
 
             if (box.Words.Count > 0 && !box.IsGeneratedBlockOfText)
             {
@@ -4279,6 +4300,15 @@ namespace PeachBrackets.Html.Dom
             return box.GridContainingArea is null && box.Position.Value is PositionMode.Absolute && box.ParentBox?.StaticPositionIn(box) is { } place
                 ? (place.RightEdge is { } right ? right - start : start + containingBlockWidth - (place.Left ?? start)) - margins
                 : containingBlockWidth - margins;
+        }
+
+        /// <summary>The room an absolutely positioned table without a width has: such a table fits its content between both offsets too, it is not stretched to them.</summary>
+        internal static double AvailableWidthOfPositionedTable(CssBox table)
+        {
+            var containingWidth = ContainingWidthOfPositioned(table, null);
+            var right = table.Left.Value.IsValue && table.Right.Value.IsValue ? CssValueParser.ParseLength(table.Right.Value.Value!.Value, containingWidth, table) : 0;
+
+            return AvailableWidthOfAbsolute(table, containingWidth) - right;
         }
 
         /// <summary>
@@ -5154,7 +5184,7 @@ namespace PeachBrackets.Html.Dom
             // that puts the top BORDER edge at that bottom outer edge is clearance, for a block-level box.
             if (box.IsFloated) clearance = Math.Max(floor, floatEdge + box.ActualMarginTop);
 
-            box.Location = new PaintPoint(box.ClientLeft, clearance);
+            box.Location = box.Location with { Y = clearance };
         }
 
         /// <summary>
@@ -7315,9 +7345,132 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal static (double Left, double Right, double? FloatsBottom) ExtentBesideFloatsWithBottom(CssBox block, double top, double left, double right)
         {
+            var (extentLeft, extentRight, _, bottom) = MeasureExtentBesideFloats(block, top, left, right);
+            return (extentLeft, extentRight, bottom);
+        }
+
+        /// <summary>
+        /// The first place at or below <paramref name="top"/> where a border box of width <paramref name="needed"/> fits beside the floats, for a block in normal
+        /// flow that is a formatting context of its own (CSS 2.1 section 9.5). Its margins may reach over the floats.
+        /// </summary>
+        /// <returns>The edges the border box may reach to and its top edge, or null when no float is beside it at <paramref name="top"/>.</returns>
+        internal static (double Left, double Right, double Top)? FindRoomBesideFloats(CssBox box, double top, double needed)
+        {
+            var block = box.ContainingBlock;
+            // With a stated width the margin at the end is the one that gives way (CSS 2.1 section 10.3.3).
+            var hasWidth = box.Width != Keywords.Auto && !string.IsNullOrEmpty(box.Width);
+            var isRtl = block.Direction.Value == DirectionMode.Rtl;
+            var marginLeft = box.MarginLeft.Value.IsKeyword ? 0 : box.ActualMarginLeft;
+            var marginRight = box.MarginRight.Value.IsKeyword ? 0 : box.ActualMarginRight;
+
+            // Each step down clears at least one more float, so the walk ends; the bound is only a guard.
+            for (var step = 0; step < 1000; step++)
+            {
+                var contentRight = ContentRightOf(block, top);
+                var beside = MeasureExtentBesideFloats(box, top, block.ClientLeft, contentRight);
+                if (box.HeightBesideFloats > 0) NarrowByLowerFloats(box, top, ref beside);
+                if (beside.FirstBottom is null && step == 0) return null;
+
+                // Where no float is, a negative margin may take the box out of its containing block.
+                if (beside.FirstBottom is null)
+                {
+                    beside.Left = Math.Min(beside.Left, block.ClientLeft + marginLeft);
+                    beside.Right = Math.Max(beside.Right, contentRight - marginRight);
+                }
+
+                var left = Math.Max(beside.Left, block.ClientLeft + marginLeft);
+                var right = Math.Min(beside.Right, contentRight - marginRight);
+
+                var room = Math.Min(beside.Right, right + (hasWidth && !isRtl ? marginRight : 0)) - Math.Max(beside.Left, left - (hasWidth && isRtl ? marginLeft : 0));
+
+                // Under the last float there is no more room to be found.
+                if (needed <= room + 0.5 || beside.FirstBottom is not { } bottom || bottom <= top + 0.01) return (left, right, top);
+
+                top = bottom;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Narrows the room at <paramref name="top"/> by the earlier floats that begin lower but still beside a box of the height
+        /// <see cref="CssBox.HeightBesideFloats"/>: one with `clear` below another, or one that found no room higher up.
+        /// </summary>
+        private static void NarrowByLowerFloats(CssBox box, double top, ref (double Left, double Right, double? FirstBottom, double? LastBottom) room)
+        {
+            foreach (var floated in FloatsPushedDownBefore(box))
+            {
+                var floatTop = floated.FlowOuterTopEdgeIn(box);
+                var floatBottom = floated.FlowOuterBottomEdgeIn(box);
+                if (floatTop <= top || floatTop >= top + box.HeightBesideFloats - 0.01 || floatBottom <= floatTop) continue;
+
+                if (floated.EffectiveFloatSide == Floating.Left) room.Left = Math.Max(room.Left, floated.FlowRightEdgeIn(box) + floated.ActualMarginRight);
+                else room.Right = Math.Min(room.Right, floated.FlowLeftEdgeIn(box) - floated.ActualMarginLeft);
+
+                room.FirstBottom = Math.Min(room.FirstBottom ?? double.PositiveInfinity, floatBottom);
+            }
+        }
+
+        /// <summary>The floats before <paramref name="box"/> in its formatting context that stand lower than the content they are written in.</summary>
+        private static IEnumerable<CssBox> FloatsPushedDownBefore(CssBox box)
+        {
+            if (box.HtmlContainer is not { FloatsPushedDown.Count: > 0 } container || box.ParentBox is null) yield break;
+
+            var context = DomUtils.FormattingContextOf(box.ParentBox);
+
+            foreach (var floated in container.FloatsPushedDown)
+            {
+                if (floated.ParentBox is { } parent && DomUtils.FormattingContextOf(parent) == context && DomUtils.ComesBefore(floated, box)) yield return floated;
+            }
+        }
+
+        /// <summary>
+        /// Whether a block that keeps clear of the floats, now that it is laid out and its height is known, lies on an earlier float that begins below its top
+        /// edge. It then has to be placed again with that height.
+        /// </summary>
+        internal static bool LiesOnALowerFloat(CssBox box)
+        {
+            var bottom = box.ActualBottom;
+
+            // One that goes on in the next fragmentainer is taken to fill it: how far it goes is not known, and it cannot become narrower there.
+            if (box.PendingBreakToken is { } goesOn && box.HtmlContainer is { HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } } container)
+            {
+                bottom = Math.Max(bottom, container.PageTopOf(goesOn.ResumeSlotIndex + 1));
+            }
+
+            var height = bottom - box.Location.Y;
+            if (height <= box.HeightBesideFloats + 0.01) return false;
+
+            foreach (var floated in FloatsPushedDownBefore(box))
+            {
+                if (floated.FlowOuterTopEdgeIn(box) is var top && top > box.Location.Y && top < bottom - 0.01
+                    && floated.FlowOuterBottomEdgeIn(box) > top
+                    && floated.FlowLeftEdgeIn(box) - floated.ActualMarginLeft < box.ActualRight - 0.01
+                    && floated.FlowRightEdgeIn(box) + floated.ActualMarginRight > box.Location.X + 0.01)
+                {
+                    box.HeightBesideFloats = height;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>The left edge of a border box of the given width between two edges: automatic margins share what is left over, and in a <c>rtl</c> block it stands at the right.</summary>
+        internal static double PlaceInRoom(CssBox box, double left, double right, double width)
+        {
+            var isRightAuto = box.MarginRight.Value.IsKeyword;
+
+            if (box.MarginLeft.Value.IsKeyword) return left + Math.Max(0, right - left - width) * (isRightAuto ? 0.5 : 1);
+
+            return box.ContainingBlock.Direction.Value == DirectionMode.Rtl && !isRightAuto ? right - width : left;
+        }
+
+        private static (double Left, double Right, double? FirstBottom, double? LastBottom) MeasureExtentBesideFloats(CssBox block, double top, double left, double right)
+        {
             // No float anywhere in the document: nothing can narrow the extent, so skip the transient line box.
             if (block.HtmlContainer is { HasFloatedBoxes: false })
-                return (left, right, null);
+                return (left, right, null, null);
 
             // The line box only carries the coordinates the lookups read, but its constructor adds it to the owner's
             // line boxes, so it is taken off again: a container left with a line box of its own was read as holding
@@ -7338,12 +7491,13 @@ namespace PeachBrackets.Html.Dom
                 var leftFloat = LeftFloatAt(coordinates, block);
                 var rightFloat = RightFloatAt(coordinates, block);
 
-                double? bottom = null;
-                if (leftFloat is not null) bottom = leftFloat.FlowOuterBottomEdgeIn(block);
-                if (rightFloat is not null) bottom = Math.Max(bottom ?? double.NegativeInfinity, rightFloat.FlowOuterBottomEdgeIn(block));
+                var leftBottom = leftFloat?.FlowOuterBottomEdgeIn(block);
+                var rightBottom = rightFloat?.FlowOuterBottomEdgeIn(block);
+                var first = leftBottom is { } a && rightBottom is { } b ? Math.Min(a, b) : leftBottom ?? rightBottom;
+                var last = leftBottom is { } c && rightBottom is { } d ? Math.Max(c, d) : leftBottom ?? rightBottom;
 
                 return (leftFloat is null ? left : Math.Max(left, leftFloat.FlowRightEdgeIn(block) + leftFloat.ActualMarginRight),
-                    rightFloat is null ? right : Math.Min(right, rightFloat.FlowLeftEdgeIn(block) - rightFloat.ActualMarginLeft), bottom);
+                    rightFloat is null ? right : Math.Min(right, rightFloat.FlowLeftEdgeIn(block) - rightFloat.ActualMarginLeft), first, last);
             }
             finally
             {

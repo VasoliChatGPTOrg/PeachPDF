@@ -1,0 +1,79 @@
+using PeachBrackets.Css;
+using PeachBrackets.Html.Parse;
+using PeachBrackets.Html.Utils;
+using System;
+using System.Threading.Tasks;
+using PeachDrawing.Core;
+
+namespace PeachBrackets.Html.Dom
+{
+    internal partial class CssBox
+    {
+        private const int MaximumPlacementsBesideFloats = 5;
+
+        /// <summary>
+        /// Whether this block keeps its border box, not only its lines, clear of the floats beside it: a formatting context of its own in normal flow does
+        /// (<see href="https://www.w3.org/TR/CSS21/visuren.html#floats">CSS 2.1 section 9.5</see>). A multi-column container is one too, with code of
+        /// its own; <c>hr</c> is one by the rendering section of the HTML Standard (<c>overflow: hidden</c>).
+        /// </summary>
+        private bool KeepsClearOfFloats =>
+            HtmlContainer is { HasFloatedBoxes: true }
+            && ParentBox?.ParentBox is not null
+            && !IsFloated && !IsPageFloated && !IsOutOfFlow && !IsRunningPositioned
+            && !PositionAssignedByEngine
+            && !EstablishesMultiColumnContext
+            && DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem or Keywords.Flex or Keywords.Grid or Keywords.Table
+            && !WritingMode.Value.IsVertical() && !ContainingBlock.WritingMode.Value.IsVertical()
+            && (HtmlTag is { Name: "hr" } || DomUtils.EstablishesIndependentFormattingContext(this));
+
+        /// <summary>
+        /// Finds the place of this block beside the floats at its top edge, once it has been placed as if there were none: narrowed to the room they leave when
+        /// its width is automatic, below them when it does not fit.
+        /// </summary>
+        /// <returns>The top edge it goes to, or null when it stays as it is. <see cref="RoomBesideFloats"/> holds the rest.</returns>
+        private async ValueTask<double?> FindRoomBesideFloats(Canvas g)
+        {
+            RoomBesideFloats = null;
+            // A table finds its place when its columns are known (CssLayoutEngineTable.PlaceBesideFloats).
+            if (!KeepsClearOfFloats || DerivedStyle.ActualDisplay is Keywords.Table) return null;
+
+            // Asked where the block stands in the flow: its lines, and so the floats as it sees them, are moved with it by a relative offset.
+            var top = StaticTop;
+            var (relativeX, relativeY) = (RelativeOffsetX, RelativeOffsetY);
+            RelativeOffsetX = RelativeOffsetY = 0;
+
+            var placedAt = await FindRoomBesideFloats(g, top);
+
+            RelativeOffsetX = relativeX;
+            RelativeOffsetY = relativeY;
+
+            return placedAt;
+        }
+
+        private async ValueTask<double?> FindRoomBesideFloats(Canvas g, double top)
+        {
+            var isAuto = Width == Keywords.Auto || string.IsNullOrEmpty(Width);
+            var edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
+            var needed = isAuto ? Math.Max(1, edges) : await CssLayoutEngine.GetBoxWidth(g, this, top) + ActualBoxSizeIncludedWidth;
+
+            if (CssLayoutEngine.FindRoomBesideFloats(this, top, needed) is not { } room) return null;
+
+            RoomBesideFloats = (0, room.Right - room.Left);
+            var width = await CssLayoutEngine.GetBoxWidth(g, this, room.Top) + ActualBoxSizeIncludedWidth;
+
+            // A `min-width` can ask for more than the room it was measured in.
+            if (isAuto && width > room.Right - room.Left + 0.5)
+            {
+                if (CssLayoutEngine.FindRoomBesideFloats(this, top, width) is not { } wider) return null;
+
+                room = wider;
+                RoomBesideFloats = (0, room.Right - room.Left);
+                width = await CssLayoutEngine.GetBoxWidth(g, this, room.Top) + ActualBoxSizeIncludedWidth;
+            }
+
+            RoomBesideFloats = (CssLayoutEngine.PlaceInRoom(this, room.Left, room.Right, width) - ContainingBlock.ClientLeft, room.Right - room.Left);
+
+            return room.Top;
+        }
+    }
+}

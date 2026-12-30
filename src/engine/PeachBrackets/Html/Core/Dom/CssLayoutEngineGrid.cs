@@ -204,8 +204,8 @@ namespace PeachBrackets.Html.Dom
                 .ToList();
 
             // A grid whose only children are absolutely positioned still has its tracks: they are the grid areas those children are placed against
-            // (css-grid-1 section 9), so it is laid out like any other rather than stopping here.
-            if (items.Count == 0 && !_gridBox.Boxes.Any(static b => b.Position.Value is PositionMode.Absolute && !b.IsRunningPositioned))
+            // (css-grid-1 section 9), so it is laid out like any other rather than stopping here. The tracks it states are its size without any child too.
+            if (items.Count == 0 && _gridBox.GridTemplateColumns.Value is null && _gridBox.GridTemplateRows.Value is null && !_gridBox.Boxes.Any(static b => b.Position.Value is PositionMode.Absolute && !b.IsRunningPositioned))
             {
                 if (!hasDefiniteHeight)
                     _gridBox.ActualBottom = _gridBox.Location.Y + _gridBox.ActualBoxSizeIncludedHeight;

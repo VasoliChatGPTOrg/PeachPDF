@@ -883,6 +883,15 @@ namespace PeachBrackets.Html
         /// </summary>
         internal bool HasFloatedBoxes { get; private set; }
 
+        /// <summary>The floats of the present layout that stand lower than the content they are written in: beside a box that begins above them they count too.</summary>
+        internal List<CssBox> FloatsPushedDown { get; } = [];
+
+        internal void NoteFloatPushedDown(CssBox floated, bool isPushedDown)
+        {
+            if (!isPushedDown) FloatsPushedDown.Remove(floated);
+            else if (!FloatsPushedDown.Contains(floated)) FloatsPushedDown.Add(floated);
+        }
+
         /// <summary>Whether any box has been given a <c>position: relative</c> offset. Monotone: while false, the float lookups skip working out the offsets of the boxes a float lies in (CSS 2.1 §9.4.3).</summary>
         internal bool HasRelativeOffsets { get; set; }
 
@@ -3780,7 +3789,11 @@ namespace PeachBrackets.Html
             // A resumed layout (TryResumeLayoutAt) continues the one that is already there: the same emitter, whose slots before
             // resumeSlot are frozen and still describe the document, and the pass entries and stamps of the passes before it.
             var resuming = resumeEmitter is not null;
-            if (!resuming) LayoutGeneration++;
+            if (!resuming)
+            {
+                LayoutGeneration++;
+                FloatsPushedDown.Clear();
+            }
             FragmentainerPasses = 0;
             LastResortRelayouts = 0;
             PassRewinds = 0;

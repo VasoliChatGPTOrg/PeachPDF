@@ -540,19 +540,29 @@ namespace PeachBrackets.Html
         /// </summary>
         private static Dictionary<CssBox, double> TopsOfContinuedBoxes(BreakToken? token)
         {
-            const int longestRunKeptTogether = 16;
             var tops = new Dictionary<CssBox, double>();
+            CollectTopsOfContinuedBoxes(token, tops);
+            return tops;
+        }
+
+        private static void CollectTopsOfContinuedBoxes(BreakToken? token, Dictionary<CssBox, double> tops)
+        {
+            const int longestRunKeptTogether = 16;
 
             // Not inside columns: there a box that goes on has the place of the column being filled, on every page another.
-            for (var link = token as BlockBreakToken; link is { ChildToken: not null, Box.EstablishesMultiColumnContext: false }; link = link.ChildToken as BlockBreakToken)
+            while (token is BlockBreakToken { ChildToken: not null, Box.EstablishesMultiColumnContext: false } link)
             {
                 for (var i = link.ResumeChildIndex; i >= 0 && i > link.ResumeChildIndex - longestRunKeptTogether; i--)
                 {
                     tops[link.Box.Boxes[i]] = link.Box.Boxes[i].Location.Y;
                 }
+
+                token = link.ChildToken;
             }
 
-            return tops;
+            if (token is null or BlockBreakToken) return;
+
+            foreach (var continuation in token.FanOutContinuations) CollectTopsOfContinuedBoxes(continuation, tops);
         }
 
         /// <summary>
@@ -561,8 +571,18 @@ namespace PeachBrackets.Html
         /// </summary>
         /// <param name="token">the record the pass was entered with</param>
         /// <param name="continued">the places from before the pass (<see cref="TopsOfContinuedBoxes"/>)</param>
-        private static BreakToken? WithMovedBoxesFromTheirStart(BreakToken? token, Dictionary<CssBox, double> continued)
+        private BreakToken? WithMovedBoxesFromTheirStart(BreakToken? token, Dictionary<CssBox, double> continued, bool isInACellOrItem = false)
         {
+            switch (token)
+            {
+                case TableBreakToken table:
+                    return table with { UnfinishedCells = [.. table.UnfinishedCells.Select(cell => cell with { Token = WithMovedBoxesFromTheirStart(cell.Token, continued, true)! })] };
+                case FlexBreakToken flex:
+                    return flex with { UnfinishedItems = [.. flex.UnfinishedItems.Select(item => item with { Token = WithMovedBoxesFromTheirStart(item.Token, continued, true)! })] };
+                case GridBreakToken grid:
+                    return grid with { UnfinishedItems = [.. grid.UnfinishedItems.Select(item => item with { Token = WithMovedBoxesFromTheirStart(item.Token, continued, true)! })] };
+            }
+
             if (token is not BlockBreakToken { ChildToken: { } child } block) return token;
 
             var moved = -1;
@@ -570,11 +590,14 @@ namespace PeachBrackets.Html
             for (var i = block.ResumeChildIndex; i >= 0 && continued.TryGetValue(block.Box.Boxes[i], out var top); i--)
             {
                 if (Math.Abs(block.Box.Boxes[i].Location.Y - top) <= 0.01) break;
+                // What a cell or an item holds also moves when it is aligned there, which leaves it on its page.
+                if (isInACellOrItem && SlotStartingAt(block.Box.Boxes[i].Location.Y) <= SlotStartingAt(top)) break;
+
                 moved = i;
             }
 
             return moved < 0
-                ? block with { ChildToken = WithMovedBoxesFromTheirStart(child, continued) }
+                ? block with { ChildToken = WithMovedBoxesFromTheirStart(child, continued, isInACellOrItem) }
                 : new BlockBreakToken(
                     block.Box, block.ResumeSlotIndex, moved, ChildToken: null, IsBreakBefore: true, block.Box.Boxes[moved].Location.Y);
         }

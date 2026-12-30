@@ -893,43 +893,14 @@ namespace PeachBrackets.Html.Dom
             // do not affect column widths." So this is a fork, not a flag threaded through the auto
             // steps: EnforceMaximumSize/EnforceMinimumSize and everything they call are content
             // negotiation with nothing to negotiate under fixed layout.
-            var takenOver = TakesOverTheColumnWidths();
-            await MeasureLeastCaptionWidth(g);
+            TakeRoomBesideFloats(0);
+            await SettleColumnWidths(g);
 
-            if (takenOver)
+            // The first room had none for the narrowest the table can be: it goes further down, where that fits.
+            if (_tableBox.RoomBesideFloats is { } narrow && GetWidthSum() is var least && least > narrow.Width + 0.5)
             {
-                // The cells are the ones they were settled for.
-            }
-            else if (_isFixedLayout)
-            {
-                CalculateFixedColumnWidths();
-            }
-            else
-            {
-                if (_isVertical) await MeasureVerticalCells(g);
-                var availCellSpace = CalculateColumnWidths();
-                _columnWidthDeclared = Array.ConvertAll(_columnWidths!, width => !double.IsNaN(width));
-
-                DetermineMissingColumnWidths(availCellSpace);
-
-                // Check for minimum sizes (increment widths if necessary)
-                EnforceMaximumSize();
-
-                // While table width is larger than it should, and width is reducible
-                EnforceMinimumSize();
-            }
-
-            if (!takenOver)
-            {
-                EnforceMinimumTableWidth();
-
-                // A collapsed <col>/<colgroup> (CSS 2.1 §17.6.1) must not compete for space with the
-                // rest of the table, so this runs last - after every other step that could size a
-                // column up from its content has already run - and nothing after it may spread width
-                // back into a column this zeroes.
-                CollapseColumnWidths();
-
-                if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!], _columnWidthDeclared);
+                TakeRoomBesideFloats(least);
+                await SettleColumnWidths(g);
             }
 
             // CssBox.PerformLayoutImp's Static/Relative branch already positioned this box at
@@ -1012,44 +983,102 @@ namespace PeachBrackets.Html.Dom
             _tableBox.TableSetup = _setup;
         }
 
+        /// <summary>Works out the width of every column, or takes over what an earlier pass over the table settled.</summary>
+        private async ValueTask SettleColumnWidths(Canvas g)
+        {
+            var takenOver = TakesOverTheColumnWidths();
+            await MeasureLeastCaptionWidth(g);
+
+            if (takenOver)
+            {
+                // The cells are the ones they were settled for.
+            }
+            else if (_isFixedLayout)
+            {
+                CalculateFixedColumnWidths();
+            }
+            else
+            {
+                if (_isVertical) await MeasureVerticalCells(g);
+                var availCellSpace = CalculateColumnWidths();
+                _columnWidthDeclared = Array.ConvertAll(_columnWidths!, width => !double.IsNaN(width));
+
+                DetermineMissingColumnWidths(availCellSpace);
+
+                // Check for minimum sizes (increment widths if necessary)
+                EnforceMaximumSize();
+
+                // While table width is larger than it should, and width is reducible
+                EnforceMinimumSize();
+            }
+
+            if (!takenOver)
+            {
+                EnforceMinimumTableWidth();
+
+                // A collapsed <col>/<colgroup> (CSS 2.1 §17.6.1) must not compete for space with the
+                // rest of the table, so this runs last - after every other step that could size a
+                // column up from its content has already run - and nothing after it may spread width
+                // back into a column this zeroes.
+                CollapseColumnWidths();
+
+                if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!], _columnWidthDeclared);
+            }
+        }
+
+        private bool MayStandBesideFloats =>
+            !_continuesAPreviousPass && !_isVertical && _tableBox.HtmlContainer is { HasFloatedBoxes: true }
+            && !_tableBox.IsFloated && !_tableBox.IsOutOfFlow && _tableBox.ContainingBlock is not null;
+
+        /// <summary>
+        /// Gives a table without a width the room beside the floats to share between its columns, at the first place from its top edge on where
+        /// <paramref name="needed"/> fits (CSS 2.1 sections 9.5 and 17.5.2). The table goes to that place; <see cref="PlaceBesideFloats"/> settles where it
+        /// stands in it.
+        /// </summary>
+        private void TakeRoomBesideFloats(double needed)
+        {
+            if (!MayStandBesideFloats) return;
+
+            var (relativeX, relativeY) = (_tableBox.RelativeOffsetX, _tableBox.RelativeOffsetY);
+            _tableBox.RelativeOffsetX = _tableBox.RelativeOffsetY = 0;
+            _tableBox.RoomBesideFloats = null;
+
+            if (!CssValueParser.IsValidLength(_tableBox.Width)
+                && CssLayoutEngine.FindRoomBesideFloats(_tableBox, _tableBox.Location.Y - relativeY, needed) is { } room)
+            {
+                _tableBox.RoomBesideFloats = (0, Math.Max(0, room.Right - room.Left));
+                _tableBox.Location = _tableBox.Location with { Y = room.Top + relativeY };
+            }
+
+            _tableBox.RelativeOffsetX = relativeX;
+            _tableBox.RelativeOffsetY = relativeY;
+        }
+
         /// <summary>
         /// A table in normal flow establishes a block formatting context, so its border box must not overlap the margin box of a float in the same
         /// context (CSS 2.1 §9.5): it is moved clear of a float on its left when it still fits beside it, and below the floats when it does not fit
-        /// beside them, a float on either side. Its width is not narrowed to the room beside the floats.
+        /// beside them, a float on either side.
         /// </summary>
         private void PlaceBesideFloats()
         {
-            if (_continuesAPreviousPass || _isVertical || _tableBox.IsFloated || _tableBox.IsOutOfFlow || _tableBox.ContainingBlock is not { } block) return;
+            if (!MayStandBesideFloats) return;
 
             var width = GetWidthSum();
+            var (relativeX, relativeY) = (_tableBox.RelativeOffsetX, _tableBox.RelativeOffsetY);
 
-            // Each step down clears at least one more float, so the walk ends; the bound is only a guard.
-            for (var step = 0; step < 100; step++)
+            // Asked where the table stands in the flow, before its relative offset.
+            _tableBox.RelativeOffsetX = _tableBox.RelativeOffsetY = 0;
+
+            if (CssLayoutEngine.FindRoomBesideFloats(_tableBox, _tableBox.Location.Y - relativeY, width) is { } room)
             {
-                var top = _tableBox.Location.Y;
-                var beside = CssLayoutEngine.ExtentBesideFloatsWithBottom(_tableBox, top, block.ClientLeft, block.ClientRight);
-                if (beside.FloatsBottom is null) return;
+                var left = CssLayoutEngine.PlaceInRoom(_tableBox, room.Left, room.Right, width);
 
-                // The margins reach over the floats: only the border box stays clear of them.
-                var isLeftAuto = _tableBox.MarginLeft.Value.IsKeyword;
-                var isRightAuto = _tableBox.MarginRight.Value.IsKeyword;
-                var left = Math.Max(beside.Left, block.ClientLeft + (isLeftAuto ? 0 : _tableBox.ActualMarginLeft));
-                var right = Math.Min(beside.Right, block.ClientRight - (isRightAuto ? 0 : _tableBox.ActualMarginRight));
-
-                if (left + width <= right + 0.5)
-                {
-                    if (isLeftAuto) left += (right - left - width) * (isRightAuto ? 0.5 : 1);
-                    else if (block.Direction.Value == DirectionMode.Rtl) left = right - width;
-
-                    _tableBox.Location = _tableBox.Location with { X = left };
-                    return;
-                }
-
-                // It does not fit beside the floats: below the lowest of them it has the whole width (CSS 2.1 §9.5).
-                if (beside.FloatsBottom is not { } bottom || bottom <= top + 0.5) return;
-
-                _tableBox.Location = _tableBox.Location with { Y = bottom };
+                _tableBox.Location = new PaintPoint(left + relativeX, room.Top + relativeY);
+                _tableBox.RoomBesideFloats = (left - _tableBox.ContainingBlock.ClientLeft, _tableBox.RoomBesideFloats?.Width ?? room.Right - room.Left);
             }
+
+            _tableBox.RelativeOffsetX = relativeX;
+            _tableBox.RelativeOffsetY = relativeY;
         }
 
         /// <summary>
@@ -3515,7 +3544,7 @@ namespace PeachBrackets.Html.Dom
 
             var curCol = 0;
             var widthSum = GetWidthSumExcludingCollapsedColumnWidths();
-            while (widthSum > GetAvailableTableWidth() && CanReduceWidth())
+            while (widthSum > GetAvailableTableWidth() + 0.01 && CanReduceWidth())
             {
                 while (!CanReduceWidth(curCol))
                 {
@@ -8782,7 +8811,17 @@ namespace PeachBrackets.Html.Dom
                     ? CssBox.AbsoluteContainingBlockWidth(DomUtils.GetNearestPositionedAncestor(_tableBox))
                     : CssLayoutEngine.PageAwareWidthBasis(_tableBox.ContainingBlock, _tableBox.ClientTop);
 
-            if (!CssValueParser.IsValidLength(inlineSizeCss)) return containingBlockInlineSize;
+            if (!CssValueParser.IsValidLength(inlineSizeCss))
+            {
+                if (!_isVertical && _tableBox.IsAbsolutelyPositioned) return CssLayoutEngine.AvailableWidthOfPositionedTable(_tableBox);
+
+                // What its margins leave of the containing block; an automatic one takes nothing (CSS 2.1 sections 10.3.3 and 17.5.2).
+                return _tableBox.RoomBesideFloats?.Width
+                    ?? (_isVertical
+                        ? containingBlockInlineSize
+                        : containingBlockInlineSize - (_tableBox.MarginLeft.Value.IsKeyword ? 0 : _tableBox.ActualMarginLeft)
+                            - (_tableBox.MarginRight.Value.IsKeyword ? 0 : _tableBox.ActualMarginRight));
+            }
 
             _widthSpecified = true;
 

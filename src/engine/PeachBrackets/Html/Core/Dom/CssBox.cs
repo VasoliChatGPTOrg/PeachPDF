@@ -3250,6 +3250,23 @@ namespace PeachBrackets.Html.Dom
         internal (double Left, double Width)? ColumnsBesideFloats { get => _rare is null ? default((double Left, double Width)?) : _rare.ColumnsBesideFloats; set { if (_rare is null) { if (EqualityComparer<(double Left, double Width)?>.Default.Equals(value, default((double Left, double Width)?))) return; _rare = new BoxRareState(); } _rare.ColumnsBesideFloats = value; } }
 
         /// <summary>
+        /// For a block that keeps clear of the floats beside it (<see cref="FindRoomBesideFloats"/>): how far its border box is from the content edge of its
+        /// containing block, and the width it may take; null when no float is beside it. Kept for the pages and columns it continues in.
+        /// </summary>
+        internal (double Left, double Width)? RoomBesideFloats { get => _rare is null ? default((double Left, double Width)?) : _rare.RoomBesideFloats; set { if (_rare is null) { if (EqualityComparer<(double Left, double Width)?>.Default.Equals(value, default((double Left, double Width)?))) return; _rare = new BoxRareState(); } _rare.RoomBesideFloats = value; } }
+
+        /// <summary>The height a block beside floats was laid out with when it came to lie on one that begins lower (<see cref="CssLayoutEngine.LiesOnALowerFloat"/>), or 0.</summary>
+        internal double HeightBesideFloats
+        {
+            get => _rare?.HeightBesideFloats ?? 0;
+            set
+            {
+                if (_rare is null && value == 0) return;
+                (_rare ??= new BoxRareState()).HeightBesideFloats = value;
+            }
+        }
+
+        /// <summary>
         /// For a block in the chain a multi-column container resumes its current column in (the container itself and the blocks nested in it
         /// that continue from the column before), the child that column starts at; null otherwise. A float of an earlier column has a
         /// <c>Y</c> measured from that column's own top, so what a later column's <c>clear</c> looks at begins here.
@@ -4435,6 +4452,8 @@ namespace PeachBrackets.Html.Dom
 #endif
 
             var resume = await child.BeginBlockPass(g);
+            if (resume is null) child.HeightBesideFloats = 0;
+            var placements = 0;
 
             // Bounded by _earlyBreakTaken: the epilogue may conclude, once, that this box has to start
             // somewhere else, and the only honest way to act on that is to lay it out again there.
@@ -4454,7 +4473,29 @@ namespace PeachBrackets.Html.Dom
                     }
                 }
 
-                if (await child.LayoutPassContents(g, resume, placed) is not { } retryTop) return;
+                if (await child.LayoutPassContents(g, resume, placed) is not { } retryTop)
+                {
+                    // Beside a float at its top edge, the block turned out tall enough to reach a lower one: it is placed again, now with that height. Its
+                    // height can grow in a narrower place, but each round needs a taller one.
+                    if (resume is null && placed && framePlacesChild && child.PlacesItselfAsBlockBox
+                        && child.RequestedBreakBeforeTop is null
+                        && child.KeepsClearOfFloats && placements++ < MaximumPlacementsBesideFloats
+                        && CssLayoutEngine.LiesOnALowerFloat(child))
+                    {
+                        child.PendingBreakToken = null;
+                        PassRewind.RollBackTo(null, child.Boxes);
+                        continue;
+                    }
+
+                    // A float that had no room on its page begins the next one, below the content it is written in.
+                    if (child.IsFloated && child.EffectiveFloatSide is Floating.Left or Floating.Right
+                        && child.StaticTop - child.ActualMarginTop > (PreviousInFlowSibling(child)?.StaticBottom ?? ClientTop) + 0.01)
+                    {
+                        child.HtmlContainer?.NoteFloatPushedDown(child, isPushedDown: true);
+                    }
+
+                    return;
+                }
 
                 // The same one-shot channel a break-before uses, for the same reason: the target has
                 // already been worked out and must not be re-derived here.
@@ -7582,6 +7623,8 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private double ResolveBlockInlineStart(double contentLeft, double blockTop)
         {
+            if (RoomBesideFloats is { } room) return ContainingBlock.ClientLeft + room.Left;
+
             if (ParentBox is not null
                 && ContainingBlock is { Direction.Value: DirectionMode.Rtl }
                 && ContainingBlock.WritingMode.Value is Css.WritingMode.HorizontalTb
@@ -7644,6 +7687,7 @@ namespace PeachBrackets.Html.Dom
 
             var measuredAt = offset.Top;
 
+            child.RoomBesideFloats = null;
             await child.ResolveOwnInlineSize(g, measuredAt);
             CommitBlockChildOffset(child, offset);
 
@@ -7685,11 +7729,18 @@ namespace PeachBrackets.Html.Dom
                 CommitBlockChildOffset(child, offset);
             }
 
+            if (offset.PositionedInBlockFlow && await child.FindRoomBesideFloats(g) is { } besideFloats)
+            {
+                offset = offset with { Top = besideFloats };
+                await child.ResolveOwnInlineSize(g, besideFloats);
+                CommitBlockChildOffset(child, offset);
+            }
+
             // Clearance can carry a box past a float that ran as its own fragmentainer passes, into a later
             // fragmentainer than the one this pass is filling. Laying it out here would break its first line
             // with an inline token, and resuming that puts the line at the top of the band instead of at the
             // clearance, so the break falls before the box instead, at the clearance (css-break-3 �4.4).
-            if (child.Clear.Value is not ClearMode.None
+            if ((child.Clear.Value is not ClearMode.None || child.RoomBesideFloats is not null)
                 && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false } context } container
                 && container.SlotStartingAt(child.Location.Y) > context.SlotIndex
                 && Fragmentation.EarlyBreak.HoldsAFragmentedFloatBefore(this, Boxes.IndexOf(child)))
@@ -7742,13 +7793,14 @@ namespace PeachBrackets.Html.Dom
             // an ordinary horizontal-tb cell - see CssLayoutEngine.ApplyHeight's own remarks on that) rather
             // than the table-engine-controlled column axis, so it has to resolve normally here exactly the
             // way height already does for every table cell regardless of writing-mode. The table box itself
-            // (and flex/grid) always skip this in every writing mode - each of those already resolves its
-            // own inline size entirely internally, unlike a cell whose own natural width/height genuinely
-            // depends on writing-mode.
+            // always skips this in every writing mode - it resolves its own inline size entirely internally, unlike
+            // a cell whose own natural width/height genuinely depends on writing-mode. A flex or grid container settles
+            // its width again when it is laid out, but where it is placed (an automatic margin, a `rtl` parent) depends on it.
             var isVerticalTableCell = DerivedStyle.ActualDisplay == Keywords.TableCell
                 && WritingMode.Value.IsVertical();
 
-            if (isVerticalTableCell || (DerivedStyle.ActualDisplay != Keywords.TableCell && DerivedStyle.ActualDisplay != Keywords.Table && DerivedStyle.ActualDisplay != Keywords.Flex && DerivedStyle.ActualDisplay != Keywords.InlineFlex && DerivedStyle.ActualDisplay != Keywords.Grid && DerivedStyle.ActualDisplay != Keywords.InlineGrid))
+            if (isVerticalTableCell || (DerivedStyle.ActualDisplay != Keywords.TableCell && DerivedStyle.ActualDisplay != Keywords.Table && DerivedStyle.ActualDisplay != Keywords.InlineFlex && DerivedStyle.ActualDisplay != Keywords.InlineGrid
+                && !(DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid && ContainingBlock.WritingMode.Value.IsVertical())))
             {
                 // Captured before GetBoxWidth resolves the width below - see _measureResolvedAgainst's own
                 // remarks for why this specific moment (not a later one) is the one that matters.
@@ -8782,6 +8834,8 @@ namespace PeachBrackets.Html.Dom
         internal double FlowLeftEdgeIn(CssBox reader) => FlowLeftEdge + FrameDeltaFor(reader).X;
         internal double FlowRightEdgeIn(CssBox reader) => FlowRightEdge + FrameDeltaFor(reader).X;
         internal double FlowTopEdgeIn(CssBox reader) => FlowTopEdge + FrameDeltaFor(reader).Y;
+        internal double FlowOuterTopEdgeIn(CssBox reader) => FlowOuterTopEdge + FrameDeltaFor(reader).Y;
+
         internal double FlowOuterBottomEdgeIn(CssBox reader) => FlowOuterBottomEdge + FrameDeltaFor(reader).Y;
 
 
@@ -12392,6 +12446,9 @@ namespace PeachBrackets.Html.Dom
             // A multi-column container is a formatting context root too (css-multicol-1 §2), and its height covers its
             // floats (CSS 2.1 §10.6.7), so a container holding only a float is not empty: what follows it goes below.
             if (EstablishesMultiColumnContext || DerivedStyle.IsFlowRoot) return false;
+            // Nor do margins collapse through a flex or grid container or a table (css-flexbox-1 section 3, css-grid-1 section 5.1, CSS 2.1 section 17.4),
+            // and the tracks a grid states make it as high as they are without any child.
+            if (DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid or Keywords.Table) return false;
 
             // Layout and paint containment make a box a formatting context root (css-contain-2 §3.2, §3.4), whose margins do not collapse through it; and a box
             // that size containment gives a height of its own (contain-intrinsic-height) is not empty.

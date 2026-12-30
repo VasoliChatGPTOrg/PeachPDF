@@ -146,6 +146,60 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("<div style='float:right;margin:4pt;height:25pt;width:120pt'></div><table id=a style='width:100pt;height:9pt;margin:2pt 9pt 2pt auto'><tr><td></table><div id=z style='height:5pt'></div>", "a 152 22 100 9; z 20 33 360 5")]
         public Task TablesBesideFloats(string body, string boxes) => AssertBoxesAsync(body, boxes);
 
+        /// <summary>A block in normal flow that is a formatting context of its own keeps its border box out of the floats beside it (CSS 2.1 section 9.5): it is narrowed to the room they leave when its width is automatic, and goes below them when it does not fit. It lay under them.</summary>
+        [Theory]
+        // A block with overflow is narrowed to the room.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='overflow:hidden'><div id=b style='height:9pt'></div></div><div id=c style='height:5pt'></div></div>", "a 80 20 140 9; b 80 20 140 9; c 20 29 200 5")]
+        // Its margins reach over the float, and on the other side they count.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='overflow:hidden;height:9pt;margin:3pt 7pt 3pt 70pt'></div><div id=b style='overflow:hidden;height:9pt;margin:3pt 7pt'></div></div>", "a 90 23 123 9; b 80 35 133 9")]
+        // With a stated width beside the float or below it.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='overflow:hidden;width:140pt;height:9pt'></div><div id=b style='overflow:hidden;width:141pt;height:9pt'></div></div>", "a 80 20 140 9; b 20 60 141 9")]
+        // Between two floats, below the shorter one when it needs more room.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div style='float:right;width:80pt;height:20pt'></div><div id=a style='overflow:hidden;height:9pt'></div><div id=b style='overflow:hidden;min-width:100pt;height:9pt'></div></div>", "a 80 20 60 9; b 80 40 140 9")]
+        // With a limited width, centred and at the end of the room.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='overflow:hidden;max-width:100pt;height:9pt'></div><div id=b style='overflow:hidden;width:100pt;height:9pt;margin:0 auto'></div><div id=c style='overflow:hidden;width:100pt;height:9pt;margin-left:auto'></div></div>", "a 80 20 100 9; b 100 29 100 9; c 120 38 100 9")]
+        // In right-to-left text.
+        [InlineData("<div dir=rtl style='width:200pt'><div style='float:right;width:60pt;height:40pt'></div><div id=a style='overflow:hidden;height:9pt'></div><div id=b style='overflow:hidden;width:100pt;height:9pt'></div></div>", "a 20 20 140 9; b 60 29 100 9")]
+        // Flex and grid containers, a flow root and a fieldset.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:90pt'></div><div id=a style='display:flex;height:9pt'><div id=b style='flex:1'></div></div><div id=c style='display:grid;height:9pt;grid-template-columns:1fr 1fr'><div id=d></div><div id=e></div></div><div id=f style='display:flow-root;height:9pt'></div><fieldset id=g style='margin:0;padding:0;border:0;height:9pt'></fieldset></div>", "a 80 20 140 9; b 80 20 140 9; c 80 29 140 9; d 80 29 70 9; e 150 29 70 9; f 80 38 140 9; g 80 47 140 9")]
+        // A horizontal rule.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><hr id=a style='margin:6pt 0;border:0;height:3pt'></div>", "a 80 26 140 3")]
+        // Moved by a relative position from where it stands beside the float.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='overflow:hidden;height:9pt;position:relative;left:6pt;top:3pt'><div id=b style='height:4pt'></div></div></div>", "a 86 23 140 9; b 86 23 140 4")]
+        // One tall enough to reach a float that begins lower.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:40pt;height:20pt'></div><div style='float:left;clear:left;width:80pt;height:20pt'></div><div id=a style='overflow:hidden;height:15pt'></div><div id=b style='overflow:hidden;height:15pt'></div></div>", "a 60 20 160 15; b 100 35 120 15")]
+        // A block that is no formatting context goes under the float.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='height:9pt'><div id=b style='overflow:hidden;height:9pt'></div></div></div>", "a 20 20 200 9; b 80 20 140 9")]
+        // One that clears keeps its padding and border.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><div id=a style='clear:both;padding-left:8pt;border-left:3pt solid;height:9pt'></div><div id=b style='height:5pt'></div></div>", "a 20 60 200 9; b 20 69 200 5")]
+        public Task BlocksBesideFloats(string body, string boxes) => AssertBoxesAsync(body, boxes);
+
+        /// <summary>The width a table without a stated one takes at most is the room beside the floats (CSS 2.1 section 9.5), what its margins leave of the containing block, or what is between its offsets (section 10.3.7).</summary>
+        [Theory]
+        // Narrowed to the room beside a float.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><table id=a style='border-spacing:0;line-height:0;font-size:0'><tr><td style='padding:0'><i style='display:inline-block;width:50pt;height:9pt'></i><i style='display:inline-block;width:50pt;height:9pt'></i><i id=b style='display:inline-block;width:50pt;height:9pt'></i></table></div>", "a 80 20 140 18; b 80 29 50 9")]
+        // Below the float when its smallest width does not fit.
+        [InlineData("<div style='width:200pt'><div style='float:left;width:60pt;height:40pt'></div><table id=a style='border-spacing:0'><tr><td style='padding:0'><div id=b style='width:150pt;height:9pt'></div></table></div>", "a 20 60 150 9; b 20 60 150 9")]
+        // Its margins leave it less room.
+        [InlineData("<div style='width:200pt'><table id=a style='border-spacing:0;line-height:0;font-size:0;margin:0 30pt'><tr><td style='padding:0'><i style='display:inline-block;width:60pt;height:9pt'></i><i id=b style='display:inline-block;width:60pt;height:9pt'></i><i id=c style='display:inline-block;width:60pt;height:9pt'></i></table></div>", "a 50 20 140 18; b 110 20 60 9; c 50 29 60 9")]
+        // Between the offsets of an absolute position.
+        [InlineData("<div style='width:200pt;height:60pt;position:relative'><table id=a style='position:absolute;left:20pt;right:30pt;border-spacing:0;line-height:0;font-size:0'><tr><td style='padding:0'><i style='display:inline-block;width:60pt;height:9pt'></i><i id=b style='display:inline-block;width:60pt;height:9pt'></i><i id=c style='display:inline-block;width:60pt;height:9pt'></i></table></div>", "a 40 20 150 18; b 100 20 60 9; c 40 29 60 9")]
+        public Task AutomaticTableWidths(string body, string boxes) => AssertBoxesAsync(body, boxes);
+
+        /// <summary>Where flex and grid containers, and lines in a block with a limited width, stand (CSS 2.1 sections 10.3.3 and 10.4).</summary>
+        [Theory]
+        // Flex and grid containers in right-to-left text.
+        [InlineData("<div dir=rtl style='width:200pt'><div id=a style='display:flex;width:90pt;height:9pt'></div><div id=b style='display:grid;max-width:90pt;height:9pt'></div><div id=c style='display:flex;width:90pt;height:9pt;margin:0 auto 0 0'></div></div>", "a 130 20 90 9; b 130 29 90 9; c 20 38 90 9")]
+        // Pushed by an automatic margin.
+        [InlineData("<div style='width:200pt'><div id=a style='display:flex;width:90pt;height:9pt;margin-left:auto'></div><div id=b style='display:grid;width:90pt;height:9pt;margin:0 auto'></div></div>", "a 130 20 90 9; b 75 29 90 9")]
+        // A vertical grid stands at the start of its horizontal block.
+        [InlineData("<div style='width:200pt'><div id=a style='display:grid;writing-mode:vertical-rl;height:30pt;grid-template-rows:25pt 25pt'></div></div><div dir=rtl style='width:200pt'><div id=b style='display:grid;writing-mode:vertical-rl;height:30pt;grid-template-rows:25pt 25pt'></div></div>", "a 20 20 50 30; b 170 50 50 30")]
+        // An empty grid is as large as its tracks.
+        [InlineData("<div style='width:200pt'><div id=a style='display:grid;grid-template-rows:25pt 25pt'></div><div id=b style='display:inline-grid;grid-template:25pt 25pt/30pt 10pt'></div></div>", "a 20 20 200 50; b 20 70 40 50")]
+        // The small boxes of a block with a limited width wrap in it.
+        [InlineData("<div style='width:200pt'><div id=a style='max-width:70pt;line-height:0;font-size:0'><i id=b style='display:inline-block;width:40pt;height:9pt'></i><i id=c style='display:inline-block;width:40pt;height:9pt'></i></div></div>", "a 20 20 70 18; b 20 20 40 9; c 20 29 40 9")]
+        public Task ContainersInTheirBlock(string body, string boxes) => AssertBoxesAsync(body, boxes);
+
         /// <summary>Floated pictures: their border and padding, limits and margins (CSS 2.1 sections 9.5 and 10.4).</summary>
         [Theory]
         // The border and padding are around the picture.

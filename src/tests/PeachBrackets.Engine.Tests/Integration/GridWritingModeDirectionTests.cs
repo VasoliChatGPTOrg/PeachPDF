@@ -180,15 +180,19 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(g.Location.Y + 50, b["c"].Location.Y, 0.5);
         }
 
+        /// <summary>
+        /// A vertical grid with an automatic width stands where its margins have it in a horizontal containing block (CSS 2.1 section 10.3.3), as any other
+        /// vertical block does: on the left in left-to-right text. Checked in Chromium. It used to be asserted on the right.
+        /// </summary>
         [Fact]
-        public async Task VerticalRl_GridIsPlacedAtTheContainingBlocksBlockStartEdge()
+        public async Task VerticalRl_GridIsPlacedAtTheContainingBlocksInlineStartEdge()
         {
             var b = await LayoutAsync(
                 $"<div id='g' style='display:grid; writing-mode:vertical-rl; height:100pt; grid-template-columns:100pt; grid-template-rows:25pt 25pt; {Reset}'>" +
                 "<div id='a'>a</div><div id='b'>b</div></div>");
 
-            Assert.Equal(595, b["g"].ActualRight, 0.5);
-            Assert.Equal(545, b["g"].Location.X, 0.5);
+            Assert.Equal(0, b["g"].Location.X, 0.5);
+            Assert.Equal(50, b["g"].ActualRight, 0.5);
         }
 
         [Fact]

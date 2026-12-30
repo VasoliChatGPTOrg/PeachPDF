@@ -122,6 +122,8 @@ namespace PeachBrackets.Html.Dom
         internal PageSide _forcedBreakSide;
         internal bool PlacedByForcedBreak;
         internal (double Left, double Width)? ColumnsBesideFloats;
+        internal (double Left, double Width)? RoomBesideFloats;
+        internal double HeightBesideFloats;
         internal CssBox? CurrentColumnFirstChild;
         internal List<CssBox>? CarriedFloatsInThisColumn;
         internal List<CssBox>? FloatsOfTheDiscardedLine;
