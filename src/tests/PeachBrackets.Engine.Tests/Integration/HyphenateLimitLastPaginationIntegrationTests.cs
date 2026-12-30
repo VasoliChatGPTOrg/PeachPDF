@@ -73,16 +73,18 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task Always_SoleWordOnItsLine_DeclinesTheUndoInsteadOfLivelocking()
         {
             const string style = "width:40px;font-size:10px;line-height:20pt;margin:0";
-            var html = $"<!DOCTYPE html><html lang=\"en\"><head></head><body style='margin:0'>" +
-                       $"<p id='p' style='{style};hyphens:auto;hyphenate-limit-last:always'>" +
+            string Html(string declaration) => $"<!DOCTYPE html><html lang=\"en\"><head></head><body style='margin:0'>" +
+                       $"<p id='p' style='{style};hyphens:auto{declaration}'>" +
                        $"{string.Join(' ', Enumerable.Repeat(LongWord, 12))}</p></body></html>";
 
-            var (_, container) = await LayoutHarness.LayoutAsync(html, pageWidth: 400, pageHeight: 20, margin: 0);
+            var (_, unconstrained) = await LayoutHarness.LayoutAsync(Html(""), pageWidth: 400, pageHeight: 20, margin: 0);
+            var (_, container) = await LayoutHarness.LayoutAsync(Html(";hyphenate-limit-last:always"), pageWidth: 400, pageHeight: 20, margin: 0);
 
-            // The unconstrained baseline for this same fixture takes 24 passes (one line per page, 24
-            // lines); a working guard costs nothing extra, while the livelock this pins burned through the
-            // entire fragmentainer-pass budget for a single stuck word.
-            Assert.True(container.FragmentainerPasses <= 30,
+            // The unconstrained baseline takes one pass a line (24 when a word was hyphenated only once,
+            // more since its rest is hyphenated too); a working guard costs nothing extra, while the livelock
+            // this pins burned through the entire fragmentainer-pass budget for a single stuck word.
+            Assert.InRange(unconstrained.FragmentainerPasses, 24, 100);
+            Assert.True(container.FragmentainerPasses <= unconstrained.FragmentainerPasses + 6,
                 $"expected a bounded pass count, got {container.FragmentainerPasses}");
         }
 

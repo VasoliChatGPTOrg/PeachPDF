@@ -63,17 +63,29 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task HyphensAuto_NoCandidateFitsAvailableWidth_WordStaysWhole()
+        public async Task HyphensAuto_NoCandidateFitsTheRestOfTheLine_WordMovesWhole()
         {
             // Regression coverage for TryHyphenateWord's fallback when hyphenation candidates genuinely
-            // exist but every one of them (even the shortest hyphenated prefix, one letter plus a literal
-            // "-") is still wider than the sliver of line space actually available - the word must be
-            // left whole (falling back to ordinary wrapping) rather than forcing an ill-fitting split.
+            // exist but every one of them is still wider than the sliver of line space actually available
+            // behind the word before - the word must move to the next line whole (ordinary wrapping)
+            // rather than forcing an ill-fitting split.
+            var box = await FindWordsBoxAsync(
+                "<html lang=\"en\"><body><p id=\"p\" style=\"width:300px;font:12px sans-serif;hyphens:auto\"><span style=\"display:inline-block;width:298px\"></span>antidisestablishmentarianism</p></body></html>");
+
+            Assert.Equal("antidisestablishmentarianism", Assert.Single(box.Words).Text);
+        }
+
+        [Fact]
+        public async Task HyphensAuto_NoCandidateFitsAWholeLine_WordEndsAtEveryCandidate()
+        {
+            // css-text-3 section 5: every hyphenation opportunity is a place the line may end, so a word that has no better
+            // line to go to overflows by as little as it can. Chromium ends such a line at the first opportunity too; the word stayed whole here before.
             var box = await FindWordsBoxAsync(
                 "<html lang=\"en\"><body><p id=\"p\" style=\"width:2px;hyphens:auto\">antidisestablishmentarianism</p></body></html>");
 
-            Assert.Single(box.Words);
-            Assert.Equal("antidisestablishmentarianism", box.Words[0].Text);
+            Assert.Equal(Hyphenator.FindBreakPoints("antidisestablishmentarianism", "en").Count + 1, box.Words.Count);
+            Assert.Equal("antidisestablishmentarianism", string.Concat(box.Words.Select(word => word.Text!.TrimEnd('-'))));
+            Assert.Equal(box.Words.Count, box.ParentBox!.LineBoxes.Count);
         }
 
         [Fact]

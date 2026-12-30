@@ -530,7 +530,7 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                RestoreOverflowWrapSplits(blockBox);
+                RestoreWordSplits(blockBox);
                 RestoreLineClampMutations(blockBox);
 
                 // The text a block begins with, before a block in it, is in a box made after the styles were resolved.
@@ -1223,7 +1223,7 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         internal static async ValueTask CreateVerticalLineBoxes(Canvas g, CssBox blockBox)
         {
-            RestoreOverflowWrapSplits(blockBox);
+            RestoreWordSplits(blockBox);
             RestoreLineClampMutations(blockBox);
             blockBox.LineBoxes.Clear();
 
@@ -1538,12 +1538,16 @@ namespace PeachBrackets.Html.Dom
                 // rather than CssLineBoxCoordinates's (this method is always a single monolithic pass, so
                 // there is no fragmentainer-resume state to seed that counter from, and hyphenate-limit-last
                 // - defined relative to a fragmentainer break - has nothing to apply to here).
-                if (wordDoesNotFit && !word.SuppressWrapBefore &&
-                    word.HyphenationCandidates is { Count: > 0 } &&
-                    IsWithinHyphenateLimitLines(blockBox, consecutiveHyphenatedColumns) &&
-                    IsWithinHyphenateLimitZone(blockBox, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, effectiveWrapLimit) &&
-                    TryHyphenateWord(g, word.OwnerBox, word, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, out var prefixWord, out var suffixWord))
+                bool HyphenatesWithin(double available)
                 {
+                    if (word.SuppressWrapBefore || word.HyphenationCandidates is not { Count: > 0 } ||
+                        !IsWithinHyphenateLimitLines(blockBox, consecutiveHyphenatedColumns) ||
+                        !IsWithinHyphenateLimitZone(blockBox, available, effectiveWrapLimit) ||
+                        !TryHyphenateWord(g, word.OwnerBox, word, available, inlineOffset <= columnStartInset, out var prefixWord, out var suffixWord))
+                    {
+                        return false;
+                    }
+
                     // Splices into both the owning box's own word list (the real source of truth
                     // TryRestoreHyphenationSplit later reads) and this method's own locally-flattened list,
                     // at this word's current position in each.
@@ -1566,9 +1570,12 @@ namespace PeachBrackets.Html.Dom
                     wordBlock = naturalHeight;
                     (openSpacing, closeSpacing) = InlineSpacingAt(i);
 
-                    wordDoesNotFit = false;
                     currentColumnHyphenated = true;
+                    return true;
                 }
+
+                if (wordDoesNotFit && HyphenatesWithin(effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing))
+                    wordDoesNotFit = false;
 
                 if (wordDoesNotFit && (inlineOffset <= columnStartInset || !hasOrdinaryWrapBefore) &&
                     TryOverflowWrapWord(g, word, effectiveWrapLimit - inlineOffset - spaceBefore - openSpacing, out var overflowPrefix,
@@ -1630,6 +1637,10 @@ namespace PeachBrackets.Html.Dom
                         || (!word.SuppressWrapBefore && wrapsWholeNoWrapRun));
                 if (startedNewLine)
                     await StartNewLine();
+
+                // The rest of a hyphenated word may be longer than the next column too.
+                if (startedNewLine && naturalWidth > effectiveWrapLimit - columnStartInset - openSpacing + LineFitTolerance)
+                    HyphenatesWithin(effectiveWrapLimit - columnStartInset - openSpacing);
 
                 if (startedNewLine && naturalWidth > effectiveWrapLimit - columnStartInset - openSpacing &&
                     TryOverflowWrapWord(g, word, effectiveWrapLimit - columnStartInset - openSpacing, out overflowPrefix,
@@ -6169,9 +6180,9 @@ namespace PeachBrackets.Html.Dom
         /// How wide what has to stay on one line is, starting at <paramref name="word"/>: its own width, or for the word of a
         /// <c>white-space: nowrap</c> run that is not wrapped away from the rest, the run from it to its end.
         /// </summary>
-        private static double WidthThatCannotBeBrokenFrom(CssBox box, int wordIndex, CssRect word)
+        private static double WidthThatCannotBeBrokenFrom(Canvas g, CssBox box, int wordIndex, CssRect word)
         {
-            if (box.WhiteSpacePermitsWrapping) return word.Width;
+            if (box.WhiteSpacePermitsWrapping) return word is CssRectWord text ? MeasureHyphenatedParts(g, text).First : word.Width;
 
             var width = 0d;
 
@@ -8426,7 +8437,7 @@ namespace PeachBrackets.Html.Dom
                             && (b.WhiteSpacePermitsWrapping || shiftsWordsThatCannotWrap)
                             && IsAtLineStart(coordinates))
                         {
-                            ShiftEmptyLineBelowCrowdingFloats(blockBox, box, coordinates, WidthThatCannotBeBrokenFrom(b, wordIndex, word), word.Height,
+                            ShiftEmptyLineBelowCrowdingFloats(blockBox, box, coordinates, WidthThatCannotBeBrokenFrom(g, b, wordIndex, word), word.Height,
                                 rightSpacing, clonedTrailing, isRtl, GrowLineAfter(word));
 
                             // The run was to move to a new line because the cursor had been pushed past a float; the line is empty, so a new one
@@ -8509,7 +8520,7 @@ namespace PeachBrackets.Html.Dom
                             word.HyphenationCandidates is { Count: > 0 } &&
                             IsWithinHyphenateLimitLines(blockBox, coordinates.ConsecutiveHyphenatedLines) &&
                             IsWithinHyphenateLimitZone(blockBox, availableWidth, actualLimitRight - lineStartX) &&
-                            TryHyphenateWord(g, b, word, availableWidth, out var prefixWord, out var suffixWord))
+                            TryHyphenateWord(g, b, word, availableWidth, IsAtLineStart(coordinates), out var prefixWord, out var suffixWord))
                         {
                             b.Words[wordIndex] = prefixWord!;
                             b.Words.Insert(wordIndex + 1, suffixWord!);
@@ -8632,7 +8643,7 @@ namespace PeachBrackets.Html.Dom
                                 // than the line; the word goes below it, as it would have had it been about to open the line.
                                 if (blockBoxPermitsWrap && !word.IsLineBreak && (b.WhiteSpacePermitsWrapping || shiftsWordsThatCannotWrap))
                                 {
-                                    ShiftEmptyLineBelowCrowdingFloats(blockBox, box, coordinates, WidthThatCannotBeBrokenFrom(b, wordIndex, word), word.Height,
+                                    ShiftEmptyLineBelowCrowdingFloats(blockBox, box, coordinates, WidthThatCannotBeBrokenFrom(g, b, wordIndex, word), word.Height,
                                         rightSpacing, clonedTrailing, isRtl, GrowLineAfter(word));
                                 }
                             }
@@ -8741,6 +8752,19 @@ namespace PeachBrackets.Html.Dom
 
                             var emergencyAvailable = emergencyLimitRight - coordinates.CurrentX
                                                      - rightSpacing - clonedTrailing;
+                            // The rest of a hyphenated word, or a word none of whose parts had room on the line before, may be longer than this whole line.
+                            if (!word.SuppressWrapBefore && word.Width > emergencyAvailable + LineFitTolerance &&
+                                word.HyphenationCandidates is { Count: > 0 } &&
+                                IsWithinHyphenateLimitLines(blockBox, coordinates.ConsecutiveHyphenatedLines) &&
+                                IsWithinHyphenateLimitZone(blockBox, emergencyAvailable, emergencyLimitRight - coordinates.Line.ContentLeft) &&
+                                TryHyphenateWord(g, b, word, emergencyAvailable, true, out var linePrefix, out var lineSuffix))
+                            {
+                                b.Words[wordIndex] = linePrefix!;
+                                b.Words.Insert(wordIndex + 1, lineSuffix!);
+                                word = linePrefix!;
+                                coordinates.CurrentLineHyphenated = true;
+                            }
+
                             if (word.Width > emergencyAvailable &&
                                 TryOverflowWrapWord(g, word, emergencyAvailable, out overflowPrefix,
                                     out overflowSuffix))
@@ -9328,7 +9352,7 @@ namespace PeachBrackets.Html.Dom
         {
             var limit = blockBox.HyphenateLimitLast.Value;
 
-            if (discardedLine.Words is not [CssRectWord { HyphenationPrefix: { } prefix }, ..])
+            if (discardedLine.Words is not [CssRectWord { HyphenationPrefix: { } prefix } opening, ..])
                 return stopped;
 
             if (prefix is not { PreSplitWord: { } original, HyphenationSuffix: { } suffix })
@@ -9379,6 +9403,10 @@ namespace PeachBrackets.Html.Dom
 
             if (!keptLine.Words.Remove(prefix)) return stopped;
 
+            // The rest of the word was split again on the line that is discarded: that split goes first.
+            if (opening is { PreSplitWord: { } rest, HyphenationSuffix: { } secondSuffix })
+                TryRestoreHyphenationSplit(opening, rest, secondSuffix);
+
             if (!TryRestoreHyphenationSplit(prefix, original, suffix))
             {
                 // Should not happen (the prefix that just came off keptLine has to still be in its own
@@ -9402,17 +9430,25 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Restores every emergency <c>overflow-wrap</c> split before a fresh, non-resumed layout. A split
+        /// Restores every emergency <c>overflow-wrap</c> split and every hyphenation split before a fresh, non-resumed layout. A split
         /// is chosen against one line's available measure; carrying it into a later full reflow would turn
-        /// that emergency point into an unconditional ordinary wrap opportunity.
+        /// that emergency point into an unconditional ordinary wrap opportunity, and a hyphen would stand in the middle of a line.
         /// </summary>
-        private static void RestoreOverflowWrapSplits(CssBox box)
+        private static void RestoreWordSplits(CssBox box)
         {
             // A suffix may itself have been split later. Restore from right to left so the deepest
             // prefix/suffix pair is merged before its parent pair; the insertion adjacency checked by
             // TryRestoreOverflowWrapSplit is consequently re-established at every level.
             for (var i = box.Words.Count - 1; i >= 0; i--)
             {
+                if (box.Words[i] is CssRectWord { PreSplitWord: { } whole, HyphenationSuffix: { } rest } hyphenated
+                    && i + 1 < box.Words.Count && ReferenceEquals(box.Words[i + 1], rest))
+                {
+                    TryRestoreHyphenationSplit(hyphenated, whole, rest);
+                    whole.AwaitsTheNextFragmentainer = false;
+                    continue;
+                }
+
                 if (box.Words[i] is not CssRectWord
                     {
                         PreOverflowWrapWord: { } original,
@@ -9424,7 +9460,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             foreach (var child in box.Boxes)
-                RestoreOverflowWrapSplits(child);
+                RestoreWordSplits(child);
         }
 
         /// <summary>
@@ -9853,6 +9889,47 @@ namespace PeachBrackets.Html.Dom
             return width;
         }
 
+        /// <summary>
+        /// The width of the first and of the widest part <paramref name="word"/> can be hyphenated into, each with its hyphen: both the word's own width where it cannot be.
+        /// Every hyphenation point is a place a line may end (css-text-3 section 5.3), so the narrowest a box can be is the widest part.
+        /// </summary>
+        internal static (double First, double Widest) MeasureHyphenatedParts(Canvas g, CssRectWord word)
+        {
+            var text = word.Text;
+            if (string.IsNullOrEmpty(text) || word.HyphenationCandidates is not { Count: > 0 } candidates || word.SuppressWrapBefore || !word.OwnerBox.WhiteSpacePermitsWrapping)
+                return (word.Width, word.Width);
+
+            HyphenateLimitCharsGrammar.TryParse(word.OwnerBox.HyphenateLimitChars, out var wordMin, out var beforeMin, out var afterMin);
+            if (word.HyphenationPrefix is not null) wordMin = beforeMin = null;
+            if (text.Length < (wordMin ?? 0)) return (word.Width, word.Width);
+
+            var hyphen = ResolveHyphenateCharacter(word.OwnerBox);
+            double first = 0, widest = 0;
+            var start = 0;
+
+            foreach (var candidate in candidates)
+            {
+                if (candidate <= start || candidate >= text.Length || candidate < (beforeMin ?? 0) || text.Length - candidate < (afterMin ?? 0)) continue;
+
+                var part = MeasurePart(text[start..candidate] + hyphen);
+                if (start == 0) first = part;
+                widest = Math.Max(widest, part);
+                start = candidate;
+            }
+
+            if (start == 0) return (word.Width, word.Width);
+
+            return (first, Math.Max(widest, MeasurePart(text[start..])));
+
+            double MeasurePart(string part) => MeasureOverflowWrapWord(g, new CssRectWord(word.OwnerBox, part, false, false)
+            {
+                BidiLevel = word.BidiLevel,
+                FirstLineStyle = word.FirstLineStyle,
+                FontSizeScale = word.FontSizeScale,
+                ScaledFontKind = word.ScaledFontKind
+            });
+        }
+
         /// <summary>Measures <c>overflow-wrap:anywhere</c>'s min-content contribution for one word.</summary>
         internal static double MeasureOverflowWrapMinWidth(Canvas g, CssRectWord word)
         {
@@ -9909,7 +9986,14 @@ namespace PeachBrackets.Html.Dom
         /// null) if no candidate fits, in which case the caller falls back to wrapping the whole word as
         /// before.
         /// </summary>
-        private static bool TryHyphenateWord(Canvas g, CssBox b, CssRect word, double availableWidth, out CssRectWord? prefix, out CssRectWord? suffix)
+        /// <param name="g">Measures the parts.</param>
+        /// <param name="b">The box the word is in.</param>
+        /// <param name="word">The word that does not fit.</param>
+        /// <param name="availableWidth">The room on the line.</param>
+        /// <param name="opensLine">Nothing is on the line before the word, so there is no better place for it: where no part fits, the word ends at its first hyphenation point.</param>
+        /// <param name="prefix">The part that stays, with its hyphen.</param>
+        /// <param name="suffix">The part for the next line.</param>
+        private static bool TryHyphenateWord(Canvas g, CssBox b, CssRect word, double availableWidth, bool opensLine, out CssRectWord? prefix, out CssRectWord? suffix)
         {
             prefix = null;
             suffix = null;
@@ -9924,17 +10008,26 @@ namespace PeachBrackets.Html.Dom
             // "no constraint", the same safe default as an explicit "auto" - so there is no distinct
             // failure behavior to branch on.
             HyphenateLimitCharsGrammar.TryParse(b.HyphenateLimitChars, out var wordMin, out var beforeMin, out var afterMin);
+
+            // The rest of a word that has a hyphen already is not a word of its own: the whole one was long enough, and what is on the line before counts as before.
+            if ((word as CssRectWord)?.HyphenationPrefix is not null) wordMin = beforeMin = null;
+
             if (wordMin.HasValue && text.Length < wordMin.Value)
                 return false;
 
             var hyphenCharacter = ResolveHyphenateCharacter(b);
+            var first = 0;
+            while (first < candidates.Count && !MayBreakAt(candidates[first])) first++;
 
-            for (var i = candidates.Count - 1; i >= 0; i--)
+            bool MayBreakAt(int breakAt) =>
+                breakAt > 0 && breakAt < text.Length
+                && (!beforeMin.HasValue || breakAt >= beforeMin.Value)
+                && (!afterMin.HasValue || text.Length - breakAt >= afterMin.Value);
+
+            for (var i = candidates.Count - 1; i >= first; i--)
             {
                 var breakAt = candidates[i];
-                if (breakAt <= 0 || breakAt >= text.Length) continue;
-                if (beforeMin.HasValue && breakAt < beforeMin.Value) continue;
-                if (afterMin.HasValue && text.Length - breakAt < afterMin.Value) continue;
+                if (!MayBreakAt(breakAt)) continue;
 
                 // Both parts are drawn as the word was: on the first line in the style of a ::first-line rule, at the size of its small capitals. The
                 // second part goes to the next line, where the words of the first line that did not stay on it are given back their own style.
@@ -9948,7 +10041,7 @@ namespace PeachBrackets.Html.Dom
                     FontSizeScale = word.FontSizeScale,
                     ScaledFontKind = word.ScaledFontKind
                 };
-                if (MeasureOverflowWrapWord(g, prefix) > availableWidth) continue;
+                if (MeasureOverflowWrapWord(g, prefix) > availableWidth && !(opensLine && i == first)) continue;
 
                 suffix = new CssRectWord(b, text[breakAt..], false, word.HasSpaceAfter)
                 {
@@ -9958,7 +10051,9 @@ namespace PeachBrackets.Html.Dom
                     ScaledFontKind = word.ScaledFontKind,
                     // The split itself is the break opportunity: re-running UAX #14 over prefix+suffix only allows
                     // it when the hyphenate-character happens to be a break class (HY), not for "→" or "".
-                    UnicodeBreakBefore = true
+                    UnicodeBreakBefore = true,
+                    // The rest may be longer than the next line too.
+                    HyphenationCandidates = i + 1 < candidates.Count ? [.. candidates.Skip(i + 1).Select(candidate => candidate - breakAt)] : null
                 };
                 if (word is CssRectWord { BeforeFirstLineCaps: not null })
                 {
@@ -9971,6 +10066,7 @@ namespace PeachBrackets.Html.Dom
                 // into the resumed pass unchanged - see CssRectWord.HyphenationSuffix.
                 prefix.PreSplitWord = word;
                 prefix.HyphenationSuffix = suffix;
+                prefix.HyphenationPrefix = (word as CssRectWord)?.HyphenationPrefix;
                 suffix.HyphenationPrefix = prefix;
 
                 return true;
@@ -10100,7 +10196,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Undoes every mutation <see cref="TryApplyLineClamp"/> made to <paramref name="box"/>'s (and its
         /// popped words' owners') <see cref="CssBox.Words"/> lists, before a fresh (non-resumed) layout
-        /// pass lays <paramref name="box"/> out again. Mirrors <see cref="RestoreOverflowWrapSplits"/> for
+        /// pass lays <paramref name="box"/> out again. Mirrors <see cref="RestoreWordSplits"/> for
         /// the same reason: <see cref="CssBox.Words"/> is mutated in place and never rebuilt from scratch
         /// between passes, so a clamp decision made on an earlier pass would otherwise compound (a second
         /// pass sees an already-shortened word list and appends a second ellipsis, a third sees that

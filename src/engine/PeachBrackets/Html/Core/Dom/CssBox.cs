@@ -1645,10 +1645,10 @@ namespace PeachBrackets.Html.Dom
         /// together with the owner box and the exact index it occupied there. A layout pass mutates
         /// <see cref="Words"/> in place - unlike <see cref="LineBoxes"/>, it is never cleared and rebuilt
         /// from scratch - so a fresh (non-resumed) pass over the same box tree must undo this first, the
-        /// same way <see cref="CssLayoutEngine.RestoreOverflowWrapSplits"/> undoes an emergency
+        /// same way <see cref="CssLayoutEngine.RestoreWordSplits"/> undoes an emergency
         /// <c>overflow-wrap</c> split before that same pass. Restored (and cleared) by
         /// <see cref="CssLayoutEngine.RestoreLineClampMutations"/>, called wherever
-        /// <see cref="CssLayoutEngine.RestoreOverflowWrapSplits"/> is.
+        /// <see cref="CssLayoutEngine.RestoreWordSplits"/> is.
         /// </summary>
         internal List<(CssBox Owner, int Index, CssRect Word)>? LineClampPoppedWords { get => _rare is null ? default(List<(CssBox Owner, int Index, CssRect Word)>?) : _rare.LineClampPoppedWords; set { if (_rare is null) { if (EqualityComparer<List<(CssBox Owner, int Index, CssRect Word)>?>.Default.Equals(value, default(List<(CssBox Owner, int Index, CssRect Word)>?))) return; _rare = new BoxRareState(); } _rare.LineClampPoppedWords = value; } }
 
@@ -11194,7 +11194,9 @@ namespace PeachBrackets.Html.Dom
                     var wordMinWidth = anywhereAffectsMinContent && word is CssRectWord anywhereWord
                         ? word.OverflowWrapMinWidth ??=
                             CssLayoutEngine.MeasureOverflowWrapMinWidth(g, anywhereWord)
-                        : word.Width;
+                        : word is CssRectWord { HyphenationCandidates: not null } hyphenatedWord
+                            ? word.OverflowWrapMinWidth ??= CssLayoutEngine.MeasureHyphenatedParts(g, hyphenatedWord).Widest
+                            : word.Width;
                     var previousAnywhereAffectsMinContent = previousWord is not null
                         && previousWord.OwnerBox.OverflowWrap.Value == PeachBrackets.Css.OverflowWrap.Anywhere
                         && previousWord.OwnerBox.WhiteSpacePermitsWrapping;
