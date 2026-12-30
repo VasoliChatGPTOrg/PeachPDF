@@ -442,6 +442,7 @@ namespace PeachBrackets.Html.Dom
                     - (placement.ColStart + placement.ColSpan >= cols.Length ? _colEndInset : _colGapHalf);
             }
 
+            var columnsFollowedRows = false;
             for (var attempt = 0; ; attempt++)
             {
                 columnsByMeasure.Clear();
@@ -642,6 +643,22 @@ namespace PeachBrackets.Html.Dom
 
                             subgrid.ReportedRowSizes = reportedRows;
                         }
+                }
+
+                // The height a stretched picture takes from its rows gives it a width through its ratio, which the columns could not know before the
+                // rows: they are sized once more with it, and the rows after them (css-grid-1 section 12.1, steps 3 and 4).
+                if (!columnsFollowedRows && !_vertical && !columnsAdopted && !rowSubgrid && placements.Any(p => TakesItsWidthFromItsRows(p.Box)))
+                {
+                    columnsFollowedRows = true;
+                    var sizedRows = rows;
+                    var sizedRowGap = rowGap;
+                    var (leastWidths, mostWidths) = await MeasureColumnIntrinsics(g, placements, colDefs, colCount, contentWidth, columnGap, colLineNames,
+                        p => RowSpanHeight(sizedRows, p.RowStart, p.RowSpan, sizedRowGap));
+                    if (!leastWidths.AsSpan().SequenceEqual(colMinContent) || !mostWidths.AsSpan().SequenceEqual(colMaxContent))
+                    {
+                        (colMinContent, colMaxContent) = (leastWidths, mostWidths);
+                        continue;
+                    }
                 }
 
                 if (!colSubgrid && !rowSubgrid)
@@ -1876,6 +1893,12 @@ namespace PeachBrackets.Html.Dom
                         ? await MeasureOrthogonalContribution(g, p.Box, areaHeight?.Invoke(p))
                         : await MeasureItemContribution(g, p.Box);
                 if (!_vertical && !IsOrthogonalAutoWidth(p.Box) && await TransferredFromFixedRows(g, p) is { } transferred) (mn, mx) = (transferred, transferred);
+                if (!_vertical && TakesItsWidthFromItsRows(p.Box) && areaHeight?.Invoke(p) is { } stretchedHeight
+                    && await GetReplacedNaturalSizeAsync(g, p.Box) is { Width: true, Ratio: > 0 and var ratio })
+                {
+                    mn = mx = StretchedContentHeight(p.Box, stretchedHeight) * ratio + HorizontalMarginBorderPadding(p.Box);
+                }
+
                 // The items of a row subgrid sit in this grid's rows, so what a percentage height of theirs transfers through a ratio is a
                 // contribution to the column too (css-grid-2 section 9.5).
                 if (!_vertical && IsSubgridItem(p.Box) && ChildRowSubgrid(p.Box) && !ChildColSubgrid(p.Box))
@@ -1978,6 +2001,27 @@ namespace PeachBrackets.Html.Dom
             if (!CssValueParser.IsValidLength(box.Height) || !CssValueParser.DependsOnPercentage(box.Height)) return null;
             return DeclaredRatioOf(box) is > 0 and var ratio ? TransferThroughRatio(p, ratio) : null;
         }
+
+        /// <summary>The height of the content of a picture that is stretched to an area <paramref name="areaHeight"/> high, within its own limits.</summary>
+        private static double StretchedContentHeight(CssBox box, double areaHeight)
+        {
+            var edges = box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth;
+            var height = areaHeight - box.ActualMarginTop - box.ActualMarginBottom;
+            if (CssValueParser.IsValidLength(box.MaxHeight) && !CssValueParser.DependsOnPercentage(box.MaxHeight))
+                height = Math.Min(height, CssValueParser.ParseLength(box.MaxHeight, 0, box) + box.ActualBoxSizeIncludedHeight);
+            if (CssValueParser.IsValidLength(box.MinHeight) && !CssValueParser.DependsOnPercentage(box.MinHeight))
+                height = Math.Max(height, CssValueParser.ParseLength(box.MinHeight, 0, box) + box.ActualBoxSizeIncludedHeight);
+            return Math.Max(0, height - edges);
+        }
+
+        /// <summary>
+        /// Whether the item is a picture that <c>align-self</c> stretches to the height of its rows and nothing gives a width: its own ratio does, from that height
+        /// (see <see cref="PlaceItemInCell"/>). <c>normal</c> does not stretch one.
+        /// </summary>
+        private bool TakesItsWidthFromItsRows(CssBox box) =>
+            box is CssBoxImage or CssBoxSvg && box.Width == Keywords.Auto && box.Height == Keywords.Auto
+            && !CssValueParser.IsValidLength(box.MaxWidth)
+            && ResolveSelfAlignment(box.AlignSelf.ToString(), _gridBox.AlignItems.ToString()).Isi(Keywords.Stretch);
 
         private static double? DeclaredRatioOf(CssBox box)
         {
@@ -2317,23 +2361,9 @@ namespace PeachBrackets.Html.Dom
         /// has measured every word already.</summary>
         private static (double Min, double Max) MeasureItemContributionSync(Canvas g, CssBox box)
         {
-            var outerExtra = box.ActualMarginLeft + box.ActualMarginRight;
-            double minContent, maxContent;
-
-            // A percentage width is of the track the item is yet to be placed in, so it counts as `auto` for sizing that track (css-sizing-3 5.2.1).
-            if (CssValueParser.IsValidLength(box.Width) && !box.Width.Contains('%'))
-            {
-                // A declared width is the content box's (or, for border-box, already the border box's).
-                minContent = maxContent = CssValueParser.ParseLength(box.Width, 0, box);
-                outerExtra += box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-            }
-            else
-            {
-                // The measured width already holds the box's own padding and border.
-                box.GetMinMaxWidth(g, out minContent, out maxContent);
-            }
-
-            return (minContent + outerExtra, maxContent + outerExtra);
+            var margins = box.ActualMarginLeft + box.ActualMarginRight;
+            CssBox.MeasureWidthContribution(g, box, out var minContent, out var maxContent);
+            return (minContent + margins, maxContent + margins);
         }
 
         /// <summary>The same as <see cref="TransferredThroughRowSubgrid"/> without a canvas (declared aspect ratios only), counting the margin, border and
@@ -2434,34 +2464,22 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>An item's outer min-content and max-content width contributions (content width, plus its
         /// own margin/border/padding). An explicit width supplies both.</summary>
-        private static async ValueTask<(double Min, double Max)> MeasureItemContribution(Canvas g, CssBox box, bool percentageIsAuto = false)
+        private static async ValueTask<(double Min, double Max)> MeasureItemContribution(Canvas g, CssBox box)
         {
-            var outerExtra = box.ActualMarginLeft + box.ActualMarginRight;
-            double minContent, maxContent;
+            var margins = box.ActualMarginLeft + box.ActualMarginRight;
+            await CssLayoutEngine.MeasureOwnAndInnerWords(g, box);
+            CssBox.MeasureWidthContribution(g, box, out var minContent, out var maxContent);
 
-            // A lane's percentage width is of the lane the item is yet to be placed in, so it counts as `auto` for sizing that lane (css-sizing-3 5.2.1).
-            if (CssValueParser.IsValidLength(box.Width) && !(percentageIsAuto && box.Width.Contains('%')))
+            // An image or inline svg whose height is declared has the width that height transfers through its ratio as both contributions (css-grid-2
+            // 6.6: the transferred size is its automatic minimum); its own measure holds nothing until the image is loaded, which measuring the word does.
+            if (box is CssBoxImage or CssBoxSvg && minContent <= 0 && maxContent <= 0 && CssValueParser.IsValidLength(box.Height))
             {
-                minContent = maxContent = CssValueParser.ParseLength(box.Width, 0, box);
-                outerExtra += box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-            }
-            else
-            {
-                // The measured widths already hold the box's own padding and border.
-                minContent = await CssLayoutEngine.GetMinContentWidth(g, box);
-                maxContent = await CssLayoutEngine.GetMaxContentWidth(g, box);
-
-                // An image or inline svg whose height is declared has the width that height transfers through its ratio as both contributions (css-grid-2
-                // 6.6: the transferred size is its automatic minimum); its own measure holds nothing until the image is loaded, which measuring the word does.
-                if (box is CssBoxImage or CssBoxSvg && minContent <= 0 && maxContent <= 0 && CssValueParser.IsValidLength(box.Height))
-                {
-                    await box.MeasureWordsSize(g);
-                    var replacedWidth = box.Words.Count > 0 ? box.Words[0].Width : 0;
-                    minContent = maxContent = replacedWidth + box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-                }
+                await box.MeasureWordsSize(g);
+                var replacedWidth = box.Words.Count > 0 ? box.Words[0].Width : 0;
+                minContent = maxContent = replacedWidth + box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
             }
 
-            return (minContent + outerExtra, maxContent + outerExtra);
+            return (minContent + margins, maxContent + margins);
         }
 
         /// <summary>An item over several columns, with its outer min-content and max-content widths; both hold <paramref name="Edge"/>, what a subgrid it is in adds beside it.</summary>
@@ -2672,6 +2690,9 @@ namespace PeachBrackets.Html.Dom
         /// <param name="basis">what a percentage <c>min-width</c> resolves against</param>
         private static double AutoMinimumOf(CssBox box, double minContentOuter, double basis)
         {
+            // An item with a width of its own contributes that, within its limits, whatever its minimum is.
+            if (CssValueParser.IsValidLength(box.Width) && !CssValueParser.DependsOnPercentage(box.Width)) return minContentOuter;
+
             var outerExtra = box.ActualMarginLeft + box.ActualMarginRight
                 + box.ActualPaddingLeft + box.ActualPaddingRight
                 + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
@@ -2680,7 +2701,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!string.Equals(box.MinWidth, Keywords.Auto, StringComparison.OrdinalIgnoreCase))
                 return CssValueParser.IsValidLength(box.MinWidth)
-                    ? CssValueParser.ParseLength(box.MinWidth, basis, box) + outerExtra
+                    ? Math.Max(CssValueParser.ParseLength(box.MinWidth, basis, box) + box.ActualBoxSizeIncludedWidth + box.ActualMarginLeft + box.ActualMarginRight, outerExtra)
                     : minContentOuter;
 
             return minContentOuter;
@@ -2807,7 +2828,7 @@ namespace PeachBrackets.Html.Dom
             // border along with its margin), or its full outer footprint for border-box (subtract only
             // its margin - ActualBoxSizeIncludedWidth is already 0 there).
             var cssWidth = Math.Max(0, columnWidth - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth);
-            var restorePercentages = ResolveAreaPercentages(box, Math.Max(0, columnWidth - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth));
+            var restorePercentages = ResolveAreaPercentages(box, columnWidth);
             var savedWidth = box.Width;
 
             // A replaced item that keeps its natural width (see PlaceItemInCell) is measured at that size, not
@@ -2854,7 +2875,6 @@ namespace PeachBrackets.Html.Dom
             double cellWidth, double cellHeight, string justify, string align)
         {
             // A percentage size of an item resolves against its grid area (css-grid-2 §6.2), not the container.
-            var cellContentWidth0 = Math.Max(0, cellWidth - HorizontalMarginBorderPadding(box));
             var autoWidth = box.Width == Keywords.Auto;
             var autoHeight = box.Height == Keywords.Auto;
 
@@ -2872,7 +2892,7 @@ namespace PeachBrackets.Html.Dom
                 && (natural is { } replacedSize ? ReplacedStretchesWidth(replacedSize, justify) && !(transfersHeight && !justify.Isi(Keywords.Stretch)) : IsStretch(justify));
             var stretchHeight = autoHeight && IsStretch(align) && !box.HasParkedBlockSize
                 && !(align.Isi(Keywords.Normal) && natural is { Height: true });
-            var restorePercentages = ResolveAreaPercentages(box, cellContentWidth0);
+            var restorePercentages = ResolveAreaPercentages(box, cellWidth);
             var restoreHeights = ResolveAreaHeights(box, cellHeight);
             var savedWidth = box.Width;
             var savedHeight = box.Height;
@@ -2899,7 +2919,7 @@ namespace PeachBrackets.Html.Dom
                 // height through its aspect ratio: a 2:1 image stretched to 80pt is 160pt wide, not left at its
                 // natural width with a distorted height.
                 var ratioWidth = stretchHeight && natural is { Width: true, Ratio: > 0 } naturalSize
-                    ? Math.Max(0, cellHeight - box.ActualMarginTop - box.ActualMarginBottom - box.ActualBoxSizeIncludedHeight) * naturalSize.Ratio!.Value
+                    ? StretchedContentHeight(box, cellHeight) * naturalSize.Ratio!.Value
                     : (double?)null;
 
                 // Not clamped to the area: a browser lets it overflow unless the page sets a max-width, which
@@ -2912,12 +2932,11 @@ namespace PeachBrackets.Html.Dom
                             ? CssValueParser.ParseLength(box.Height, 0, box) * natural!.Value.Ratio!.Value
                         : natural is { DefaultSize: { } defaultSize }
                             ? defaultSize.Width
-                            : await CssLayoutEngine.GetFitContentWidth(g, box,
-                                // A replaced item keeps its natural width even where that overflows its area.
-                                natural is { Width: true } ? double.MaxValue / 4 : cellContentWidth)
-                                // The intrinsic width of a replaced item already counts its own padding and
-                                // border, which the content-space `used` must not.
-                                - (natural is { Width: true } ? ownPaddingBorder : 0);
+                            // A replaced item keeps its natural width even where that overflows its area, and any other is no narrower than its content
+                            // can be. The measured widths count the item's own padding and border, which the content-space `used` must not.
+                            : Math.Max(await CssLayoutEngine.GetFitContentWidth(g, box,
+                                    natural is { Width: true } ? double.MaxValue / 4 : cellContentWidth + ownPaddingBorder),
+                                await CssLayoutEngine.GetMinContentWidth(g, box)) - ownPaddingBorder;
                 box.Width = FormatLayoutUnits(Math.Max(0, used + ownPaddingBorder - box.ActualBoxSizeIncludedWidth), box);
             }
             // A box with only a default size (a video with no poster) is given it where it does not stretch.
@@ -3051,10 +3070,10 @@ namespace PeachBrackets.Html.Dom
         private static double NaturalUnit(CssBox box) => Length.PointsPerPx * (box.HtmlContainer?.RenderContext?.LayoutUnitsPerPoint ?? 1.0);
 
         /// <summary>Replaces an item's percentage <c>width</c>, <c>min-width</c> and <c>max-width</c> with the
-        /// lengths they resolve to against its grid area's content width (css-grid-2 §6.2: an item's
+        /// lengths they resolve to against its grid area's width (css-grid-2 §6.2: an item's
         /// containing block is its grid area; the box tree would resolve them against the grid container).
         /// Returns the action that puts the declared values back.</summary>
-        private static Action ResolveAreaPercentages(CssBox box, double areaContentWidth)
+        private static Action ResolveAreaPercentages(CssBox box, double areaWidth)
         {
             var width = box.Width;
             var minWidth = box.MinWidth;
@@ -3062,7 +3081,7 @@ namespace PeachBrackets.Html.Dom
 
             string Resolve(string value) =>
                 value.Contains('%') && CssValueParser.IsValidLength(value)
-                    ? FormatLayoutUnits(CssValueParser.ParseLength(value, areaContentWidth, box), box)
+                    ? FormatLayoutUnits(CssValueParser.ParseLength(value, areaWidth, box), box)
                     : value;
 
             box.Width = Resolve(width);
@@ -3116,8 +3135,21 @@ namespace PeachBrackets.Html.Dom
         /// applies the block-axis baseline shift as a post-pass; inline-axis (justify) baseline stays start.</summary>
         private static double AlignmentOffset(string value, double cellSize, double itemSize)
         {
+            // What is larger than its area sticks out on both sides of it where it is centered, and at the start where it is aligned to the end, unless
+            // the alignment is a `safe` one (css-align-3 section 4.4).
             var free = cellSize - itemSize;
-            if (free <= 0) return 0;
+            const string safe = "safe ";
+            const string isUnsafe = "unsafe ";
+            if (value.StartsWith(safe, StringComparison.OrdinalIgnoreCase))
+            {
+                if (free <= 0) return 0;
+                value = value[safe.Length..];
+            }
+            else if (value.StartsWith(isUnsafe, StringComparison.OrdinalIgnoreCase))
+            {
+                value = value[isUnsafe.Length..];
+            }
+
             if (value.Isi(Keywords.Center)) return free / 2;
             if (value.Isi(Keywords.End) || value.Isi(Keywords.FlexEnd) || value.Isi("self-end") || value.Isi("right"))
                 return free;

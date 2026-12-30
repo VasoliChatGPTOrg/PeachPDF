@@ -200,6 +200,38 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("<div style='width:200pt'><div id=a style='max-width:70pt;line-height:0;font-size:0'><i id=b style='display:inline-block;width:40pt;height:9pt'></i><i id=c style='display:inline-block;width:40pt;height:9pt'></i></div></div>", "a 20 20 70 18; b 20 20 40 9; c 20 29 40 9")]
         public Task ContainersInTheirBlock(string body, string boxes) => AssertBoxesAsync(body, boxes);
 
+        /// <summary>What a box takes from its content when it is sized to it (css-sizing-3 sections 5.1 and 5.2): the width a box in it has within its own limits, and its margins. A max-width or min-width in it was not regarded.</summary>
+        [Theory]
+        // The limit of a block is the width the float around it takes.
+        [InlineData("<div id=a style='float:left;line-height:0;font-size:0'><div id=b style='max-width:70pt'><i style='display:inline-block;width:40pt;height:9pt'></i> <i style='display:inline-block;width:40pt;height:9pt'></i></div></div>", "a 20 20 70 18; b 20 20 70 18")]
+        // A smallest width, and a limit with border, padding and margin.
+        [InlineData("<div id=a style='float:left'><div style='min-width:80pt;height:9pt'></div></div><div id=b style='float:left;line-height:0;font-size:0'><div style='max-width:50pt;padding:0 5pt;border:3pt solid;margin:0 7pt'><i style='display:inline-block;width:40pt;height:9pt'></i> <i style='display:inline-block;width:40pt;height:9pt'></i></div></div>", "a 20 20 80 9; b 100 20 80 24")]
+        // Of a small box, a float, a flex item and a grid item.
+        [InlineData("<div id=a style='float:left;line-height:0;font-size:0'><div style='display:inline-block;width:30pt;min-width:50pt;height:9pt'></div></div><div id=b style='float:left;clear:left'><div style='float:left;width:90pt;max-width:50pt;height:9pt'></div></div><div id=c style='float:left;clear:left'><div style='display:flex'><div style='flex:none;width:90pt;max-width:50pt;height:9pt'></div></div></div><div id=d style='float:left;clear:left'><div style='display:grid'><div style='width:90pt;max-width:50pt;height:9pt'></div></div></div>", "a 20 20 50 9; b 20 29 50 9; c 20 38 50 9; d 20 47 50 9")]
+        // Of a block in a table cell.
+        [InlineData("<table id=a style='border-spacing:0'><tr><td id=b style='padding:0'><div style='max-width:60pt;line-height:0;font-size:0'><i style='display:inline-block;width:40pt;height:9pt'></i> <i style='display:inline-block;width:40pt;height:9pt'></i></div></td><td id=c style='padding:0;width:20pt;height:9pt'></td></tr></table>", "a 20 20 80 18; b 20 20 60 18; c 80 20 20 18")]
+        // The margins of a block count in the narrowest width too.
+        [InlineData("<div id=a style='width:min-content;line-height:0;font-size:0'><div style='margin:0 7pt'><i style='display:inline-block;width:40pt;height:9pt'></i> <i style='display:inline-block;width:40pt;height:9pt'></i></div></div>", "a 20 20 54 18")]
+        public Task ContributedWidths(string body, string boxes) => AssertBoxesAsync(body, boxes);
+
+        /// <summary>Grid items (css-grid-1 sections 6.2, 6.6, 11.5 and 12.1; css-align-3 section 4.4): percentages are of the area, what is larger than its area overflows it as its alignment says, and a picture stretched to its rows takes its width from them.</summary>
+        [Theory]
+        // A width in percent is of the area, whatever the margins and edges of the item are.
+        [InlineData("<div style='display:grid;width:200pt;grid-template-columns:40% 60%'><img id=a {60x30} style='width:50%;padding:3pt'><div id=b style='width:100%;height:9pt;margin:4pt'></div><img id=c {200x100} style='max-width:100%;border:4px solid'></div>", "a 20 20 46 26; b 104 24 120 9; c 20 46 86 46")]
+        // A width in percent takes nothing from the columns that are sized to their content.
+        [InlineData("<div style='display:grid;width:200pt;grid-template-columns:auto auto;justify-items:center'><img id=a {60x30} style='width:50%'><img id=b {60x30}></div>", "a 45 20 50 25; b 147.5 20 45 22.5")]
+        // What is larger than its area sticks out on both sides when it is centered, and at the start when it is at the end.
+        [InlineData("<div style='padding:40pt 60pt'><div style='display:grid;width:80pt;grid-template:30pt 30pt/40pt 40pt'><img id=a {120x60} style='justify-self:center;align-self:center'><i></i><i></i><img id=b {120x60} style='justify-self:end;align-self:end'></div></div>", "a 55 52.5 90 45; b 70 75 90 45")]
+        // Not with a safe alignment.
+        [InlineData("<div style='display:grid;width:80pt;grid-template:30pt/40pt 40pt'><img id=a {120x60} style='justify-self:safe center'></div>", "a 20 20 90 45")]
+        // An item that is not stretched is as wide as its content with its padding.
+        [InlineData("<div style='display:grid;width:200pt;justify-items:end'><div id=a style='padding:0 5pt'><div style='width:60pt;height:9pt'></div></div></div>", "a 150 20 70 9")]
+        // A picture stretched to the height of its row widens its column.
+        [InlineData("<div style='display:grid;width:260pt;grid-template-columns:auto 1fr;align-items:stretch'><img id=a {60x30}><div id=b style='width:30pt;height:33pt'></div></div><div style='display:grid;width:200pt;grid-template-columns:auto auto;grid-auto-rows:40pt;align-items:stretch'><img id=c {600x300} style='border:4px solid;box-sizing:border-box'><div id=d style='width:20pt'></div></div>", "a 20 20 66 33; b 86 20 30 33; c 20 53 74 40; d 147 53 20 40")]
+        // The smallest width of an item counts with its limits.
+        [InlineData("<div style='display:grid;width:160pt;grid-template-columns:auto 1fr'><div id=a style='width:140pt;height:9pt'></div><div id=b style='min-width:40pt;border:4px solid;box-sizing:border-box'></div></div>", "a 20 20 140 9; b 160 20 40 9")]
+        public Task GridItems(string body, string boxes) => AssertBoxesAsync(body, boxes);
+
         /// <summary>Floated pictures: their border and padding, limits and margins (CSS 2.1 sections 9.5 and 10.4).</summary>
         [Theory]
         // The border and padding are around the picture.

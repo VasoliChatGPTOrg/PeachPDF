@@ -74,7 +74,7 @@ namespace PeachBrackets.Html.Dom
         /// inline-size properties under a vertical writing mode - with the lengths they resolve to against
         /// its grid area (css-grid-2 section 6.2). The vertical twin of <c>ResolveAreaPercentages</c>.
         /// </summary>
-        private static Action ResolveAreaInlinePercentages(CssBox box, double areaInlineContent)
+        private static Action ResolveAreaInlinePercentages(CssBox box, double areaInline)
         {
             var height = box.Height;
             var minHeight = box.MinHeight;
@@ -82,7 +82,7 @@ namespace PeachBrackets.Html.Dom
 
             string Resolve(string value) =>
                 value.Contains('%') && CssValueParser.IsValidLength(value)
-                    ? FormatLayoutUnits(CssValueParser.ParseLength(value, areaInlineContent, box), box)
+                    ? FormatLayoutUnits(CssValueParser.ParseLength(value, areaInline, box), box)
                     : value;
 
             box.Height = Resolve(height);
@@ -105,7 +105,7 @@ namespace PeachBrackets.Html.Dom
         private async ValueTask<double> MeasureItemBlockSizeVertical(Canvas g, CssBox box, double cellInline)
         {
             var inlineContent = Math.Max(0, cellInline - MarginsInline(box) - box.ActualBoxSizeIncludedHeight);
-            var restorePercentages = ResolveAreaInlinePercentages(box, inlineContent);
+            var restorePercentages = ResolveAreaInlinePercentages(box, cellInline);
             var savedHeight = box.Height;
 
             if (box.Height == Keywords.Auto)
@@ -135,8 +135,7 @@ namespace PeachBrackets.Html.Dom
             var stretchBlock = autoBlock && IsStretch(align);
 
             var inlineMargins = MarginsInline(box);
-            var restorePercentages = ResolveAreaInlinePercentages(
-                box, Math.Max(0, cellInline - inlineMargins - PaddingBorderInline(box)));
+            var restorePercentages = ResolveAreaInlinePercentages(box, cellInline);
             var savedWidth = box.Width;
             var savedHeight = box.Height;
 

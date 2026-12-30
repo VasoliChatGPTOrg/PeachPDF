@@ -10925,13 +10925,7 @@ namespace PeachBrackets.Html.Dom
 
                 mainSize += item.ActualMarginTop + item.ActualMarginBottom;
 
-                item.GetMinMaxWidth(g, out var itemMin, out var itemMax);
-                if (CssValueParser.IsValidLength(item.Width) && !item.Width.EndsWith('%'))
-                {
-                    var declared = CssValueParser.ParseLength(item.Width, 0, item) + item.ActualBoxSizeIncludedWidth;
-                    itemMin = Math.Max(itemMin, declared);
-                    itemMax = Math.Max(itemMax, declared);
-                }
+                MeasureWidthContribution(g, item, out var itemMin, out var itemMax);
 
                 var margins = item.ActualMarginLeft + item.ActualMarginRight;
                 min = Math.Max(min, itemMin + margins);
@@ -11198,21 +11192,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (item.DerivedStyle.ActualDisplay == Keywords.None) continue;
 
-                    item.GetMinMaxWidth(g, out var itemMin, out var itemMax);
-                    // GetMinMaxWidth leaves the box's own declared width out (it measures a box's content), but a flex item's width IS its flex base size,
-                    // so a row counts it: an empty item such as a CSS chevron (`width: 7px`) is 7px of the row, not 0. Left out, the row measured
-                    // narrower than its items need and shrank the chevron to its border.
-                    if (CssValueParser.IsValidLength(item.Width) && !item.Width.EndsWith('%'))
-                    {
-                        var declared = CssValueParser.ParseLength(item.Width, 0, item) + item.ActualBoxSizeIncludedWidth;
-                        if (CssValueParser.IsValidLength(item.MaxWidth))
-                            declared = Math.Min(declared, CssValueParser.ParseLength(item.MaxWidth, 0, item) + item.ActualBoxSizeIncludedWidth);
-                        if (item.MinWidth != "0" && CssValueParser.IsValidLength(item.MinWidth))
-                            declared = Math.Max(declared, CssValueParser.ParseLength(item.MinWidth, 0, item) + item.ActualBoxSizeIncludedWidth);
-                        itemMin = Math.Max(itemMin, declared);
-                        itemMax = Math.Max(itemMax, declared);
-                    }
-
+                    MeasureWidthContribution(g, item, out var itemMin, out var itemMax);
                     var itemMargins = item.ActualMarginLeft + item.ActualMarginRight;
                     rowMax += itemMax + itemMargins;
                     // A wrapping row can put every item on its own line, so its min-content is the
@@ -11444,7 +11424,7 @@ namespace PeachBrackets.Html.Dom
                     // item.
                     if (childBox.IsFloated && ((floatsShareTheLine ??= FloatsShareTheLine(box)) || IsInRowOfFloats(box, childBox)))
                     {
-                        childBox.GetMinMaxWidth(g, out var floatMin, out var floatMax);
+                        MeasureWidthContribution(g, childBox, out var floatMin, out var floatMax);
 
                         // The float's own border/padding stays IN the widths measured here, and none of
                         // it is folded into paddingSum. paddingSum is a separate running total combined
@@ -11463,24 +11443,6 @@ namespace PeachBrackets.Html.Dom
                         // treating this method's result as a CONTENT width and adding the box's own
                         // decoration back on top; correcting that caller (§10.3.7 shrink-to-fit, which
                         // must subtract instead) is what exposed it.
-
-                        // This walk otherwise never consults a box's own explicit CSS `width` - the fold
-                        // further down does it for a child on the recursive path, which this one leaves.
-                        // A float declaring one is the ordinary case, not an exotic one, and unlike that
-                        // fold's floor this REPLACES the measured width: a non-auto width IS the float's
-                        // used width (CSS 2.1 §10.3.5), so content narrower than it does not shrink the
-                        // float and content wider than it overflows instead of widening it.
-                        //
-                        // A declared width is a CONTENT width, while what goes on the line is the float's
-                        // OUTER one, so its own border and padding are added back here - the measured
-                        // widths being replaced already carried them. ActualBoxSizeIncludedWidth is
-                        // correctly zero under `box-sizing: border-box`, where the declared width already
-                        // is the outer one.
-                        if (CssValueParser.IsValidLength(childBox.Width) && !childBox.Width.EndsWith('%'))
-                        {
-                            floatMax = floatMin = CssValueParser.ParseLength(childBox.Width, 0, childBox)
-                                + childBox.ActualBoxSizeIncludedWidth;
-                        }
 
                         var floatMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
 
@@ -11560,24 +11522,7 @@ namespace PeachBrackets.Html.Dom
                     // the float either.
                     if (IsAtomicInlineRequiringIsolatedMeasurement(childBox))
                     {
-                        childBox.GetMinMaxWidth(g, out var itemMin, out var itemMax);
-
-                        // GetMinMaxWidth deliberately excludes a box's OWN explicit width from its own
-                        // top-level call (a non-replaced box's width has no effect on the measurement of
-                        // its own content, CSS 2.1 §10.3.1) - normally the CALLER folds a child's explicit
-                        // width in afterwards (the includeExplicitWidth fold further down this method), but
-                        // that fold never runs for childBox since it never enters a recursive frame here.
-                        // Apply it directly instead, replacing rather than flooring the content-based
-                        // result: an atomic inline's non-auto `width` fixes its used width regardless of
-                        // its content (CSS 2.1 §10.3.9), the same way a float's already does a few lines
-                        // above. Without this an empty `<span style="display:inline-block;width:50pt">`
-                        // measured as 0 instead of 50pt.
-                        if (CssValueParser.IsValidLength(childBox.Width) && !childBox.Width.EndsWith('%'))
-                        {
-                            itemMin = itemMax = CssValueParser.ParseLength(childBox.Width, 0, childBox)
-                                + childBox.ActualBoxSizeIncludedWidth;
-                        }
-
+                        MeasureWidthContribution(g, childBox, out var itemMin, out var itemMax);
                         var itemMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
 
                         // The atomic box is itself an unbreakable unit on the line, so the run of words
@@ -11603,30 +11548,54 @@ namespace PeachBrackets.Html.Dom
                         continue;
                     }
 
-                    marginSum += childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                    var childMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
+
+                    // A box that begins a line of its own is as wide as its limits let it be (css-sizing-3 section 5.1), which the lines inside it
+                    // say nothing of: it is measured on its own, and competes with the other lines as one that is that wide.
+                    if (StartsNewLine(childBox) && HasDefiniteWidthLimit(childBox))
+                    {
+                        MeasureWidthContribution(g, childBox, out var limitedMin, out var limitedMax);
+                        UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
+                        unbreakableRunWidth = 0;
+                        previousWord = null;
+                        trailingRegionalIndicatorCount = 0;
+                        trailingGraphemeContext = string.Empty;
+                        UpdateMinWidth(ref min, ref minDecoration, marginSum + limitedMin + childMargins, descendantDecoration);
+                        maxSum -= trailingSpace;
+                        trailingSpace = 0;
+                        if (marginSum + limitedMax + childMargins + descendantDecoration > maxSum + paddingSum)
+                        {
+                            maxSum = marginSum + limitedMax + childMargins;
+                            paddingSum = descendantDecoration;
+                        }
+
+                        atLineStart = true;
+                        continue;
+                    }
 
                     // An inline child's horizontal margins sit ON the line and are part
-                    // of its width. A child that starts its own line does not need this -- the
-                    // reset at the top of its own call seeds maxSum from marginSum, which already
-                    // carries them, and adding them here as well would count them twice.
+                    // of its width. Those of a child that starts its own line go with every line in it,
+                    // as its border and padding do, and so into what those lines inherit.
                     //
                     // A label/value column labels its detail fields with
                     // `<span class="label">Printed Date:</span>`, and `.label` has
                     // `margin-right: 5px`. Uncounted, the `space-between` row holding those fields
                     // measured 3.8pt narrower than it draws, so the row's right-hand column was
                     // handed less than its content and wrapped its last word.
-                    if (!StartsNewLine(childBox))
+                    var isOnTheLine = !StartsNewLine(childBox);
+                    if (isOnTheLine)
                     {
-                        maxSum += childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                        maxSum += childMargins;
+                        marginSum += childMargins;
                     }
 
                     GetMinMaxSumWords(g, childBox, ref min, ref minDecoration, ref maxSum,
                         ref paddingSum, ref marginSum, ref widestLine, ref trailingSpace,
                         ref atLineStart, ref previousWord, ref unbreakableRunWidth,
                         ref trailingRegionalIndicatorCount, ref trailingGraphemeContext,
-                        descendantDecoration, includeExplicitWidth: true, columnContent: false);
+                        isOnTheLine ? descendantDecoration : descendantDecoration + childMargins, includeExplicitWidth: true, columnContent: false);
 
-                    marginSum -= childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                    if (isOnTheLine) marginSum -= childMargins;
                 }
             }
 
@@ -11663,8 +11632,8 @@ namespace PeachBrackets.Html.Dom
                     minDecoration = minDecorationBeforeBox;
                 }
 
-                // A box that opens its own line carries its margins (and its ancestors') in marginSum, where the walk seeds
-                // an auto-width one from it; an inline-level box had them added to maxSum before this call.
+                // A box that opens its own line carries its margins (and its ancestors') in the decoration it inherits; an inline-level box had them
+                // added to maxSum before this call.
                 var explicitSum = startsNewLine
                     ? marginSum + explicitContentWidth
                     : maxSumBeforeBox + explicitContentWidth;
@@ -11751,6 +11720,55 @@ namespace PeachBrackets.Html.Dom
                     maxSum = currentSum;
                 }
                 trailingSpace = 0;
+            }
+        }
+
+        /// <summary>Whether <paramref name="value"/> is a length that does not wait for the width that is being worked out.</summary>
+        private static bool IsDefiniteLength(string value) => CssValueParser.IsValidLength(value) && !CssValueParser.DependsOnPercentage(value);
+
+        /// <summary>Whether <paramref name="box"/> has a <c>min-width</c> or <c>max-width</c> that bounds the width it contributes to a box sized to its content.</summary>
+        private static bool HasDefiniteWidthLimit(CssBox box) =>
+            box.DerivedStyle.ActualDisplay is not (Keywords.TableCell or Keywords.TableRow or Keywords.TableRowGroup or Keywords.TableHeaderGroup
+                or Keywords.TableFooterGroup or Keywords.TableCaption or Keywords.Inline)
+            && !IsReplacedContribution(box)
+            && (IsDefiniteLength(box.MaxWidth) || (IsDefiniteLength(box.MinWidth) && CssValueParser.ParseLength(box.MinWidth, 0, box) > 0));
+
+        /// <summary>Whether the box is a replaced element, whose own word is measured with its width and its limits.</summary>
+        private static bool IsReplacedContribution(CssBox box) => box.IsImage || box.IsLaidOutAsItsOwnWord;
+
+        /// <summary>
+        /// The border-box widths <paramref name="box"/> contributes to a box that is sized to its content (css-sizing-3 section 5.1): the width it states, or its
+        /// narrowest and widest content, within its <c>min-width</c> and <c>max-width</c>. A percentage has nothing to refer to there: it counts as <c>auto</c>, and as no
+        /// limit (section 5.2.1). The box's margins are not part of it.
+        /// </summary>
+        internal static void MeasureWidthContribution(Canvas g, CssBox box, out double min, out double max)
+        {
+            box.GetMinMaxWidth(g, out min, out max);
+            if (IsReplacedContribution(box)) return;
+
+            var included = box.ActualBoxSizeIncludedWidth;
+            var narrowest = min;
+            if (IsDefiniteLength(box.Width)) min = max = CssValueParser.ParseLength(box.Width, 0, box) + included;
+
+            if (IsDefiniteLength(box.MaxWidth))
+            {
+                var limit = CssValueParser.ParseLength(box.MaxWidth, 0, box) + included;
+                min = Math.Min(min, limit);
+                max = Math.Min(max, limit);
+            }
+
+            if (IsDefiniteLength(box.MinWidth))
+            {
+                var limit = CssValueParser.ParseLength(box.MinWidth, 0, box) + included;
+                min = Math.Max(min, limit);
+                max = Math.Max(max, limit);
+            }
+
+            // A table is never narrower than its cells need (CSS 2.1 section 17.5.2), except where the first row alone sets its columns.
+            if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && !(box.TableLayout.Value == TableLayoutMode.Fixed && IsDefiniteLength(box.Width)))
+            {
+                min = Math.Max(min, narrowest);
+                max = Math.Max(max, narrowest);
             }
         }
 

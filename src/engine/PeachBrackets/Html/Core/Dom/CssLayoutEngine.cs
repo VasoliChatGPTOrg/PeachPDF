@@ -3818,7 +3818,7 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="MeasureWords"/>, and the box's own word where it is a replaced element: a flex container measures a picture with a width it states for
         /// one layout and takes back.
         /// </summary>
-        private static async ValueTask MeasureOwnAndInnerWords(Canvas g, CssBox box)
+        internal static async ValueTask MeasureOwnAndInnerWords(Canvas g, CssBox box)
         {
             if (box.IsLaidOutAsItsOwnWord) await box.MeasureWordsSize(g);
 
