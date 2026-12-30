@@ -5532,21 +5532,34 @@ namespace PeachBrackets.Html.Dom
             }
 
             return TopOfTheContentIn(this) is var top && top < double.MaxValue && top >= filling.BandTop - HtmlContainerInt.PageBoundaryEpsilon;
+        }
 
-            static double TopOfTheContentIn(CssBox box)
+        /// <summary>
+        /// Whether this box is broken on the next page as it is here: it does not fit that one, and begins at the top of this one, or what it holds begins at the
+        /// top of the next one already.
+        /// </summary>
+        private bool MovingItDoesNotHelp(BlockConstraint constraint)
+        {
+            if (constraint.BlockOffset <= HtmlContainerInt.PageBoundaryEpsilon) return !FitsInFragmentainer(constraint.AtNextSlot());
+
+            return HtmlContainer!.SlotEndingAt(ActualBottom) > constraint.Fragmentainer!.SlotIndex + 1
+                   && TopOfTheContentIn(this) is var top && top < double.MaxValue && top >= constraint.AbsoluteBandBottom - HtmlContainerInt.PageBoundaryEpsilon;
+        }
+
+        /// <summary>The top of the first text or picture in <paramref name="box"/>.</summary>
+        private static double TopOfTheContentIn(CssBox box)
+        {
+            var top = double.MaxValue;
+            foreach (var word in box.Words) top = Math.Min(top, word.Top);
+
+            foreach (var child in box.Boxes)
             {
-                var top = double.MaxValue;
-                foreach (var word in box.Words) top = Math.Min(top, word.Top);
+                if (child.DerivedStyle.ActualDisplay is Keywords.None || child.IsOutOfFlow && !child.IsFloated) continue;
 
-                foreach (var child in box.Boxes)
-                {
-                    if (child.DerivedStyle.ActualDisplay is Keywords.None || child.IsOutOfFlow && !child.IsFloated) continue;
-
-                    top = Math.Min(top, child.Boxes.Count == 0 && child.Words.Count == 0 && child.ActualBoxSizingHeight > 0 ? child.Location.Y : TopOfTheContentIn(child));
-                }
-
-                return top;
+                top = Math.Min(top, child.Boxes.Count == 0 && child.Words.Count == 0 && child.ActualBoxSizingHeight > 0 ? child.Location.Y : TopOfTheContentIn(child));
             }
+
+            return top;
         }
 
         /// <summary>
@@ -9189,6 +9202,7 @@ namespace PeachBrackets.Html.Dom
                     && !HtmlContainer!.KeepsThePageSmallItself(Location.Y)
                     && (FitsInFragmentainer(constraint.AtNextSlot())
                         || avoidsBreak && !HtmlContainer.FootnotesTakeRoomBeforeThePassFrom(constraint.Fragmentainer!.SlotIndex + 1))
+                    && !(avoidsBreak && MovingItDoesNotHelp(constraint))
                     && TakeEarlyBreak(EarlyBreak.Discover(
                         this,
                         constraint.AbsoluteBandBottom,

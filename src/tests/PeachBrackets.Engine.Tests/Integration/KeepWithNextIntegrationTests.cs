@@ -287,8 +287,8 @@ h2 { margin: 6pt 0; }
         {
             var html = BuildFillerDocument(@"
 <h2 class='heading' style='break-after: page; page-break-after: always'>Chapter heading</h2>
-<div class='keep' style='break-inside: avoid; page-break-inside: avoid; break-before: avoid'>
-<div style='height: 900pt'>tall keep-together content</div>
+<div class='keep' style='break-inside: avoid; page-break-inside: avoid; break-before: avoid; margin-top: 300pt'>
+<div style='height: 600pt'>tall keep-together content</div>
 </div>");
 
             var (rootBox, container) = await BuildCssBoxTree(html);
@@ -299,8 +299,8 @@ h2 { margin: 6pt 0; }
             Assert.NotNull(heading);
             Assert.NotNull(keep);
 
-            // The forced break puts the keep box on page 2; break-inside then relocates it to page 3
-            // (it straddles the page 2/3 boundary). The heading must stay behind on page 1: the
+            // The forced break puts the keep box on page 2, below its margin; break-inside then relocates it to page 3
+            // (it straddles the page 2/3 boundary, and fits a page). One that fits no page stays at the top of page 2: moved, it left that page blank. The heading must stay behind on page 1: the
             // forced break between the two forbids keeping them together.
             var headingPage = Math.Floor(heading.Location.Y / pageHeight);
             var keepPage = Math.Floor(keep.Location.Y / pageHeight);
