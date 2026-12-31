@@ -435,7 +435,7 @@ namespace PeachBrackets.Html.Dom
         internal string NoEms(string length)
         {
             var len = new CssLength(length);
-            if (len.Unit == CssUnit.Ems)
+            if (len is { HasError: false, Unit: CssUnit.Ems })
             {
                 // GetEmHeight() is in true CSS points. The result is later re-parsed through ParseLength - so
                 // serialize as "pt" (identity), not "px" (which now resolves at the spec-correct 0.75pt and would

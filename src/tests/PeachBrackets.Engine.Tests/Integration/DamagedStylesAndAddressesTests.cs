@@ -130,5 +130,25 @@ namespace PeachPDF.Tests.Integration
         [Fact]
         public Task AFilterWithAnEndlessReach_IsDrawn() =>
             IsPrinted("<!DOCTYPE html><html><body><p>w1_1</p><svg width='20' height='20'><filter id='f'><feMorphology operator='dilate' radius='1e9'/></filter><rect width='9' height='9' filter='url(#f)'/></svg><p>w1_2</p></body></html>");
+
+        // A length so small that it cannot be read was asked for its value in points.
+        [Fact]
+        public Task AnIndentTooSmallToRead_IsDropped() =>
+            IsPrinted("<!DOCTYPE html><html><body style='text-indent:1e-40em'><p>w1_1</p><p>w1_2</p></body></html>");
+
+        // Valid HTML: a table may have columns and no row (HTML Standard, section 4.9.1). Its collapsed lines were asked for the place of the first one.
+        [Fact]
+        public Task ATableWithColumnsAndNoRow_HasNoLines() =>
+            IsPrinted("<!DOCTYPE html><html><body><p>w1_1</p><table style='border:1px solid;border-collapse:collapse'><colgroup><col></colgroup></table><p>w1_2</p></body></html>");
+
+        // A part of a PNG that says it is four gigabytes long was read past the end of the file.
+        [Fact]
+        public Task APictureWithADamagedLength_IsMissing()
+        {
+            var whole = RasterPngFixture.MakeRgbaPngBytes(4, 4, static (_, _) => (1, 2, 3, 255));
+            byte[] damaged = [.. whole[..33], 0xff, 0xff, 0xff, 0xf0, .. "tEXt"u8, .. whole[33..]];
+
+            return IsPrinted($"<!DOCTYPE html><html><body><p>w1_1</p><img src='data:image/png;base64,{Convert.ToBase64String(damaged)}'><p>w1_2</p></body></html>");
+        }
     }
 }

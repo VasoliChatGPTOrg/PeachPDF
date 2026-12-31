@@ -12,3 +12,5 @@ Found by printing documents with random damage (characters and tags removed, dou
 - A background tile that repeats in both directions is drawn at least half a unit large; the radius of `feMorphology` ends at the surface.
 
 Not covered: ten and more grids or multi-column containers inside each other take time that doubles with every level, and a relative `:has()` with five sibling combinators over hundreds of siblings.
+
+Two more, found later: a `text-indent` in `em` too small to be read, and a table with a border, a `col` and no row (valid HTML), whose collapsed lines were asked for the place of the first row.

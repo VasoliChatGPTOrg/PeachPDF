@@ -1301,7 +1301,7 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private void EmitCollapsedBorderSegments()
         {
-            if (_grid is not { } grid || _collapsedBorders is not { } model)
+            if (_grid is not { RowCount: > 0 } grid || _collapsedBorders is not { } model)
             {
                 _tableBox.CollapsedBorderSegments = null;
                 return;

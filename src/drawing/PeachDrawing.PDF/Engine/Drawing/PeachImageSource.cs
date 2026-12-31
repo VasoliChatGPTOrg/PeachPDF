@@ -79,6 +79,19 @@ internal sealed class PeachImageSource : ImageSource
         }
     }
 
+    /// <summary>The number of pixels up to which a picture is decoded however small its file is: an empty A4 page scanned at 600 dpi has 35 million in a kilobyte.</summary>
+    private const long PixelsAnyFileMayHave = 40_000_000;
+
+    /// <summary>What a byte of a large picture may stand for. A drawing of one color comes to some thousand pixels a byte in PNG, a photograph to less than a hundred.</summary>
+    private const long PixelsPerByte = 4000;
+
+    /// <summary>
+    /// Whether a damaged header names a size that would take gigabytes of memory for a file of a few kilobytes, which ended the process
+    /// and not only the render. PeachImage's own limit of 2^28 pixels does not ask how large the file is.
+    /// </summary>
+    private static bool IsBiggerThanItsFileCanSay(ImageInfo info, int length) =>
+        (long)info.Width * info.Height is > PixelsAnyFileMayHave and var pixels && pixels / PixelsPerByte > length;
+
     private static IImageSource DecodeCore(string name, byte[] bytes, int quality, out ImageInfo info)
     {
         info = default;
@@ -86,6 +99,11 @@ internal sealed class PeachImageSource : ImageSource
         {
             var imageInfo = Image.Identify(new MemoryStream(bytes));
             info = imageInfo;
+
+            if (IsBiggerThanItsFileCanSay(imageInfo, bytes.Length))
+            {
+                throw new InvalidDataException($"{bytes.Length} bytes of {imageInfo.FormatName} cannot hold {imageInfo.Width} x {imageInfo.Height} pixels.");
+            }
 
             if (imageInfo.FormatName == "jxl")
             {
@@ -114,14 +132,16 @@ internal sealed class PeachImageSource : ImageSource
 
             return DecodeGenericRaster(name, bytes, quality, imageInfo);
         }
-        catch (ImageFormatException ex)
+        catch (Exception ex) when (ex is not (InvalidOperationException or OutOfMemoryException))
         {
             // ImageLoadHandler.LoadImageFromStream and SvgTreeBuilder.DecodeRasterImage both catch
             // exactly InvalidOperationException to treat a decode failure as non-fatal (leaves the
             // image unresolved rather than aborting the render). This normalizes PeachImage's own
             // decode failures (unrecognized/unsupported format - e.g. TGA/PSD/HDR, which PeachImage
             // doesn't implement, see .claude/accepted-gaps/tga-psd-hdr-unsupported.md - or malformed
-            // bytes) to that contract, rather than letting it crash the whole render.
+            // bytes) to that contract, rather than letting it crash the whole render. A damaged length or
+            // offset in a file reaches here as whatever the read it leads to throws, not only as an
+            // ImageFormatException.
             throw new InvalidOperationException(ex.Message, ex);
         }
     }
