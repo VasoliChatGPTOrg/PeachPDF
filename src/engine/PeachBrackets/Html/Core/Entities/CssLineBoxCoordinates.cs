@@ -162,6 +162,9 @@ namespace PeachBrackets.Html.Entities
         /// </summary>
         public List<CssBox>? InlineFloats { get; set; }
 
+        /// <summary>The floats before the block that reach beside its lines, for the lookups made at every word.</summary>
+        internal Utils.FloatsBeforeTheLines FloatsBefore { get; } = new();
+
         /// <summary>
         /// The floats this pass placed (rather than found already placed) while building the line in progress. They
         /// belong to that line, so when a break discards it they are left behind with its words.

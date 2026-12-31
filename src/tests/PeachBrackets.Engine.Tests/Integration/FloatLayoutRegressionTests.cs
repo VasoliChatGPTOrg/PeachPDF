@@ -235,6 +235,53 @@ namespace PeachBrackets.Engine.Tests.Integration
                 "the walk has gone back to examining every earlier paragraph for every line");
         }
 
+        [Theory]
+        [InlineData("<span style='float:left;width:20pt;height:12pt'></span>")]
+        [InlineData("<span style='float:right;width:20pt;height:12pt'></span>")]
+        [InlineData("<span style='float:left;position:relative;top:1pt;width:20pt;height:12pt'></span>")]
+        public async Task AFloatInEveryParagraph_FloatScanWorkPerParagraphHardlyGrowsWithTheDocument(string floated)
+        {
+            // An initial or a picture in every paragraph: every word of every line asked for the floats beside it and was answered by looking through
+            // all the floats before, so 1500 paragraphs took 50 seconds. The floats before a block are looked through once for its lines now
+            // (FloatsBeforeTheLines). Counts, not the clock: with eight times the paragraphs a word may not cost eight times the visits.
+            List<double> perParagraph = [];
+
+            foreach (var paragraphs in new[] { 20, 160 })
+            {
+                var body = new StringBuilder();
+                for (var i = 0; i < paragraphs; i++)
+                    body.Append($"<p style='margin:0'>{floated}Paragraph {i} carries enough words to be more than one line long, whatever the font is that the machine these tests run on has to offer for it, and then it goes on with a few more of them.</p>");
+
+                var (_, container) = await BuildAndLayout(Wrap(body.ToString()));
+                perParagraph.Add((double)container.FloatScanBoxVisits / paragraphs);
+            }
+
+            Assert.True(perParagraph[0] > 0, "the floats are there, so the scan has to have looked at something");
+
+            // One look through what comes before is left, for the lines and for the float itself; it was one for each word, some hundreds of visits for each paragraph.
+            var growth = (perParagraph[1] - perParagraph[0]) / 140;
+            Assert.True(growth < 8, $"each earlier paragraph costs a later one {growth:F1} visits ({perParagraph[0]:F0} each with 20 paragraphs, {perParagraph[1]:F0} with 160)");
+        }
+
+        [Theory]
+        [InlineData("left")]
+        [InlineData("right")]
+        public async Task AFloatThatHangsOutOfAnEarlierFormattingContext_DoesNotNarrowTheLinesAfterIt(string side)
+        {
+            // CSS 2.1 section 9.4.1: what a float does stays inside the formatting context it is in, also where the float is higher than a box with a stated height. The
+            // lookup for right floats went into such boxes, and the lines after the box ended at the float.
+            var words = string.Join(' ', Enumerable.Repeat("word", 60));
+            var (root, _) = await BuildAndLayout(Wrap(
+                $"<div style='display:flow-root;height:10pt'><div style='float:{side};width:100pt;height:80pt'></div></div><p id='after' style='margin:0'>{words}</p>" +
+                $"<p id='plain' style='margin:200pt 0 0'>{words}</p>"));
+
+            var after = FindById(root, "after")!.LineBoxes[0].Words;
+            var plain = FindById(root, "plain")!.LineBoxes[0].Words;
+
+            Assert.Equal(plain.Count, after.Count);
+            Assert.Equal(plain[0].Left, after[0].Left, 3);
+        }
+
         [Fact]
         public async Task FloatFreeSubtreesAreMarked_AndAnAttachedFloatClearsTheMarkAboveIt()
         {

@@ -1235,7 +1235,7 @@ namespace PeachBrackets.Html.Utils
 
         /// <summary>Whether the climb of <see cref="GetLowestEarlierFloatTop"/> ends at <paramref name="reference"/>: past a formatting context of its own, which the box being placed is not inside of.</summary>
         private static bool ClimbStopsAt(CssBox reference, bool isStartingLevel) =>
-            !isStartingLevel && (EstablishesIndependentFormattingContext(reference) || reference.ColumnsBesideFloats is not null);
+            !isStartingLevel && KeepsOuterFloatsOut(reference);
 
         /// <summary>Whether the climb of <see cref="GetLowestEarlierFloatTop"/> reaches a multi-column container before it leaves the formatting context.</summary>
         private static bool ClimbReachesMultiColumnContainer(CssBox reference)
@@ -1294,6 +1294,7 @@ namespace PeachBrackets.Html.Utils
         /// <param name="boxesVisited">Accumulator, not an input: every box the walk examines is added to it.</param>
         private static CssBox? FindIntersectingFloatBox(CssBox reference, CssFloatCoordinates coordinates, Floating floatProp, ref int boxesVisited)
         {
+            var linesOf = coordinates.FloatsBefore is null ? null : coordinates.LinesOf;
             var isStartingLevel = true;
 
             // How far the frame the float is in has been moved by the relative offsets of the boxes it lies in, up to the level being scanned
@@ -1334,8 +1335,19 @@ namespace PeachBrackets.Html.Utils
                 // of two-column grids each holding one float, it costs 237,757 box visits across
                 // 2,880 calls — 83 per call — against 1,200 visits with the break in place. The
                 // right-side walk, identical in shape but for this rule, has always been ~7.
-                if (!isStartingLevel && (EstablishesIndependentFormattingContext(reference) || reference.ColumnsBesideFloats is not null))
+                if (!isStartingLevel && KeepsOuterFloatsOut(reference))
                 {
+                    return null;
+                }
+
+                // From the block whose lines are laid out upwards nothing changes while they are.
+                if (ReferenceEquals(reference, linesOf))
+                {
+                    foreach (var floated in coordinates.FloatsBefore!.Reaching(linesOf, coordinates.Reader!, coordinates.Top, ref boxesVisited))
+                    {
+                        if (GetNextIntersectingFloatBox(floated, coordinates, floatProp, ref boxesVisited, 0, 0) is { } beside) return beside;
+                    }
+
                     return null;
                 }
 
@@ -1372,6 +1384,9 @@ namespace PeachBrackets.Html.Utils
             }
         }
 
+        /// <summary>Whether no float outside <paramref name="box"/> has an effect in it: it is a formatting context of its own, or columns that were made narrower to stand beside the float.</summary>
+        internal static bool KeepsOuterFloatsOut(CssBox box) => EstablishesIndependentFormattingContext(box) || box.ColumnsBesideFloats is not null;
+
         public static CssBox? GetLastLeftIntersectingFloatBox(CssBox box, CssLineBoxCoordinates coordinates)
         {
             // Asked for every word of every line: with no float anywhere in the document the answer is known before the
@@ -1407,6 +1422,8 @@ namespace PeachBrackets.Html.Utils
                     Right = coordinates.MaxRight,
                     LeftFloatsOnly = true,
                     Reader = box,
+                    FloatsBefore = coordinates.FloatsBefore,
+                    LinesOf = coordinates.Line.OwnerBox,
                     SeekPastGap = Math.Abs(coordinates.CurrentX - coordinates.Line.ContentLeft) < 0.01
                 };
 
@@ -1651,7 +1668,7 @@ namespace PeachBrackets.Html.Utils
             }
 
             var boxesVisited = 0;
-            var narrowest = FindNarrowestRightFloatBox(box, coordinates.CurrentY, coordinates.Line.ContentLeft, coordinates.PlacesTheOwner, ref boxesVisited);
+            var narrowest = FindNarrowestRightFloatBox(box, coordinates, ref boxesVisited);
             container.RecordFloatScanBoxVisits(boxesVisited);
             return narrowest;
         }
@@ -1662,8 +1679,10 @@ namespace PeachBrackets.Html.Utils
         /// first hit - the wrap-limit query needs the binding constraint among every float:right box
         /// covering this row, not merely the first one the traversal order happens to reach.
         /// </summary>
-        private static CssBox? FindNarrowestRightFloatBox(CssBox reference, double top, double lineLeft, bool isPlaced, ref int boxesVisited)
+        private static CssBox? FindNarrowestRightFloatBox(CssBox reference, CssLineBoxCoordinates coordinates, ref int boxesVisited)
         {
+            var top = coordinates.CurrentY;
+            var lineLeft = coordinates.Line.ContentLeft;
             CssBox? narrowest = null;
             var narrowestLeft = double.PositiveInfinity;
             var reader = reference;
@@ -1686,7 +1705,16 @@ namespace PeachBrackets.Html.Utils
                 // beside the floats (ExtentBesideFloats) is the same case here.
                 // A multi-column container that was narrowed to clear a float is a formatting context root that has
                 // already kept out of it (CssLayoutEngineColumns), so the float must not narrow the lines inside again.
-                if (!(isPlaced && ReferenceEquals(reference, reader)) && (EstablishesIndependentFormattingContext(reference) || reference.ColumnsBesideFloats is not null)) break;
+                if (!(coordinates.PlacesTheOwner && ReferenceEquals(reference, reader)) && KeepsOuterFloatsOut(reference)) break;
+
+                // From the block whose lines are laid out upwards nothing changes while they are.
+                if (ReferenceEquals(reference, coordinates.Line.OwnerBox))
+                {
+                    foreach (var floated in coordinates.FloatsBefore.Reaching(reference, reader, top, ref boxesVisited))
+                        ScanForNarrowestRightFloatBox(floated, reader, top, lineLeft, ref narrowest, ref narrowestLeft, ref boxesVisited);
+
+                    break;
+                }
 
                 var currentBoxIdx = reference.ParentBox.IndexOfChild(reference);
 
@@ -1714,9 +1742,9 @@ namespace PeachBrackets.Html.Utils
             // column box it appears in).
             // Where the float is in flow, in the frame of the line being laid out (CSS 2.1 section 9.4.3), not where it is drawn.
             // Only a right float is measured: this visits every box before the line, so the frame arithmetic stays behind the cheap test.
-            if (box.EffectiveFloatSide == Floating.Right)
+            if (box.IsFloated && box.EffectiveFloatSide == Floating.Right)
             {
-                var delta = box.IsFloated ? box.FrameDeltaFor(reader) : default;
+                var delta = box.FrameDeltaFor(reader);
                 var flowX = box.FlowLeftEdge + delta.X;
                 var flowTop = box.FlowOuterTopEdge + delta.Y;
                 var flowBottom = box.FlowOuterBottomEdge + delta.Y;
@@ -1733,6 +1761,9 @@ namespace PeachBrackets.Html.Utils
                     }
                 }
             }
+
+            // The floats inside a box that is a formatting context of its own, which a float is as well, stay inside it (CSS 2.1 section 9.4.1).
+            if (EstablishesIndependentFormattingContext(box)) return;
 
             foreach (var childBox in box.Boxes)
             {

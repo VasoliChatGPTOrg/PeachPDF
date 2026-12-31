@@ -80,6 +80,11 @@ namespace PeachBrackets.Html.Entities
         /// <summary>The box whose lines a <see cref="LeftFloatsOnly"/> lookup is made for: the frame the floats found are compared in.</summary>
         public CssBox? Reader { get; init; }
 
+        /// <summary>The block those lines belong to, and what the lookups before this one learned about the floats before it.</summary>
+        public CssBox? LinesOf { get; init; }
+
+        internal Utils.FloatsBeforeTheLines? FloatsBefore { get; init; }
+
         /// <summary>
         /// Set by the line-flow cursor lookup when the cursor is at the line's start (kept on across the whole chain of hops): a left float that
         /// overlaps the line vertically bounds it by its right edge whether or not it starts at the cursor (CSS 2.1 §9.5: a line box beside a

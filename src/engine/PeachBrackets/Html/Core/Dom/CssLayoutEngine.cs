@@ -2724,6 +2724,8 @@ namespace PeachBrackets.Html.Dom
         /// </param>
         private static void FinalizeLineBoxes(Canvas g, CssBox blockBox, int firstLine, bool blockFinished = true)
         {
+            var hasRelativeBox = firstLine < blockBox.LineBoxes.Count && HasInlineRelativeBox(blockBox);
+
             for (var i = firstLine; i < blockBox.LineBoxes.Count; i++)
             {
                 var lineBox = blockBox.LineBoxes[i];
@@ -2740,7 +2742,7 @@ namespace PeachBrackets.Html.Dom
                 ApplyVerticalAlignment(lineBox);
                 HeightenAtomicInlineRectangles(lineBox);
                 CoverAtomicLineUnits(lineBox);
-                ApplyInlineRelativeOffsets(blockBox, lineBox);
+                if (hasRelativeBox) ApplyInlineRelativeOffsets(blockBox, lineBox);
                 ComputeInlineSplitPieces(lineBox);
                 lineBox.AssignRectanglesToBoxes();
             }
@@ -2796,8 +2798,6 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static void ApplyInlineRelativeOffsets(CssBox blockBox, CssLineBox line)
         {
-            if (!HasInlineRelativeBox(blockBox)) return;
-
             var offsets = new Dictionary<CssBox, (double X, double Y)>();
 
             (double X, double Y) OffsetOf(CssBox box)
@@ -11431,41 +11431,52 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Recursively creates the rectangles of the blockBox, by bubbling from deep to outside the boxes
-        /// in the rectangle structure
+        /// Makes the rectangles of the inline boxes on <paramref name="line"/> from its words: each box that holds words gets one around them, and
+        /// <see cref="CssLineBox.UpdateRectangle"/> takes that to the boxes around it. It starts from the words of the line and not from the
+        /// boxes of the block, as a long paragraph has thousands of those and a line only a few.
         /// </summary>
-        private static void BubbleRectangles(CssBox box, CssLineBox line)
+        private static void BubbleRectangles(CssBox blockBox, CssLineBox line)
         {
-            if (box.Words.Count > 0)
+            List<(CssBox Box, double Left, double Top, double Right, double Bottom)> extents = [];
+
+            foreach (var word in line.Words)
             {
-                double x = float.MaxValue, y = float.MaxValue, r = float.MinValue, b = float.MinValue;
-                var any = false;
+                // An atomic inline's item stands for a box with a rectangle of its own (RegisterAtomicInlineRectangles).
+                if (word is CssRectAtomicInline) continue;
 
-                foreach (var word in line.Words)
+                var owner = word.OwnerBox;
+                var at = extents.Count - 1;
+                while (at >= 0 && !ReferenceEquals(extents[at].Box, owner)) at--;
+
+                if (at >= 0)
                 {
-                    if (!word.OwnerBox.Equals(box)) continue;
-
-                    // An atomic inline's item stands for a box with a rectangle of its own (RegisterAtomicInlineRectangles).
-                    if (word is CssRectAtomicInline) continue;
-
-                    any = true;
-                    x = Math.Min(x, word.Left);
-                    r = Math.Max(r, word.Right);
-                    y = Math.Min(y, word.Top);
-                    b = Math.Max(b, word.Bottom);
+                    var known = extents[at];
+                    extents[at] = (owner, Math.Min(known.Left, word.Left), Math.Min(known.Top, word.Top), Math.Max(known.Right, word.Right), Math.Max(known.Bottom, word.Bottom));
+                    continue;
                 }
 
-                if (!any) return;
+                if (!HoldsWordsOf(blockBox, owner)) continue;
 
-                line.UpdateRectangle(box, x, y, r, b);
+                // In document order, whatever order the words of right-to-left text stand in.
+                var place = extents.Count;
+                while (place > 0 && DomUtils.ComesBefore(owner, extents[place - 1].Box)) place--;
+
+                extents.Insert(place, (owner, word.Left, word.Top, word.Right, word.Bottom));
             }
-            else
+
+            foreach (var (box, left, top, right, bottom) in extents) line.UpdateRectangle(box, left, top, right, bottom);
+        }
+
+        /// <summary>Whether the words of <paramref name="owner"/> are content of <paramref name="blockBox"/>: no box between the two has words itself, which would be its whole content.</summary>
+        private static bool HoldsWordsOf(CssBox blockBox, CssBox owner)
+        {
+            for (CssBox? box = owner; box is not null; box = box.ParentBox)
             {
-                foreach (var b in box.Boxes)
-                {
-                    BubbleRectangles(b, line);
-                }
+                if (ReferenceEquals(box, blockBox)) return ReferenceEquals(owner, blockBox) || blockBox.Words.Count == 0;
+                if (!ReferenceEquals(box, owner) && box.Words.Count > 0) return false;
             }
+
+            return false;
         }
 
         /// <summary>

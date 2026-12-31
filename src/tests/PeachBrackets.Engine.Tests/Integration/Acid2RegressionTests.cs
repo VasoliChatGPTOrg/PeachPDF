@@ -593,7 +593,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             // white-space: pre-line }" rule (CssDefaults.cs) that matches every element without ever
             // setting `content` - per CSS2.1 this must compute to content:none (no box generated at
             // all), but DomParser.CorrectTextBoxes used to leave a real, empty, Display:inline
-            // ::before/::after CssBox on every element regardless, defeating CssBox.ActsAsInline's
+            // ::before/::after CssBox on every element regardless, defeating a
             // "Boxes.Count > 0" guard against misclassifying a genuinely empty block box as an
             // inline-only wrapper - which broke "#eyes-c" (a plain empty block meant to paint
             // bottom-most per Appendix E) into painting in the wrong stacking pass.

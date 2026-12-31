@@ -8893,7 +8893,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// How far this box and every box it lies in have been moved by relative positioning, which is how far a box drawn here is from where it is in flow.
         /// </summary>
-        private (double X, double Y) RelativeChainOffset(bool includeSelf)
+        internal (double X, double Y) RelativeChainOffset(bool includeSelf)
         {
             double x = 0, y = 0;
 

@@ -3706,7 +3706,7 @@ namespace PeachBrackets.Html.Parse
                 // default UA stylesheet's blanket ":before, :after { white-space: pre-line }" in
                 // CssDefaults.cs, which matches every element) leaves a real, empty, Display:inline
                 // CssBox on every element in every document - defeating any "this box has no real
-                // content" check elsewhere that inspects Boxes (e.g. CssBox.ActsAsInline's guard against
+                // content" check elsewhere that inspects Boxes (e.g. the guard against
                 // misclassifying a genuinely empty block box as an inline-only wrapper, which broke
                 // Acid2's own "#eyes-c" - a plain empty block meant to paint bottom-most per Appendix E -
                 // into painting in the wrong stacking pass entirely).
