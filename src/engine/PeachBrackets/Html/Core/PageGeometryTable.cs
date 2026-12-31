@@ -416,6 +416,9 @@ namespace PeachBrackets.Html
                 ? materialized
                 : pageIndex + 1);
 
+        /// <summary>The width and height, in layout units, below which a page area is none: the margins that leave less are not used.</summary>
+        internal const double SmallestPageArea = 1.0;
+
         /// <summary>
         /// <paramref name="ruleSelectionPageNumber"/> is the number fed to
         /// <see cref="HtmlContainerInt.PageStyleOf"/> for <c>:first</c>/<c>:left</c>/<c>:right</c>
@@ -478,7 +481,7 @@ namespace PeachBrackets.Html
             var (pL, pT, pR, pB) = (borderPadding.PaddingLeftPt, borderPadding.PaddingTopPt, borderPadding.PaddingRightPt, borderPadding.PaddingBottomPt);
 
             var bandHeight = sheetPxHeight - (mT + mB + bT + bB + pT + pB) * ppp;
-            if (bandHeight < 1.0)
+            if (bandHeight < SmallestPageArea)
             {
                 // Degenerate override (top+bottom margin/border/padding together consume the whole
                 // sheet): discard the whole vertical contribution - margin AND border/padding alike -
@@ -493,7 +496,7 @@ namespace PeachBrackets.Html
                 bT = bB = pT = pB = 0;
                 bandHeight = sheetPxHeight - (mT + mB) * ppp;
 
-                if (bandHeight < 1.0)
+                if (bandHeight < SmallestPageArea)
                 {
                     // Still degenerate - the resolved sheet itself is smaller than even the base
                     // margins allow (only reachable once a per-slot size override can make the sheet
@@ -510,21 +513,21 @@ namespace PeachBrackets.Html
             // arithmetic, which still owns the MarginLeft-relative "content-right edge" framing that
             // callers outside this table need; this field exists so a caller that only wants the slot's
             // own WIDTH (not an edge relative to the base left origin) doesn't have to re-derive it.
-            // Uses local fallback margins rather than reassigning mL/mR - a degenerate left/right
-            // override still reports its OWN resolved MarginLeftPt/MarginRightPt (e.g. for margin-box
-            // painting), exactly as before this field existed; only the derived band width falls back.
-            // Border/padding, unlike margin, ARE reset to zero on the degenerate fallback below (see the
-            // vertical fallback's own remarks on why) - MarginLeftPt/MarginRightPt keep this asymmetry
-            // with BorderLeftPt/etc for the same reason they always have with mL/mR themselves.
             var sheetPxWidth = sheetWidthPt * ppp;
             var bandWidth = sheetPxWidth - (mL + mR + bL + bR + pL + pR) * ppp;
-            if (bandWidth < 1.0)
+            if (bandWidth < SmallestPageArea)
             {
-                bandWidth = sheetPxWidth - (baseLPt + baseRPt) * ppp;
+                mL = baseLPt;
+                mR = baseRPt;
                 bL = bR = pL = pR = 0;
+                bandWidth = sheetPxWidth - (mL + mR) * ppp;
 
-                if (bandWidth < 1.0)
+                if (bandWidth < SmallestPageArea)
+                {
+                    mL = 0;
+                    mR = 0;
                     bandWidth = sheetPxWidth;
+                }
             }
 
             return new PageBandGeometry(

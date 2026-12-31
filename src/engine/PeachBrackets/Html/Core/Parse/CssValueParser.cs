@@ -378,7 +378,7 @@ namespace PeachBrackets.Html.Parse
             // box.Width/Height as a "pt" string to re-run layout (CssLayoutEngineFlex/Grid,
             // ItemContentCommit, a table caption's own Height) pre-divides by this same factor before
             // formatting, so this multiply round-trips those unchanged rather than double-scaling them.
-            return length.NeedsPixelsPerPointCatchUp ? result * pixelsPerPoint : result;
+            return WithinTheLargest(length.NeedsPixelsPerPointCatchUp ? result * pixelsPerPoint : result);
         }
 
         /// <summary>
@@ -445,7 +445,7 @@ namespace PeachBrackets.Html.Parse
         public static double ParseLength(LengthOrUnitless value, double hundredPercent, StyleCarrier box) =>
             value.IsUnitless
                 // GetEmHeight() is the font size in true points; the result is in layout units.
-                ? value.Unitless!.Value * box.GetEmHeight() * PixelsPerPointOf(box)
+                ? WithinTheLargest(value.Unitless!.Value * box.GetEmHeight() * PixelsPerPointOf(box))
                 : ParseLength(value.LengthOrCalc!.Value, hundredPercent, box);
 
         /// <summary>
@@ -588,7 +588,7 @@ namespace PeachBrackets.Html.Parse
                 // per-leaf inside CalcEvaluator (issue #829's fix, see NeedsPixelsPerPointCatchUp) - no
                 // further whole-result multiply, and no point re-parsing length as a literal Length below
                 // (a calc() string never succeeds Length.TryParse anyway).
-                return result;
+                return WithinTheLargest(result);
             }
 
             // Same absolute-length catch-up as the typed Length overload above (issue #814), now extended
@@ -600,13 +600,21 @@ namespace PeachBrackets.Html.Parse
             // genuinely unitless) does this fall back to the original re-parse, unchanged.
             if (needsPixelsPerPointCatchUp is { } catchUp)
             {
-                return catchUp ? result * pixelsPerPoint : result;
+                return WithinTheLargest(catchUp ? result * pixelsPerPoint : result);
             }
 
-            return Length.TryParse(length, out var parsed) && parsed.NeedsPixelsPerPointCatchUp
+            return WithinTheLargest(Length.TryParse(length, out var parsed) && parsed.NeedsPixelsPerPointCatchUp
                 ? result * pixelsPerPoint
-                : result;
+                : result);
         }
+
+        /// <summary>
+        /// The largest length a box is laid out with, in layout units: 2^25 CSS pixels, where browsers stop as well. A sum with a margin of 1e38pt loses everything else in it, and the pages
+        /// it spans cannot be counted.
+        /// </summary>
+        private const double LargestLength = 33554432 * 0.75;
+
+        private static double WithinTheLargest(double length) => Math.Clamp(length, -LargestLength, LargestLength);
 
         /// <summary>
         /// Parses a length. Lengths are followed by an unit identifier (e.g. 10px, 3.1em)

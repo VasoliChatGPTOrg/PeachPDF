@@ -217,11 +217,11 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("devanagari", 12, "१२.")]
         [InlineData("thai", 12, "๑๒.")]
         [InlineData("cjk-decimal", 12, "一二、")]
-        // "fixed" styles (§6.4) - in range, and beyond it (falls back to plain decimal).
+        // "fixed" styles (§6.4) - in range, and beyond it: the editor's draft of the level states "fallback: cjk-decimal" for both, which the 2021 text left out, and browsers do that.
         [InlineData("cjk-earthly-branch", 1, "子、")]
-        [InlineData("cjk-earthly-branch", 13, "13、")]
+        [InlineData("cjk-earthly-branch", 13, "一三、")]
         [InlineData("cjk-heavenly-stem", 1, "甲、")]
-        [InlineData("cjk-heavenly-stem", 11, "11、")]
+        [InlineData("cjk-heavenly-stem", 11, "一一、")]
         // Ethiopic numeric (§7.2)'s own algorithm.
         [InlineData("ethiopic-numeric", 100, "፻/ ")]
         // Armenian variants (§6.1) - lower-armenian is new; upper-armenian is an alias of armenian; both

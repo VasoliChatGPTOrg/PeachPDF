@@ -7,6 +7,12 @@ namespace PeachBrackets.Css
 {
     internal sealed class UnorderedOptionsConverter : IValueConverter
     {
+        /// <summary>
+        /// The most tokens a combination of options is looked for in. The search tries every run of tokens for every option, and no property combines options of that many; a stylesheet that
+        /// lost a brace has a declaration that goes on over rules and text, and reading one of a few hundred tokens took 20 seconds.
+        /// </summary>
+        internal const int MostTokens = 64;
+
         private readonly IValueConverter[] _converters;
 
         public UnorderedOptionsConverter(params IValueConverter[] converters)
@@ -16,6 +22,8 @@ namespace PeachBrackets.Css
 
         public IPropertyValue Convert(IReadOnlyList<Token> value)
         {
+            if (value.Count > MostTokens) return null;
+
             var list = new List<Token>(value);
             var options = new IPropertyValue[_converters.Length];
 

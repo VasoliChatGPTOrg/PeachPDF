@@ -209,12 +209,7 @@ public sealed partial class HtmlDocument : IDisposable
 
             // An @page { size } rule in the document replaces the configured sheet; the content area is what is left inside the margins.
             // The margins are read back from the container, since an @page margin rule corrects them in place while the document is parsed.
-            var resolvedSheet = ResolveSheet(container, sheet);
-            var content = new Size(
-                resolvedSheet.Width - ((container.MarginLeft + container.MarginRight) / unitsPerPoint),
-                resolvedSheet.Height - ((container.MarginTop + container.MarginBottom) / unitsPerPoint));
-            container.PageSize = Utils.ToPixels(content, unitsPerPoint);
-            container.Location = new PaintPoint(container.MarginLeft, container.MarginTop);
+            PlacePageArea(container, ResolveSheet(container, sheet), unitsPerPoint);
 
             // An element with a @starting-style runs from it as the document first appears.
             document.StartEntryTransitions();
@@ -300,14 +295,7 @@ public sealed partial class HtmlDocument : IDisposable
             if (styleSheet is not null)
                 DomParser.CascadeApplyPageStyles(container, container.Root!);
 
-            sheet = ResolveSheet(container, sheet, readRuleSize: styleSheet is not null);
-
-            // The content page size is the sheet less its margins, and the document origin sits at the top-left of that band.
-            var content = new Size(
-                sheet.Width - ((container.MarginLeft + container.MarginRight) / unitsPerPoint),
-                sheet.Height - ((container.MarginTop + container.MarginBottom) / unitsPerPoint));
-            container.PageSize = Utils.ToPixels(content, unitsPerPoint);
-            container.Location = new PaintPoint(container.MarginLeft, container.MarginTop);
+            PlacePageArea(container, ResolveSheet(container, sheet, readRuleSize: styleSheet is not null), unitsPerPoint);
 
             // An element with a @starting-style runs from it as the document first appears.
             document.StartEntryTransitions();
@@ -2058,6 +2046,21 @@ public sealed partial class HtmlDocument : IDisposable
     private static Size ResolveSheet(HtmlContainerInt container, Size scaledSheet, bool readRuleSize = true) =>
         readRuleSize && container.CssPageSize is { } cssSheet ? cssSheet : scaledSheet;
 
+    /// <summary>
+    /// Makes the page area of <paramref name="container"/> what the margins leave of <paramref name="sheet"/>, with the origin of the document in its top-left corner. Margins that leave no room
+    /// are given up, as browsers do: a page area of no size would hold none of the document.
+    /// </summary>
+    private static void PlacePageArea(HtmlContainerInt container, Size sheet, double unitsPerPoint)
+    {
+        var (width, height) = (sheet.Width * unitsPerPoint, sheet.Height * unitsPerPoint);
+
+        if (width - container.MarginLeft - container.MarginRight < PageGeometryTable.SmallestPageArea) container.MarginLeft = container.MarginRight = 0;
+        if (height - container.MarginTop - container.MarginBottom < PageGeometryTable.SmallestPageArea) container.MarginTop = container.MarginBottom = 0;
+
+        container.PageSize = new Size(width - container.MarginLeft - container.MarginRight, height - container.MarginTop - container.MarginBottom);
+        container.Location = new PaintPoint(container.MarginLeft, container.MarginTop);
+    }
+
     // Whether this document is answering a script's layout reads while the scripts first run (see ProbeHostAsync); its boxes are then the scripts', not yet the document's.
     private bool _hostPhase;
 
@@ -2217,12 +2220,7 @@ public sealed partial class HtmlDocument : IDisposable
         if (before is not null)
             StartTransitionsFrom(before);
 
-        var resolvedSheet = ResolveSheet(_container, sheet);
-        var content = new Size(
-            resolvedSheet.Width - ((_container.MarginLeft + _container.MarginRight) / units),
-            resolvedSheet.Height - ((_container.MarginTop + _container.MarginBottom) / units));
-        _container.PageSize = Utils.ToPixels(content, units);
-        _container.Location = new PaintPoint(_container.MarginLeft, _container.MarginTop);
+        PlacePageArea(_container, ResolveSheet(_container, sheet), units);
 
         _container.ClipReport.Words.Clear();
         _container.SelectionModel = null;

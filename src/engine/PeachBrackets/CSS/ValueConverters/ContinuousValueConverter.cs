@@ -23,7 +23,7 @@ namespace PeachBrackets.Css
 
             while (list.Count != 0)
             {
-                var option = _converter.VaryStart(list);
+                var option = _converter.VaryStart(list, UnorderedOptionsConverter.MostTokens);
 
                 if (option == null) return null;
 

@@ -47,7 +47,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (style.Equals(Keywords.DecimalLeadingZero, StringComparison.OrdinalIgnoreCase))
             {
-                return number.ToString("00", CultureInfo.InvariantCulture);
+                // The padding counts the sign of a negative number: -5, not -05 (section 3.7).
+                return number.ToString(number < 0 ? "0" : "00", CultureInfo.InvariantCulture);
             }
 
             // "numeric" system (CSS Counter Styles Level 3 §6.1) - positional digit substitution, e.g.
@@ -58,19 +59,16 @@ namespace PeachBrackets.Html.Dom
                 return positional;
             }
 
-            // "fixed" system (§6.4) - a finite, non-repeating symbol list; out of range falls through
-            // to decimal below, same as every other unrepresentable case.
-            var fixedSymbol = CommonUtils.ConvertToFixedCjkSymbol(number, style);
-            if (fixedSymbol is not null)
+            // "fixed" system (§6.4) - a finite, non-repeating symbol list, with cjk-decimal outside it.
+            if (style.Equals(Keywords.CjkEarthlyBranch, StringComparison.OrdinalIgnoreCase) || style.Equals(Keywords.CjkHeavenlyStem, StringComparison.OrdinalIgnoreCase))
             {
-                return fixedSymbol;
+                return CommonUtils.ConvertToFixedCjkSymbol(number, style) ?? FormatCounterValue(number, Keywords.CjkDecimal);
             }
 
             // The longhand East Asian styles (section 7.1): additive over -9999..9999, cjk-decimal outside it.
             if (EastAsianCounterStyles.IsEastAsianCounterStyle(style))
             {
-                return EastAsianCounterStyles.Format(number, style)
-                    ?? CommonUtils.ConvertToPositionalNumber(number, Keywords.CjkDecimal)!;
+                return EastAsianCounterStyles.Format(number, style) ?? FormatCounterValue(number, Keywords.CjkDecimal);
             }
 
             if (style.Equals(Keywords.EthiopicNumeric, StringComparison.OrdinalIgnoreCase) && number >= 1)
@@ -90,6 +88,10 @@ namespace PeachBrackets.Html.Dom
             {
                 return "▸"; // U+25B8 BLACK RIGHT-POINTING SMALL TRIANGLE
             }
+
+            if (style.Equals(Keywords.Disc, StringComparison.OrdinalIgnoreCase)) return "•"; // U+2022 BULLET
+            if (style.Equals(Keywords.Circle, StringComparison.OrdinalIgnoreCase)) return "◦"; // U+25E6 WHITE BULLET
+            if (style.Equals(Keywords.Square, StringComparison.OrdinalIgnoreCase)) return "▪"; // U+25AA BLACK SMALL SQUARE
 
             if (CommonUtils.IsAlphabeticCounterStyle(style))
             {

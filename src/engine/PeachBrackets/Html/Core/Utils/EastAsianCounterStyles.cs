@@ -21,7 +21,7 @@ namespace PeachBrackets.Html.Utils
     /// groups when the lower group is below 1000 or a group was skipped, and never trails (<c>1100</c> is <c>一千一百</c>, <c>1001</c> is
     /// <c>一千零一</c>). An informal style leaves out the <c>一</c> before a <c>十</c> that opens a group (<c>十</c>, <c>十一</c>,
     /// <c>一万零十</c>) but keeps it inside a larger one (<c>一百一十</c>, <c>一千零一十</c>). The Korean and Japanese styles write no <c>零</c>
-    /// (<c>101</c> is <c>百一</c>), and an informal one leaves out every <c>一</c> before a unit.
+    /// (<c>101</c> is <c>百一</c>), and an informal one leaves out every <c>一</c> before a unit. Korean has a space between two groups (<c>일만 일</c>).
     /// </para>
     /// </remarks>
     internal static class EastAsianCounterStyles
@@ -111,6 +111,7 @@ namespace PeachBrackets.Html.Utils
 
                 if (s.Family == Family.Chinese && written && (zeroPending || group < 1000)) sb.Append(s.Digits[0]);
                 zeroPending = false;
+                if (s.Family == Family.Korean && written) sb.Append(' ');
 
                 AppendGroup(sb, group, s, i > 0);
                 if (i > 0) sb.Append(s.GroupUnits[i]);

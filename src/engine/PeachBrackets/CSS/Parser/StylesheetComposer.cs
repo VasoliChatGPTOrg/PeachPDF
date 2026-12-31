@@ -1316,6 +1316,12 @@ namespace PeachBrackets.Css
         }
 
         /// <summary>
+        /// How deep a rule may be nested in others. Its selector holds those of all the rules around it, so reading a stylesheet takes with the third power of the depth; what is nested deeper is
+        /// a stylesheet that lost its closing braces, and applies to nothing.
+        /// </summary>
+        private const int MostNestedRules = 128;
+
+        /// <summary>
         /// Builds a <see cref="StyleRule"/> from a nested prelude (source span
         /// <c>[preludeStart, bracePosition)</c>) resolved against the enclosing rule's selector, consumes
         /// its declaration block from the live stream, and attaches it to the parent rule via
@@ -1325,13 +1331,13 @@ namespace PeachBrackets.Css
         private void CreateNestedStyleRule(int preludeStart, int braceStart)
         {
             StyleRule parent = null;
+            var depth = 0;
             foreach (var node in _nodes)
             {
-                if (node is StyleRule styleRule)
-                {
-                    parent = styleRule;
-                    break;
-                }
+                if (node is not StyleRule styleRule) continue;
+
+                parent ??= styleRule;
+                depth++;
             }
 
             var preludeText = _lexer.Source.Text.Substring(preludeStart, braceStart - preludeStart);
@@ -1345,7 +1351,7 @@ namespace PeachBrackets.Css
             // the universal selector would apply it to the whole document instead of discarding it.
             var parentText = parent?.Selector?.Text;
 
-            var selector = parentText is null
+            var selector = parentText is null || depth > MostNestedRules
                 ? null
                 : _parser.ParseSelector(ResolveNestedSelector(preludeText, parentText));
 

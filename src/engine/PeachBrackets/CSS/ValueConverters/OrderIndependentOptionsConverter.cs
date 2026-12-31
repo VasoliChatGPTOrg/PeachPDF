@@ -32,6 +32,8 @@ namespace PeachBrackets.Css
 
         public IPropertyValue Convert(IReadOnlyList<Token> value)
         {
+            if (value.Count > UnorderedOptionsConverter.MostTokens) return null;
+
             // Fast path: match the operands in declaration order, identical to WithAny. This covers every
             // already-ordered value and keeps its serialization byte-for-byte the same.
             var list = new List<Token>(value);

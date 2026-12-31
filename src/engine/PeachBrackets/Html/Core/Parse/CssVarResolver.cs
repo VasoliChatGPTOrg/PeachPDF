@@ -55,6 +55,12 @@ namespace PeachBrackets.Html.Parse
         }
 
         /// <summary>
+        /// The most characters a value may have with its variables in it. Thirty variables that each hold the next one twice would make a gigabyte of a few hundred characters; a longer
+        /// value is invalid (CSS Custom Properties 1 section 3.3). A picture in a <c>data:</c> address has room.
+        /// </summary>
+        private const int LongestSubstitution = 8 * 1024 * 1024;
+
+        /// <summary>
         /// Resolves every var(...) occurrence in <paramref name="value"/> to plain text. Quote-aware (so
         /// `content: "var(--x)"` is left untouched) and paren-depth-aware (so a fallback containing nested
         /// commas, e.g. `var(--a, var(--b, red))` or a fallback with a comma-taking function, splits correctly).
@@ -70,6 +76,8 @@ namespace PeachBrackets.Html.Parse
             var i = 0;
             while (i < value.Length)
             {
+                if (sb.Length > LongestSubstitution) return new VarResolution(false, null);
+
                 if (TryMatchVarCall(value, i, out var argsStart, out var callEnd))
                 {
                     var (name, fallback) = SplitFirstTopLevelComma(value, argsStart, callEnd - 1);

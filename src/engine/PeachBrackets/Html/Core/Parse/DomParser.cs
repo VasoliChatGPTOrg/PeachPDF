@@ -986,11 +986,12 @@ namespace PeachBrackets.Html.Parse
                 else
                 {
                     // "size: 0" parses as a length (the shared grammar accepts unitless zero), but a
-                    // degenerate zero/negative page dimension is rejected as it always was - and now
-                    // rejects the whole declaration rather than squaring the other dimension. A token
-                    // that isn't a <length> at all (%/vw/ch/garbage) returns null here → also invalid.
+                    // page of no width or height, or of less than a page area may have, holds nothing (and
+                    // a document would have a page for every hair of its height): it rejects the whole
+                    // declaration rather than squaring the other dimension. A token that isn't a <length>
+                    // at all (%/vw/ch/garbage) returns null here → also invalid.
                     var pt = ParseSizeDimensionToPdfPoints(part, context);
-                    if (pt is not > 0) invalid = true;
+                    if (pt is not >= PageGeometryTable.SmallestPageArea) invalid = true;
                     else if (firstLength == null) firstLength = pt;
                     else if (secondLength == null) secondLength = pt;
                     else invalid = true; // more than two lengths

@@ -236,7 +236,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
         public void ConvertToAlphaNumber_KanaAlphabets_DoNotThrowPastFirstWraparound(string style)
         {
             // hiragana/katakana are 48 characters; hiragana-iroha/katakana-iroha are 47 (excluding ん) -
-            // ConvertToSpecificNumbers2 previously hard-coded a 48-character alphabet's arithmetic, which
+            // The kana converter previously hard-coded a 48-character alphabet's arithmetic, which
             // threw IndexOutOfRangeException for any 47-character alphabet value >= 48.
             for (var number = 1; number <= 200; number++)
             {

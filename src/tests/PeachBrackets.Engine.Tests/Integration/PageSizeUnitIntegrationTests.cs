@@ -90,6 +90,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("-5em 40mm")]      // a negative dimension
         [InlineData("10em 20em 30em")] // more than two lengths
         [InlineData("a4 40em")]        // a named size can't combine with a length
+        [InlineData("300pt 0.0001pt")] // a sheet that holds nothing: a document had a page for every hair of its height, 100,000 of them
+        [InlineData("1e-40pt")]
         public async Task Size_InvalidToken_DropsWholeDeclaration(string size)
         {
             var container = await BuildAsync($$"""

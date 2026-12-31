@@ -7356,10 +7356,11 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Whether the first row avoids a break inside it and had a cell stop at the foot of the page, or reaches over the foot with no more than the end of its box, below
         /// what stands above the table there: the table goes to the next page whole, as its captions and its header would be left alone. At the top of a page the row
-        /// is divided whatever it asks (css-break-3 section 4.4).
+        /// is divided whatever it asks (css-break-3 section 4.4). A table that is itself an item of a flex row or a grid stands where the row of items does, and cannot
+        /// go anywhere on its own.
         /// </summary>
         private bool TakesTheTableToTheNextPage(CssBox row, HtmlContainerInt? container, TableRowCursor cursor, int slot, double pageHeight) =>
-            !_continuesAPreviousPass && !_isVertical && _enclosingGrid is null && pageHeight < double.MaxValue - 1
+            !_continuesAPreviousPass && !_isVertical && !_tableBox.PositionAssignedByEngine && _enclosingGrid is null && pageHeight < double.MaxValue - 1
             && container is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } page }
             && page.SlotIndex == slot && _tableBox.Location.Y - HtmlContainerInt.PageBoundaryEpsilon > Grid(container).PageTopOf(slot)
             && !RowHoldsAnInternalForcedBreak(row)
@@ -7880,7 +7881,7 @@ namespace PeachBrackets.Html.Dom
             var over = rowMaxBottom + (_collapsedBorders is null || RepeatedFooterHeight > 0 ? 0 : HalfOfTheLineBelow(row)) - foot;
             return (false, rowMaxBottom - Math.Clamp(over, 0, MaxRoomTakenFromARowAtTheFoot));
 
-            static double HalfOfTheLineBelow(CssBox row) => row.Boxes.Max(cell => cell is CssSpacingBox ? 0 : cell.ActualBorderBottomWidth);
+            static double HalfOfTheLineBelow(CssBox row) => row.Boxes.Where(static cell => cell is not CssSpacingBox).Select(static cell => cell.ActualBorderBottomWidth).DefaultIfEmpty().Max();
         }
 
         /// <summary>Whether <paramref name="row"/> is one of the header or the footer, which are laid out before their place on a page is known.</summary>

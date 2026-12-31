@@ -12,7 +12,6 @@
 
 using PeachDrawing.Text.Shaping;
 using PeachDrawing.Text.Unicode;
-using MimeKit;
 using PeachBrackets.Css;
 using PeachDrawing.Core;
 using PeachBrackets.Html;
@@ -405,8 +404,7 @@ namespace PeachBrackets.Svg
                 // Detect SVG the same way ImageLoadHandler does: the href's .svg extension or a
                 // Content-Type: image/svg+xml response header.
                 var srcHintsSvg = href.Split('?', '#')[0].EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
-                var contentTypeHintsSvg = response.ResponseHeaders?.TryGetValue("Content-Type", out var contentTypeValues) == true
-                    && contentTypeValues.Select(ContentType.Parse).Any(ct => ct.IsMimeType("image", "svg+xml"));
+                var contentTypeHintsSvg = CommonUtils.IsServedAs(response, "image", "svg+xml");
                 var isSvg = srcHintsSvg || contentTypeHintsSvg;
 
                 // A fetched SVG's own nested <image>s resolve relative to the SVG's own URL.
@@ -416,7 +414,7 @@ namespace PeachBrackets.Svg
             catch (Exception ex) when (ex is not SynchronousOnlyViolationException)
             {
                 // A transport failure (DNS/connection/TLS/timeout thrown by a user-supplied network
-                // loader) or a malformed Content-Type header must not abort the whole render: this
+                // loader) must not abort the whole render: this
                 // <image> is skipped and left blank (the same outcome as a missing resource), while
                 // the rest of the SVG - and any other prefetched images - still render. This is a
                 // deliberate swallow; HtmlContainerInt.RenderError builds the exception that aborts the

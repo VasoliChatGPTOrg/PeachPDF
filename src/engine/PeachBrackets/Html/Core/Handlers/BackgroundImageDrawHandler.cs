@@ -256,6 +256,9 @@ namespace PeachBrackets.Html.Handlers
         /// </summary>
         private const int MaxTilesPerAxis = 20_000;
 
+        /// <summary>The smallest a tile that repeats in both directions is drawn, in layout units. A finer pattern is one tone at any resolution, and a page has millions of its tiles.</summary>
+        private const double SmallestTile = 0.5;
+
         /// <summary>
         /// Computes the first tile position at or before <paramref name="rangeStart"/>, without
         /// looping (a naive "subtract tileSize until in range" loop can run unreasonably long for
@@ -299,6 +302,7 @@ namespace PeachBrackets.Html.Handlers
         /// </summary>
         private static void DrawRepeat(Canvas g, Image image, Rect rectangle, Rect srcRect, Rect destRect, ImageSampling sampling, ImageOrientation orientation)
         {
+            destRect = new Rect(destRect.X, destRect.Y, Math.Max(destRect.Width, SmallestTile), Math.Max(destRect.Height, SmallestTile));
             var startX = FirstTileStart(destRect.X, destRect.Width, rectangle.X);
             var startY = FirstTileStart(destRect.Y, destRect.Height, rectangle.Y);
 

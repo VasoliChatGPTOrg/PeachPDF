@@ -89,6 +89,9 @@ namespace PeachBrackets.Css
         /// </summary>
         public bool Forgiving { get; set; }
 
+        /// <summary>Whether this reads an argument of <c>:has()</c>, at any depth: another <c>:has()</c> is not valid there (Selectors 4 section 4.5).</summary>
+        private bool _isInsideHas;
+
         // How many alternatives of a forgiving list were kept.
         private int _kept;
 
@@ -248,6 +251,7 @@ namespace PeachBrackets.Css
             _valid = true;
             IsNested = false;
             Forgiving = false;
+            _isInsideHas = false;
             _kept = 0;
             _ready = true;
             _attributeSelector = attributeSelector;
@@ -693,7 +697,9 @@ namespace PeachBrackets.Css
 
         private SelectorConstructor CreateChild()
         {
-            return Pool.NewSelectorConstructor(_attributeSelector, _pseudoClassSelector, _pseudoElementSelector);
+            var child = Pool.NewSelectorConstructor(_attributeSelector, _pseudoClassSelector, _pseudoElementSelector);
+            child._isInsideHas = _isInsideHas;
+            return child;
         }
 
         private abstract class FunctionState : IDisposable
@@ -750,10 +756,13 @@ namespace PeachBrackets.Css
         private sealed class HasFunctionState : FunctionState
         {
             private readonly SelectorConstructor _nested;
+            private readonly bool _isNested;
 
             public HasFunctionState(SelectorConstructor parent)
             {
+                _isNested = parent._isInsideHas;
                 _nested = parent.CreateChild();
+                _nested._isInsideHas = true;
             }
 
             protected override bool OnToken(Token token)
@@ -772,7 +781,7 @@ namespace PeachBrackets.Css
                 var valid = _nested.IsValid;
                 var sel = _nested.GetRelativeResult();
 
-                return valid ? new HasSelector(sel) : null;
+                return valid && !_isNested ? new HasSelector(sel) : null;
             }
 
             public override void Dispose()

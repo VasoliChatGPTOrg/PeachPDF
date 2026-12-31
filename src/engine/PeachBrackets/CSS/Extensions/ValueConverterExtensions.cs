@@ -12,9 +12,10 @@ namespace PeachBrackets.Css
             return converter.Convert(System.Array.Empty<Token>());
         }
 
-        public static IPropertyValue VaryStart(this IValueConverter converter, List<Token> list)
+        /// <summary>Converts the longest run at the start of <paramref name="list"/> that <paramref name="converter"/> takes, of no more than <paramref name="most"/> tokens, and removes it.</summary>
+        public static IPropertyValue VaryStart(this IValueConverter converter, List<Token> list, int most = int.MaxValue)
         {
-            for (var count = list.Count; count > 0; count--)
+            for (var count = System.Math.Min(list.Count, most); count > 0; count--)
             {
                 if (list[count - 1].Type == TokenType.Whitespace)
                 {
@@ -34,6 +35,21 @@ namespace PeachBrackets.Css
             }
 
             return converter.ConvertDefault();
+        }
+
+        /// <summary>
+        /// Converts all of <paramref name="list"/>, for a converter nothing comes after: a shorter run would leave tokens nobody takes. Null when
+        /// <paramref name="converter"/> does not take it.
+        /// </summary>
+        public static IPropertyValue TakeTheRest(this IValueConverter converter, List<Token> list)
+        {
+            var count = list.Count;
+            while (count > 0 && list[count - 1].Type == TokenType.Whitespace) count--;
+            if (count == 0) return converter.ConvertDefault();
+
+            var value = converter.Convert(list.GetRange(0, count));
+            if (value != null) list.Clear();
+            return value;
         }
 
         public static IPropertyValue VaryAll(this IValueConverter converter, List<Token> list)

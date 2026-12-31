@@ -20,29 +20,15 @@ namespace PeachBrackets.Css
 
         public IPropertyValue Convert(IReadOnlyList<Token> value)
         {
-            var enumerator = value.GetEnumerator();
-
-            while (enumerator.MoveNext() && enumerator.Current.Type == TokenType.Whitespace)
-            {
-                //Empty on purpose.
-            }
-
-            if (enumerator.Current.Type != TokenType.Ident)
+            var tokens = value.Where(static token => token.Type != TokenType.Whitespace).ToList();
+            if (tokens.Count == 0 || tokens[0].Type != TokenType.Ident)
                 return null;
 
-            var consumedPrefix = _prefixKeywords.FindIs(enumerator.Current.Data);
+            var consumedPrefix = _prefixKeywords.FindIs(tokens[0].Data);
             if (consumedPrefix is null)
                 return null;
 
-            var remainingTokens = new List<Token>();
-
-            while (enumerator.MoveNext())
-            {
-                if (enumerator.Current.Type == TokenType.Whitespace)
-                    continue;
-
-                remainingTokens.Add(enumerator.Current);
-            }
+            var remainingTokens = tokens.GetRange(1, tokens.Count - 1);
 
             var result = _converter.Convert(remainingTokens);
 

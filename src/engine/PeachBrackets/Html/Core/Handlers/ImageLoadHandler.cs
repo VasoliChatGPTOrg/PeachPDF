@@ -10,7 +10,6 @@
 // - Sun Tsu,
 // "The Art of War"
 
-using MimeKit;
 using PeachPDF;
 using PeachDrawing.Core;
 using PeachBrackets.Html.Parse;
@@ -340,8 +339,7 @@ namespace PeachBrackets.Html.Handlers
                 _imageStream = networkResponse.ResourceStream;
                 FinalAddress = networkResponse.FinalAddress;
 
-                var contentTypeHintsSvg = networkResponse.ResponseHeaders?.TryGetValue("Content-Type", out var contentTypeValues) == true
-                    && contentTypeValues.Select(ContentType.Parse).Any(ct => ct.IsMimeType("image", "svg+xml"));
+                var contentTypeHintsSvg = CommonUtils.IsServedAs(networkResponse, "image", "svg+xml");
 
                 if (_disposed is false)
                 {

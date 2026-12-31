@@ -10,12 +10,14 @@
 // - Sun Tsu,
 // "The Art of War"
 
+using MimeKit;
 using PeachBrackets.Css;
 using PeachDrawing.Core;
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace PeachBrackets.Html.Utils
@@ -25,6 +27,14 @@ namespace PeachBrackets.Html.Utils
     /// </summary>
     internal static class CommonUtils
     {
+        /// <summary>
+        /// Whether a resource came with this media type. A media type that is not well-formed is none: the author of a document, or the server, wrote it, and the document is rendered without
+        /// the resource (RFC 9110 section 8.3).
+        /// </summary>
+        internal static bool IsServedAs(RNetworkResponse response, string type, string subtype) =>
+            response.ResponseHeaders?.TryGetValue("Content-Type", out var values) == true
+            && values.Any(value => ContentType.TryParse(value, out var contentType) && contentType.IsMimeType(type, subtype));
+
         // UTS #51 Emoji codepoints whose Unicode 17 Line_Break class is ID or EB, plus RI (paired into
         // flag graphemes by StringInfo). Emoji membership alone is not a wrap opportunity: keycaps are
         // NU/CM, © is AL, and ❨ is OP.
@@ -70,10 +80,7 @@ namespace PeachBrackets.Html.Utils
             { "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX" },
             { "", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC" },
             { "", "C", "CC", "CCC", "CD", "D", "DC", "DCC", "DCCC", "CM" },
-            {
-                "", "M", "MM", "MMM", "M(V)", "(V)", "(V)M",
-                "(V)MM", "(V)MMM", "M(X)"
-            }
+            { "", "M", "MM", "MMM", "", "", "", "", "", "" }
         };
 
         /// <summary>
@@ -81,9 +88,8 @@ namespace PeachBrackets.Html.Utils
         /// <c>@counter-style</c>. Row 3 (thousands) is each units-row letter with a geresh (U+05F3)
         /// appended, per the spec's <c>additive-symbols</c> list (e.g. 1000 is "\5D0\5F3", the same
         /// letter as 1 plus a geresh) - added here since the 3-row table previously in this file
-        /// silently dropped the thousands digit entirely for any value >= 1000. Capped at 9999 (not
-        /// the spec's full 1-10999 range) to match the same 4-row/9999 depth already used for
-        /// Armenian/Georgian below, rather than adding a 10000 special case matching neither pattern.
+        /// silently dropped the thousands digit entirely for any value >= 1000. 10000 is written by
+        /// <see cref="Additive"/>.
         /// 15 and 16 need a further, non-tabular override - see <see cref="ConvertToHebrewNumber"/>.
         /// </summary>
         private static readonly string[,] _hebrewDigitsTable =
@@ -94,11 +100,13 @@ namespace PeachBrackets.Html.Utils
             { "א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ז׳", "ח׳", "ט׳" }
         };
 
+        /// <summary>Table to convert numbers into Georgian digits (CSS Counter Styles Level 3 section 6.1); 10000 is written by <see cref="Additive"/>.</summary>
         private static readonly string[,] _georgianDigitsTable =
         {
             { "ა", "ბ", "გ", "დ", "ე", "ვ", "ზ", "ჱ", "თ" },
-            { "ი", "პ", "ლ", "მ", "ნ", "ჲ", "ო", "პ", "ჟ" },
-            { "რ", "ს", "ტ", "ჳ", "ფ", "ქ", "ღ", "ყ", "შ" }
+            { "ი", "კ", "ლ", "მ", "ნ", "ჲ", "ო", "პ", "ჟ" },
+            { "რ", "ს", "ტ", "ჳ", "ფ", "ქ", "ღ", "ყ", "შ" },
+            { "ჩ", "ც", "ძ", "წ", "ჭ", "ხ", "ჴ", "ჯ", "ჰ" }
         };
 
         /// <summary>
@@ -126,11 +134,17 @@ namespace PeachBrackets.Html.Utils
             { "ռ", "ս", "վ", "տ", "ր", "ց", "ւ", "փ", "ք" }
         };
 
+        private static readonly string[] _lowerGreekLetters = LettersOf("αβγδεζηθικλμνξοπρστυφχψω");
+        private static readonly string[] _lowerLatinLetters = LettersOf("abcdefghijklmnopqrstuvwxyz");
+        private static readonly string[] _upperLatinLetters = LettersOf("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+
+        private static string[] LettersOf(string letters) => Array.ConvertAll(letters.ToCharArray(), static letter => letter.ToString());
+
         /// <summary>Dictionary-order hiragana lettering - CSS Counter Styles Level 3 §6.2's "hiragana"
         /// <c>@counter-style</c>.</summary>
         private static readonly string[] _hiraganaDigitsTable =
         [
-            "あ", "ぃ", "ぅ", "ぇ", "ぉ", "か", "き", "く", "け", "こ", "さ", "し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ", "ね", "の", "は", "ひ", "ふ", "へ", "ほ", "ま", "み", "む", "め", "も", "ゃ", "ゅ", "ょ", "ら", "り", "る", "れ", "ろ", "ゎ", "ゐ", "ゑ", "を", "ん"
+            "あ", "い", "う", "え", "お", "か", "き", "く", "け", "こ", "さ", "し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な", "に", "ぬ", "ね", "の", "は", "ひ", "ふ", "へ", "ほ", "ま", "み", "む", "め", "も", "や", "ゆ", "よ", "ら", "り", "る", "れ", "ろ", "わ", "ゐ", "ゑ", "を", "ん"
         ];
 
         /// <summary>
@@ -485,22 +499,22 @@ namespace PeachBrackets.Html.Utils
         private static readonly FrozenDictionary<string, Func<int, string>> _alphabeticConverters =
             new Dictionary<string, Func<int, string>>(StringComparer.OrdinalIgnoreCase)
             {
-                { Keywords.LowerGreek, ConvertToGreekNumber },
+                { Keywords.LowerGreek, n => Alphabetic(n, _lowerGreekLetters) },
                 { Keywords.LowerRoman, n => ConvertToRomanNumbers(n, true) },
                 { Keywords.UpperRoman, n => ConvertToRomanNumbers(n, false) },
-                { Keywords.Armenian, n => ConvertToSpecificNumbers(n, _armenianDigitsTable) },
-                { Keywords.UpperArmenian, n => ConvertToSpecificNumbers(n, _armenianDigitsTable) },
-                { Keywords.LowerArmenian, n => ConvertToSpecificNumbers(n, _lowerArmenianDigitsTable) },
-                { Keywords.Georgian, n => ConvertToSpecificNumbers(n, _georgianDigitsTable) },
+                { Keywords.Armenian, n => Additive(n, _armenianDigitsTable, last: 9999) },
+                { Keywords.UpperArmenian, n => Additive(n, _armenianDigitsTable, last: 9999) },
+                { Keywords.LowerArmenian, n => Additive(n, _lowerArmenianDigitsTable, last: 9999) },
+                { Keywords.Georgian, n => Additive(n, _georgianDigitsTable, last: 19999, tenThousand: "ჵ") },
                 { Keywords.Hebrew, ConvertToHebrewNumber },
-                { Keywords.Hiragana, n => ConvertToSpecificNumbers2(n, _hiraganaDigitsTable) },
-                { Keywords.HiraganaIroha, n => ConvertToSpecificNumbers2(n, _hiraganaIrohaDigitsTable) },
-                { Keywords.Katakana, n => ConvertToSpecificNumbers2(n, _satakanaDigitsTable) },
-                { Keywords.KatakanaIroha, n => ConvertToSpecificNumbers2(n, _katakanaIrohaDigitsTable) },
-                { Keywords.LowerAlpha, n => ConvertToEnglishNumber(n, true) },
-                { Keywords.LowerLatin, n => ConvertToEnglishNumber(n, true) },
-                { Keywords.UpperAlpha, n => ConvertToEnglishNumber(n, false) },
-                { Keywords.UpperLatin, n => ConvertToEnglishNumber(n, false) }
+                { Keywords.Hiragana, n => Alphabetic(n, _hiraganaDigitsTable) },
+                { Keywords.HiraganaIroha, n => Alphabetic(n, _hiraganaIrohaDigitsTable) },
+                { Keywords.Katakana, n => Alphabetic(n, _satakanaDigitsTable) },
+                { Keywords.KatakanaIroha, n => Alphabetic(n, _katakanaIrohaDigitsTable) },
+                { Keywords.LowerAlpha, n => Alphabetic(n, _lowerLatinLetters) },
+                { Keywords.LowerLatin, n => Alphabetic(n, _lowerLatinLetters) },
+                { Keywords.UpperAlpha, n => Alphabetic(n, _upperLatinLetters) },
+                { Keywords.UpperLatin, n => Alphabetic(n, _upperLatinLetters) }
             }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -512,7 +526,7 @@ namespace PeachBrackets.Html.Utils
         public static bool IsAlphabeticCounterStyle(string style) => _alphabeticConverters.ContainsKey(style);
 
         /// <summary>
-        /// Convert number to alphanumeric system by the requested style (UpperAlpha, LowerRoman, Hebrew, etc.).
+        /// Convert number to alphanumeric system by the requested style (UpperAlpha, LowerRoman, Hebrew, etc.): empty for a number outside the range of the style.
         /// </summary>
         /// <param name="number">the number to convert</param>
         /// <param name="style">the css style to convert by</param>
@@ -524,11 +538,14 @@ namespace PeachBrackets.Html.Utils
 
             return _alphabeticConverters.TryGetValue(style, out var convert)
                 ? convert(number)
-                : ConvertToEnglishNumber(number, false);
+                : Alphabetic(number, _upperLatinLetters);
         }
 
+        private const int LastHebrewNumber = 10999;
+        private const string HebrewTenThousand = "י׳";
+
         /// <summary>
-        /// Hebrew's additive algorithm (<see cref="ConvertToSpecificNumbers"/> over
+        /// Hebrew's additive algorithm (<see cref="Additive"/> over
         /// <see cref="_hebrewDigitsTable"/>) with the CSS Counter Styles Level 3 §6.1 override for a
         /// tens-and-units value of 15 or 16: the naive per-digit-group combination would produce
         /// יה/יו, which closely resembles the Tetragrammaton, so the spec mandates טו/טז instead. 17-19
@@ -536,16 +553,11 @@ namespace PeachBrackets.Html.Utils
         /// </summary>
         private static string ConvertToHebrewNumber(int number)
         {
-            if (number <= 0) return string.Empty;
-
             var tensAndUnits = number % 100;
-            if (tensAndUnits is 15 or 16)
-            {
-                var hundredsAndUp = ConvertToSpecificNumbers(number - tensAndUnits, _hebrewDigitsTable);
-                return hundredsAndUp + (tensAndUnits == 15 ? "טו" : "טז");
-            }
+            if (number is > 0 and <= LastHebrewNumber && tensAndUnits is 15 or 16)
+                return Additive(number - tensAndUnits, _hebrewDigitsTable, LastHebrewNumber, HebrewTenThousand) + (tensAndUnits == 15 ? "טו" : "טז");
 
-            return ConvertToSpecificNumbers(number, _hebrewDigitsTable);
+            return Additive(number, _hebrewDigitsTable, LastHebrewNumber, HebrewTenThousand);
         }
 
         /// <summary>
@@ -553,10 +565,13 @@ namespace PeachBrackets.Html.Utils
         /// base-10 digit for the script's own glyph, per CSS Counter Styles Level 3 §6.1's "numeric"
         /// system (arabic-indic, devanagari, thai, cjk-decimal, ...) - the same algorithm as western
         /// decimal, just with different digit glyphs. Returns null when <paramref name="style"/> isn't
-        /// one of the known "numeric"-system styles, so the caller can fall back to plain decimal.
+        /// one of the known "numeric"-system styles, or for a negative number in cjk-decimal, whose range
+        /// begins at 0, so the caller can fall back to plain decimal.
         /// </summary>
         public static string? ConvertToPositionalNumber(int number, string style)
         {
+            if (number < 0 && style.Equals(Keywords.CjkDecimal, StringComparison.OrdinalIgnoreCase)) return null;
+
             return _positionalDigitTables.TryGetValue(style, out var digits)
                 ? ConvertToPositionalDigits(number, digits)
                 : null;
@@ -583,8 +598,7 @@ namespace PeachBrackets.Html.Utils
         /// Looks up a fixed (non-repeating) counter-style symbol for CSS Counter Styles Level 3 §6.4's
         /// "cjk-earthly-branch"/"cjk-heavenly-stem". Returns null when <paramref name="style"/> isn't
         /// one of those two names, or when <paramref name="number"/> falls outside the style's finite
-        /// 1..N range, so the caller can fall back to decimal either way - this codebase doesn't model
-        /// a per-style <c>fallback</c> descriptor, and decimal is the spec's own default for one.
+        /// 1..N range, so the caller can use the fallback of the style (cjk-decimal).
         /// </summary>
         public static string? ConvertToFixedCjkSymbol(int number, string style)
         {
@@ -664,128 +678,56 @@ namespace PeachBrackets.Html.Utils
         }
 
         /// <summary>
-        /// Convert the given integer into alphabetic numeric format (D, AU, etc.)
+        /// The "alphabetic" system of CSS Counter Styles Level 3 section 3.1.4: a, b, ... z, aa, ab, ... over any row of letters. Nothing for a number below 1.
         /// </summary>
-        /// <param name="number">the number to convert</param>
-        /// <param name="lowercase">is to use lowercase</param>
-        /// <returns>the roman number string</returns>
-        private static string ConvertToEnglishNumber(int number, bool lowercase)
+        private static string Alphabetic(int number, string[] letters)
         {
-            var sb = string.Empty;
-            int alphStart = lowercase ? 97 : 65;
-            while (number > 0)
-            {
-                var n = number % 26 - 1;
-                if (n >= 0)
-                {
-                    sb = (char)(alphStart + n) + sb;
-                    number /= 26;
-                }
-                else
-                {
-                    sb = (char)(alphStart + 25) + sb;
-                    number = (number - 1) / 26;
-                }
-            }
+            var text = string.Empty;
+            for (; number > 0; number = (number - 1) / letters.Length) text = letters[(number - 1) % letters.Length] + text;
 
-            return sb;
+            return text;
         }
 
         /// <summary>
-        /// Convert the given integer into alphabetic numeric format (alpha, AU, etc.)
-        /// </summary>
-        /// <param name="number">the number to convert</param>
-        /// <returns>the roman number string</returns>
-        private static string ConvertToGreekNumber(int number)
-        {
-            var sb = string.Empty;
-            while (number > 0)
-            {
-                var n = number % 24 - 1;
-                if (n > 16)
-                    n++;
-                if (n >= 0)
-                {
-                    sb = (char)(945 + n) + sb;
-                    number /= 24;
-                }
-                else
-                {
-                    sb = (char)(945 + 24) + sb;
-                    number = (number - 1) / 25;
-                }
-            }
-
-            return sb;
-        }
-
-        /// <summary>
-        /// Convert the given integer into roman numeric format (II, VI, IX, etc.)
+        /// Convert the given integer into roman numeric format (II, VI, IX, etc.): nothing outside 1 to 3999, the range of the style (CSS Counter Styles Level 3 section 6.1).
         /// </summary>
         /// <param name="number">the number to convert</param>
         /// <param name="lowercase">if to use lowercase letters for roman digits</param>
         /// <returns>the roman number string</returns>
         private static string ConvertToRomanNumbers(int number, bool lowercase)
         {
+            if (number is < 1 or > 3999) return string.Empty;
+
             var sb = string.Empty;
             for (int i = 1000, j = 3; i > 0; i /= 10, j--)
             {
                 int digit = number / i;
-                sb += string.Format(_romanDigitsTable[j, digit]);
+                sb += _romanDigitsTable[j, digit];
                 number -= digit * i;
             }
             return lowercase ? sb.ToLower() : sb;
         }
 
         /// <summary>
-        /// Convert the given integer into given alphabet numeric system.
+        /// The "additive" system of CSS Counter Styles Level 3 section 3.1.6 for a style with one sign for each digit at each place: nothing for a number outside 1 to
+        /// <paramref name="last"/>, the range of the style.
         /// </summary>
         /// <param name="number">the number to convert</param>
-        /// <param name="alphabet">the alphabet system to use</param>
-        /// <returns>the number string</returns>
-        private static string ConvertToSpecificNumbers(int number, string[,] alphabet)
+        /// <param name="digits">the signs of 1 to 9 for the units, tens, hundreds and thousands</param>
+        /// <param name="last">the last number the style has signs for</param>
+        /// <param name="tenThousand">the sign of 10000, for a style that goes on past 9999</param>
+        private static string Additive(int number, string[,] digits, int last, string tenThousand = "")
         {
-            int level = 0;
-            var sb = string.Empty;
-            while (number > 0 && level < alphabet.GetLength(0))
-            {
-                var n = number % 10;
-                if (n > 0)
-                    sb = alphabet[level, number % 10 - 1].ToString(CultureInfo.InvariantCulture) + sb;
-                number /= 10;
-                level++;
-            }
-            return sb;
-        }
+            if (number < 1 || number > last) return string.Empty;
 
-        /// <summary>
-        /// Convert the given integer into given alphabet numeric system. Driven by
-        /// <paramref name="alphabet"/>'s own length (a bijective base-(length+1) numbering) rather than
-        /// a literal 48/49, so this also serves alphabets of a different length correctly - e.g. the 47
-        /// character hiragana-iroha/katakana-iroha orderings alongside the pre-existing 48-character
-        /// dictionary-order hiragana/katakana tables. A hard-coded 49 here previously threw
-        /// IndexOutOfRangeException on any counter value >= 48 for a 47-length alphabet.
-        /// </summary>
-        /// <param name="number">the number to convert</param>
-        /// <param name="alphabet">the alphabet system to use</param>
-        /// <returns>the number string</returns>
-        private static string ConvertToSpecificNumbers2(int number, string[] alphabet)
-        {
-            var @base = alphabet.Length + 1;
-
-            for (int i = 20; i > 0; i--)
+            var text = string.Empty;
+            var rest = number % 10000;
+            for (var place = 0; rest > 0; place++, rest /= 10)
             {
-                if (number > alphabet.Length * i + 1)
-                    number++;
+                if (rest % 10 is > 0 and var digit) text = digits[place, digit - 1] + text;
             }
 
-            var sb = string.Empty;
-            while (number > 0)
-            {
-                sb = alphabet[Math.Max(0, number % @base - 1)].ToString(CultureInfo.InvariantCulture) + sb;
-                number /= @base;
-            }
-            return sb;
+            return number >= 10000 ? tenThousand + text : text;
         }
     }
 }

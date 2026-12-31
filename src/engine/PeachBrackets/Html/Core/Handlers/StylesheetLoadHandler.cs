@@ -10,7 +10,6 @@
 // - Sun Tsu,
 // "The Art of War"
 
-using MimeKit;
 using PeachDrawing.Core;
 using PeachPDF;
 using PeachBrackets.Html.Entities;
@@ -66,19 +65,7 @@ namespace PeachBrackets.Html.Handlers
 
                 var networkResponse = await AsyncGuard.Require(htmlContainer.RenderContext.GetResourceStream(uri), htmlContainer.SynchronousOnly, "load the stylesheet", uri.AbsoluteUri);
 
-                Stream? stream = null;
-
-                if (networkResponse?.ResponseHeaders?.TryGetValue("Content-Type", out var contentTypeValues) ?? false)
-                {
-                    var contentTypes = contentTypeValues.Select(ContentType.Parse);
-
-                    if (contentTypes.Any(ct => ct.IsMimeType("text", "css")))
-                    {
-                        stream = networkResponse.ResourceStream;
-                    }
-                }
-
-                if (stream is null)
+                if (networkResponse?.ResourceStream is not { } stream || !CommonUtils.IsServedAs(networkResponse, "text", "css"))
                 {
                     // Missing resource, or a response whose Content-Type isn't text/css: treated as "not a
                     // stylesheet" - return empty so the rest of the document still renders.

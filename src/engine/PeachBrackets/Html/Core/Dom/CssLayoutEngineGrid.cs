@@ -1243,6 +1243,8 @@ namespace PeachBrackets.Html.Dom
                 // Negative lines count from the end of that axis's own explicit grid.
                 var (colStart, colSpan) = ResolveAxis(box.GridColumnStart, box.GridColumnEnd, isColumnFlow && majorExplicitCount >= 0 ? majorExplicitCount : fixedCount, colLineNames);
                 var (rowStart, rowSpan) = ResolveAxis(box.GridRowStart, box.GridRowEnd, !isColumnFlow && majorExplicitCount >= 0 ? majorExplicitCount : fixedCount, rowLineNames);
+                (colStart, colSpan) = InsideTheLargestGrid(colStart, colSpan);
+                (rowStart, rowSpan) = InsideTheLargestGrid(rowStart, rowSpan);
                 return isColumnFlow
                     ? new { box, MinorStart = rowStart, MinorSpan = Math.Max(1, rowSpan), MajorStart = colStart, MajorSpan = colSpan }
                     : new { box, MinorStart = colStart, MinorSpan = Math.Max(1, colSpan), MajorStart = rowStart, MajorSpan = rowSpan };
@@ -1370,6 +1372,19 @@ namespace PeachBrackets.Html.Dom
                 if (fits(major, minor, majorSpan, minorSpan)) return (major, minor);
                 minor++;
             }
+        }
+
+        /// <summary>The most tracks a grid has in one direction. An item placed further out stands in the last one.</summary>
+        private const int MostTracks = 1000;
+
+        /// <summary>
+        /// The place of an item in a grid of no more than <see cref="MostTracks"/> tracks: an area that reaches out of it ends with it, and one that lies outside is one track wide and stands
+        /// in the last track (css-grid-2 section 7.6, "Clamping Overly Large Grids").
+        /// </summary>
+        private static (int Start, int Span) InsideTheLargestGrid(int start, int span)
+        {
+            start = Math.Min(start, MostTracks - 1);
+            return (start, Math.Min(span, MostTracks - Math.Max(0, start)));
         }
 
         private static int ClampMinor(int minorStart, int minorSpan, int fixedCount) =>

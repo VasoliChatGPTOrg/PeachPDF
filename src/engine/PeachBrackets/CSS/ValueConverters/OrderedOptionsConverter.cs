@@ -37,7 +37,7 @@ namespace PeachBrackets.Css
                 var before = list.Count;
                 options[i] = _laterRequireFirst && i > 0 && !firstConsumed
                     ? _converters[i].ConvertDefault()
-                    : _converters[i].VaryStart(list);
+                    : i == _converters.Length - 1 ? _converters[i].TakeTheRest(list) : _converters[i].VaryStart(list);
 
                 if (i == 0) firstConsumed = list.Count != before;
 

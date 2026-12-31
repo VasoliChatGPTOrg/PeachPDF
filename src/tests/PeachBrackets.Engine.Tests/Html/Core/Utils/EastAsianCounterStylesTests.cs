@@ -118,7 +118,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
         [InlineData("korean-hanja-informal", 9999, "九千九百九十九")]
         [InlineData("korean-hanja-informal", 10000, "萬")]
         [InlineData("korean-hanja-informal", 20000, "二萬")]
-        [InlineData("korean-hanja-informal", 11000, "萬千")]
+        // Beyond 9999 the specification leaves the numerals to the implementation; groups stand apart as in Chromium.
+        [InlineData("korean-hanja-informal", 11000, "萬 千")]
         [InlineData("korean-hanja-informal", -10000, "마이너스 萬")]
         [InlineData("korean-hanja-formal", 1, "壹")]
         [InlineData("korean-hanja-formal", 10, "壹拾")]
@@ -142,7 +143,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
 
         [Theory]
         [InlineData("japanese-formal", 10000, "一〇〇〇〇")]
-        [InlineData("japanese-informal", -10000, "-一〇〇〇〇")]
+        // The range of cjk-decimal begins at 0 (section 6.1), so a negative number goes on to decimal.
+        [InlineData("japanese-informal", -10000, "-10000")]
         [InlineData("simp-chinese-informal", 12, "十二")]
         public void TheCounterEngine_UsesCjkDecimalOutsideAStylesRange(string style, int number, string expected)
         {

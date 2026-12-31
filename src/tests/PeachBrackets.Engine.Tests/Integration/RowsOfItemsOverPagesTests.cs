@@ -26,6 +26,17 @@ namespace PeachBrackets.Engine.Tests.Integration
 
         public static TheoryData<string, string, string[]> Documents => new()
         {
+            // The table is itself the item, and its last edge reaches over the foot of the page. The layout of each of these did not end.
+            {
+                "a table as an item, with room below its only row that reaches over the foot",
+                "<div style='height: 110pt'>x</div><div class='f'><div>a1<br>a2<br>a3</div><table><tr><td style='padding-bottom:16pt'>r1</td></tr></table></div><p>z</p>",
+                ["x@24, a1@134, r1@134, a2@154", "a3@24, z@44"]
+            },
+            {
+                "a table as an item, with a border that reaches over the foot",
+                "<div style='height: 140pt'>x</div><div class='f'><div>a1<br>a2</div><table style='border-bottom:12pt solid'><tr><td>r1</td></tr></table></div><p>z</p>",
+                ["x@24, a1@164, r1@164", "a2@24, z@44"]
+            },
             {
                 "the top margin of a table in an item that begins the page",
                 "<div style='height: 160pt'>x</div><div class='f'><div><table style='margin: 6pt 0'><tr><td>r1</td></tr><tr><td>r2</td></tr></table></div><div>y</div></div><p>z</p>",

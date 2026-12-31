@@ -408,6 +408,10 @@ public static partial class FilterOps
     /// <summary>Erodes (per-channel minimum) or dilates (maximum) with a (2rx+1) x (2ry+1) window; what lies outside the surface counts as transparent.</summary>
     public static void Morphology(RasterSurface source, RasterSurface destination, int radiusX, int radiusY, bool dilate)
     {
+        // A window that reaches over the whole surface from every pixel is as large as one can be.
+        radiusX = Math.Min(radiusX, source.Width);
+        radiusY = Math.Min(radiusY, source.Height);
+
         if (System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated)
             MorphologyVector(source, destination, radiusX, radiusY, dilate);
         else
