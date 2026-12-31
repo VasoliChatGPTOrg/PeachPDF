@@ -1447,14 +1447,7 @@ namespace PeachBrackets.Html.Dom
 
             if (reached > cursor.MaxBottom && placedRows > ResumeRowIndex)
             {
-                var last = _bodyRows[placedRows - 1];
-                foreach (var cell in last.Boxes)
-                {
-                    var closing = cell is CssSpacingBox spacer ? spacer.ExtendedBox : cell;
-                    if (Math.Abs(closing.ActualBottom - cursor.MaxBottom) < 0.01) closing.ActualBottom = reached;
-                }
-
-                AssignRowActualBounds(last, reached, null);
+                StretchRow(_bodyRows[placedRows - 1], cursor.MaxBottom, reached);
                 cursor.MaxBottom = reached;
             }
 
@@ -1468,6 +1461,18 @@ namespace PeachBrackets.Html.Dom
                     else if (cell.PendingBreakToken is null) cell.ActualBottom = Math.Max(cell.ActualBottom, cursor.MaxBottom);
                 }
             }
+        }
+
+        /// <summary>Moves the bottom of the last row of a page or a column, and of the cells that end with it, down to that of a cell that spans on.</summary>
+        private void StretchRow(CssBox row, double from, double to)
+        {
+            foreach (var cell in row.Boxes)
+            {
+                var closing = cell is CssSpacingBox spacer ? spacer.ExtendedBox : cell;
+                if (Math.Abs(closing.ActualBottom - from) < 0.01) closing.ActualBottom = to;
+            }
+
+            AssignRowActualBounds(row, to);
         }
 
         /// <summary>The box of a cell that began in an earlier column, without content, from the first row of this one down to <paramref name="bottom"/>.</summary>
@@ -5274,7 +5279,7 @@ namespace PeachBrackets.Html.Dom
                     && (ForcedBreakFallsBeforeRow(i)
                         || WillCrossPageBoundary(container, cursor.CurrentY + estimatedRowHeight, availableHeight, slot, pageHeight)))
                 {
-                    if (EndsThePassAtTheFootOfAPage(container, out _))
+                    if (cursor.HasOpenSpans || EndsThePassAtTheFootOfAPage(container, out _))
                     {
                         placedRows = StopThePageBefore(i, slot, container, cursor, rowPlacements, rowSlots, rowTops, estimatedRowHeight);
                         bandTheStopLeaves = slot;
@@ -5367,7 +5372,7 @@ namespace PeachBrackets.Html.Dom
                     cursor.Retract(placement);
                     PassRewind.RollBackTo(null, row.Boxes);
 
-                    if (EndsThePassAtTheFootOfAPage(container, out _))
+                    if (cursor.HasOpenSpans || EndsThePassAtTheFootOfAPage(container, out _))
                     {
                         placedRows = StopThePageBefore(i, slot, container!, cursor, rowPlacements, rowSlots, rowTops, measuredHeight);
                         bandTheStopLeaves = slot;
@@ -5401,6 +5406,7 @@ namespace PeachBrackets.Html.Dom
                         g, row, startX, cursor, slot, headerRoom: 0, footerRoom: repeatedFooterRoom);
                 }
 
+                if (LeavesSpansOpen) cursor.SettleOpenSpans();
                 EndTheRowAtTheFootItsTextIsAbove(container, row, cursor, slot, pageHeight);
 
                 // A row no band could hold was left where it is (§4.3), so it overflows into bands this
@@ -7102,7 +7108,7 @@ namespace PeachBrackets.Html.Dom
         {
             var foot = Grid(container).PageBottomOf(slot) - RepeatedFooterHeight;
             var top = Grid(container).PageTopOf(slot);
-            var spacing = cursor.CurrentY - cursor.MaxBottom;
+            var (endOfTheRows, spacing) = (cursor.MaxBottom, cursor.CurrentY - cursor.MaxBottom);
 
             foreach (var (lastRow, cells) in cursor.RowSpannedBoxes)
             {
@@ -7110,10 +7116,14 @@ namespace PeachBrackets.Html.Dom
 
                 foreach (var cell in cells)
                 {
-                    var bottom = Math.Min(Math.Max(cell.ActualBottom, CssBox.GetMaximumBottom(cell, 0d) + cell.ActualPaddingBottom + cell.ActualBorderBottomWidth), foot);
+                    var bottom = cursor.IsOpen(cell) ? foot : Math.Min(Math.Max(cell.ActualBottom, CssBox.GetMaximumBottom(cell, 0d) + cell.ActualPaddingBottom + cell.ActualBorderBottomWidth), foot);
                     if (bottom > top && bottom > cursor.MaxBottom) (cursor.MaxBottom, cursor.CurrentY) = (bottom, bottom + spacing);
                 }
             }
+
+            if (cursor.MaxBottom > endOfTheRows
+                && _bodyRows.Take(cursor.RowIndex).LastOrDefault(row => Math.Abs(row.ActualBottom - endOfTheRows) < 0.01 && row.Location.Y > top - 0.01) is { } last)
+                StretchRow(last, endOfTheRows, cursor.MaxBottom);
         }
 
         /// <summary>The column of a multi-column box that is being filled, or null where the table is on the pages themselves or in a measurement.</summary>
@@ -7726,6 +7736,33 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether the rows after one with a cell over several of them are still placed on the page when the content of that cell goes on on the next: they stand beside
+        /// it. In a column, and inside a row the enclosing table cuts, the pass ends with the row.
+        /// </summary>
+        private bool LeavesSpansOpen =>
+            !_isVertical && _enclosingGrid is null && _tableBox.HtmlContainer is { HasRealPageGrid: true, IsFragmenting: true, CurrentFragmentainer.HasOwnBand: false };
+
+        private bool GoesOnBeside(CssBox cell, TableRowCursor cursor) => LeavesSpansOpen && cursor.SpansBelow(cell, cursor.RowIndex);
+
+        /// <summary>Goes on with a cell of an earlier row, on the page after the one its row ended on, beside the first row this pass places.</summary>
+        private static async ValueTask ResumeTheOpenSpan(Canvas g, CssBox cell, BreakToken from)
+        {
+            cell.ActualBottom = cell.Location.Y;
+            cell.ResumeAt(from, null);
+            cell.PositionAssignedByEngine = true;
+            try
+            {
+                await cell.PerformLayout(g);
+            }
+            finally
+            {
+                cell.PositionAssignedByEngine = false;
+            }
+
+            if (cell.PendingBreakToken is { } stoppedAt) cell.ActualBottom = Math.Max(cell.ActualBottom, CssLayoutEngineColumns.BottomOfTheStopped(cell, stoppedAt));
+        }
+
+        /// <summary>
         /// Whether the row this pass places goes on over the foot of the page, and the bottom the boxes of its cells have here: the row's own, or the foot where it stopped at one.
         /// </summary>
         /// <remarks>
@@ -7836,6 +7873,21 @@ namespace PeachBrackets.Html.Dom
             // the fragmentainer that placed them, and a cell that finished is indistinguishable from one
             // no pass entered by geometry alone.
             var finishedCells = new List<(CssBox Cell, double Left, double Width)>();
+
+            // The cells of earlier rows this pass goes on with beside the row it re-enters.
+            if (rowIndex == ResumeRowIndex && LeavesSpansOpen)
+            {
+                foreach (var (_, cell, token) in cursor.CarriedRecords)
+                {
+                    if (cell.ParentBox == row) continue;
+
+                    await ResumeTheOpenSpan(g, cell, token);
+                    if (cell.PendingBreakToken is not { } stop) continue;
+
+                    stoppedCells.Add(cell);
+                    cursor.RecordUnfinishedSpan(cell, stop);
+                }
+            }
 
             foreach (var cell in row.Boxes)
             {
@@ -8198,7 +8250,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var (rowGoesOn, bottomHere) = RowAtTheFoot(rowMaxBottom, stoppedCells.Count > 0, cursor);
+            var (rowGoesOn, bottomHere) = RowAtTheFoot(rowMaxBottom, cursor.HasOpenSpanEndingOn(rowIndex) || stoppedCells.Exists(cell => !GoesOnBeside(cell, cursor)), cursor);
 
             foreach (var cell in boxesToVerticallyAlign)
             {
@@ -8215,10 +8267,14 @@ namespace PeachBrackets.Html.Dom
 
                 if (cell is CssSpacingBox spacer)
                 {
-                    if (spacer.EndRow == rowIndex)
+                    if (spacer.EndRow == rowIndex && !cursor.IsOpen(spacer.ExtendedBox) && !stoppedCells.Contains(spacer.ExtendedBox))
                     {
                         CloseSpanningCell(g, spacer.ExtendedBox, cursor, rowMaxBottom, rowGoesOn);
                     }
+                }
+                else if ((boxesThatEndOnRow?.Contains(cell) ?? false) && (cursor.IsOpen(cell) || stoppedCells.Contains(cell)))
+                {
+                    // It ends here and goes on on the next page, and the row with it.
                 }
                 else if (boxesThatEndOnRow?.Contains(cell) ?? false)
                 {

@@ -84,6 +84,30 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         /// <summary>
+        /// Only a cell over several rows goes on: the rows after its first stay beside it as long as they have room, and the next page goes on with both. They all
+        /// began on that page, below the empty rest of the first row, or after it where the cell fills more pages.
+        /// </summary>
+        [Theory]
+        [InlineData(9, "", 1, "p@20 s1@40 s2@60 s3@80 s4@100 s5@120 s6@140 s7@160 b@40 c1@60 d1@80 | s8@20 s9@40 z@60")]
+        [InlineData(17, "", 1, "p@20 s1@40 s2@60 s3@80 s4@100 s5@120 s6@140 s7@160 b@40 c1@60 d1@80 | s8@20 s9@40 s10@60 s11@80 s12@100 s13@120 s14@140 s15@160 | s16@20 s17@40 z@60")]
+        [InlineData(9, "", 7, "p@20 s1@40 s2@60 s3@80 s4@100 s5@120 s6@140 s7@160 b@40 c1@60 c2@80 c3@100 c4@120 c5@140 | s8@20 s9@40 c6@20 c7@40 d1@60 z@80")]
+        [InlineData(9, "break-before:page", 1, "p@20 s1@40 s2@60 s3@80 s4@100 s5@120 s6@140 s7@160 b@40 c1@60 | s8@20 s9@40 d1@20 z@60")]
+        [InlineData(9, "break-inside:avoid", 7, "p@20 s1@40 s2@60 s3@80 s4@100 s5@120 s6@140 s7@160 b@40 | s8@20 s9@40 c1@20 c2@40 c3@60 c4@80 c5@100 c6@120 c7@140 d1@160 | z@20")]
+        public async Task TheRowsBesideACellThatGoesOn_StayBesideIt(int lines, string row, int second, string expected)
+        {
+            foreach (var isLast in new[] { false, true })
+            {
+                var (span, first) = ($"<td rowspan='3' style='vertical-align:top'>{Lines("s", lines)}</td>", "<td>b</td>");
+                var (_, _, pages) = await LayAsync(
+                    $"<p>p</p><table><tr>{(isLast ? first + span : span + first)}</tr><tr style='{(second > 1 ? row : "")}'><td>{Lines("c", second)}</td></tr>"
+                    + $"<tr style='{(second > 1 ? "" : row)}'><td>d1</td></tr></table><p>z</p>");
+
+                Assert.Equal(expected.Split(' ', '|').Order(), string.Join(" | ", pages).Split(' ', '|').Order());
+                Assert.Equal(expected.Count(static c => c == '|'), pages.Count - 1);
+            }
+        }
+
+        /// <summary>
         /// A cell with forced breaks is laid out over several pages at once, and the other one goes on page by page after it. What follows the table began below the other one, over
         /// the rest of the first.
         /// </summary>

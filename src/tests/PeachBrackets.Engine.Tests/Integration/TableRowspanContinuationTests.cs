@@ -411,10 +411,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             var table = LayoutHarness.Descendants(root).First(b => b.Display.Value == DisplayMode.Table);
             var rows = RowsOf(root);
 
-            // The fixture only asserts anything if the cell really does outreach the row that opened it.
-            Assert.True(cell.ActualBottom > rows[4].ActualBottom,
-                $"the spanning cell ends at {cell.ActualBottom:F1}, not past its opening row's "
-                + $"{rows[4].ActualBottom:F1}");
+            // The fixture only asserts anything if the cell really does outreach the text of the row that opened it. The row itself ends with the cell: its line
+            // is the last one of the page.
+            var opening = CssBox.GetMaximumBottom(rows[4].Boxes[0], 0d);
+            Assert.True(cell.ActualBottom > opening + 1,
+                $"the spanning cell ends at {cell.ActualBottom:F1}, not past the text of its opening row at {opening:F1}");
+            Assert.Equal(cell.ActualBottom, rows[4].ActualBottom, 0.01);
+            Assert.Equal(cell.ActualBottom, rows[4].Boxes[0].ActualBottom, 0.01);
 
             Assert.True(cell.ActualBottom >= CssBox.GetMaximumBottom(cell, 0d) - 0.01,
                 "the cell was closed above its own content");
@@ -586,7 +589,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                 LayoutHarness.Wrap(
                     "<table style='width:150pt'>"
                     + $"<tr><td id='span' rowspan='3'>{words}</td><td>a</td></tr>"
-                    + "<tr><td>b</td></tr>"
+                    // The second row fills the first page, so that the last one is on the next: rows with room beside the cell stay there with it.
+                    + "<tr><td><div style='height:230pt'>b</div></td></tr>"
                     + "<tr><td><div style='height:100pt'>c</div></td></tr></table>"),
                 pageHeight: PageHeight, margin: Margin);
 
@@ -638,14 +642,16 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task ASpanningCellWhoseContentFinishesSeveralBandsBeforeTheSpanEnds_ClosesAtItsOwnBand()
         {
-            var words = string.Join(" ", Enumerable.Range(0, 90).Select(i => $"word{i:0000}"));
+            var words = string.Join(" ", Enumerable.Range(0, 60).Select(i => $"word{i:0000}"));
 
             var (root, container) = await LayoutHarness.LayoutAsync(
                 LayoutHarness.Wrap(
                     "<table style='width:150pt'>"
-                    + $"<tr><td id='span' rowspan='3'>{words}</td><td>a</td></tr>"
-                    + "<tr><td><div style='height:240pt'>b</div></td></tr>"
-                    + "<tr><td><div style='height:240pt'>c</div></td></tr></table>"),
+                    + $"<tr><td id='span' rowspan='4'>{words}</td><td>a</td></tr>"
+                    // The second row fills the first page, so that the last one is two pages on: rows with room beside the cell stay there with it.
+                    + "<tr><td><div style='height:230pt'>b</div></td></tr>"
+                    + "<tr><td><div style='height:240pt'>c</div></td></tr>"
+                    + "<tr><td><div style='height:240pt'>d</div></td></tr></table>"),
                 pageHeight: PageHeight, margin: Margin);
 
             var cell = SpanningCell(root);
@@ -653,7 +659,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var cellSlot = container.SlotStartingAt(cell.Location.Y);
             var contentSlot = container.SlotEndingAt(contentBottom);
             var rows = RowsOf(root);
-            var endingRowSlot = container.SlotStartingAt(rows[2].Location.Y);
+            var endingRowSlot = container.SlotStartingAt(rows[3].Location.Y);
 
             Assert.True(cellSlot < contentSlot,
                 "fixture does not overflow past the band it opened in, so it asserts nothing");
@@ -670,9 +676,9 @@ namespace PeachBrackets.Engine.Tests.Integration
                 + $"of {band.Bottom:F1}");
             Assert.True(cell.ActualBottom >= contentBottom - 0.01,
                 $"the cell's box closes at {cell.ActualBottom:F1}, above its content's {contentBottom:F1}");
-            Assert.True(cell.ActualBottom < rows[2].ActualBottom - 1,
+            Assert.True(cell.ActualBottom < rows[3].ActualBottom - 1,
                 $"the cell closed at {cell.ActualBottom:F1}, at or past the ending row's own bottom of "
-                + $"{rows[2].ActualBottom:F1} - it should have closed several bands earlier instead");
+                + $"{rows[3].ActualBottom:F1} - it should have closed several bands earlier instead");
 
             // And the table's own slice-bottom record for that band follows the content, not cellSlot's.
             var table = LayoutHarness.Descendants(root).First(b => b.Display.Value == DisplayMode.Table);
@@ -714,7 +720,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                 LayoutHarness.Wrap(
                     "<table style='width:150pt'>"
                     + $"<tr><td>a</td><td id='span' rowspan='3'>{words}</td></tr>"
-                    + "<tr><td>b</td></tr>"
+                    // The second row fills the first page, so that the last one is on the next: rows with room beside the cell stay there with it.
+                    + "<tr><td><div style='height:230pt'>b</div></td></tr>"
                     + "<tr><td>c</td></tr></table>"),
                 pageHeight: PageHeight, margin: Margin);
 
@@ -799,7 +806,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                 LayoutHarness.Wrap(
                     "<table style='width:150pt'>"
                     + $"<tr><td>a</td><td id='span' rowspan='3'>{words}</td></tr>"
-                    + "<tr><td>b</td></tr>"
+                    // The second row fills the first page, so that the last one is on the next: rows with room beside the cell stay there with it.
+                    + "<tr><td><div style='height:230pt'>b</div></td></tr>"
                     + "<tr><td>c</td></tr></table>"),
                 pageHeight: PageHeight, margin: Margin);
 

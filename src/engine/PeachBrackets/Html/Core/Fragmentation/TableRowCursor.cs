@@ -1,5 +1,6 @@
 using PeachBrackets.Html.Dom;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace PeachBrackets.Html.Fragmentation
 {
@@ -232,6 +233,70 @@ namespace PeachBrackets.Html.Fragmentation
         internal bool Stopped => _unfinishedCells.Count > 0 || _stoppedBeforeRow is not null;
 
         /// <summary>
+        /// The cells over several rows whose content goes on in the next fragmentainer while the rows after the one they began in are still placed in this one
+        /// (css-tables-3 section 6.1). They are part of the record of the stop, whichever row that is at.
+        /// </summary>
+        private readonly List<UnfinishedTableCell> _openSpans = [];
+
+        internal bool HasOpenSpans => _openSpans.Count > 0;
+
+        /// <summary>Whether a cell of an earlier row, whose span ends on row <paramref name="rowIndex"/>, goes on in the next fragmentainer: so does that row.</summary>
+        internal bool HasOpenSpanEndingOn(int rowIndex)
+        {
+            foreach (var open in _openSpans)
+            {
+                if (EndsOn(open.Cell, rowIndex)) return true;
+            }
+
+            return false;
+        }
+
+        internal bool IsOpen(CssBox cell)
+        {
+            foreach (var open in _openSpans)
+            {
+                if (ReferenceEquals(open.Cell, cell)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Records the stop of a cell of an earlier row that goes on beside this one.</summary>
+        internal void RecordUnfinishedSpan(CssBox cell, BreakToken token) => _unfinishedCells.Add(new UnfinishedTableCell(RowIndex, cell, token));
+
+        /// <summary>
+        /// Settles, for a row that keeps its place, whether the pass goes on below it: it does where only cells whose spans go on below the row have not finished.
+        /// An open cell whose span ends on this row stops the row.
+        /// </summary>
+        internal void SettleOpenSpans()
+        {
+            for (var i = _openSpans.Count - 1; i >= 0; i--)
+            {
+                if (!EndsOn(_openSpans[i].Cell, RowIndex)) continue;
+
+                _unfinishedCells.Add(_openSpans[i] with { RowIndex = RowIndex });
+                _openSpans.RemoveAt(i);
+            }
+
+            if (!_unfinishedCells.TrueForAll(cell => SpansBelow(cell.Cell, RowIndex))) return;
+
+            _openSpans.AddRange(_unfinishedCells);
+            _unfinishedCells.Clear();
+        }
+
+        internal bool SpansBelow(CssBox cell, int rowIndex)
+        {
+            foreach (var (endRow, cells) in RowSpannedBoxes)
+            {
+                if (endRow > rowIndex && cells.Contains(cell)) return true;
+            }
+
+            return false;
+        }
+
+        private bool EndsOn(CssBox cell, int rowIndex) => RowSpannedBoxes.TryGetValue(rowIndex, out var cells) && cells.Contains(cell);
+
+        /// <summary>
         /// Whether the row the loop stopped in has nothing in this fragmentainer: its cells stopped before their first line, and one that finished is empty.
         /// </summary>
         internal bool NothingOfTheRowIsHere =>
@@ -272,6 +337,8 @@ namespace PeachBrackets.Html.Fragmentation
         /// different box.
         /// </remarks>
         private readonly List<UnfinishedTableCell> _carriedRecords = [];
+
+        internal IReadOnlyList<UnfinishedTableCell> CarriedRecords => _carriedRecords;
 
         /// <summary>
         /// The cells an earlier pass finished in the row this cursor re-enters, matched by reference for
@@ -370,7 +437,7 @@ namespace PeachBrackets.Html.Fragmentation
             if (!Stopped) return null;
 
             var resumeSlot = _stoppedBeforeRow is null ? 0 : _resumeSlotOfTheStop;
-            foreach (var unfinished in _unfinishedCells)
+            foreach (var unfinished in _unfinishedCells.Concat(_openSpans))
             {
                 if (unfinished.Token.ResumeSlotIndex > resumeSlot) resumeSlot = unfinished.Token.ResumeSlotIndex;
             }
@@ -382,7 +449,7 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             return new TableBreakToken(tableBox, resumeSlot, _stoppedBeforeRow ?? _unfinishedCells[0].RowIndex, MaxRight,
-                [.. _unfinishedCells], [.. _finishedCells], spanned);
+                [.. _unfinishedCells, .. _openSpans], [.. _finishedCells], spanned);
         }
 
         /// <summary>
@@ -495,8 +562,11 @@ namespace PeachBrackets.Html.Fragmentation
         /// those itself, before calling this, using <see cref="ForeignCellsWritten"/>.
         /// </para>
         /// </remarks>
-        internal readonly struct RowPlacement(double maxBottom, double maxRight, Dictionary<int, int>? spannedCounts, int foreignMark)
+        internal readonly struct RowPlacement(double maxBottom, double maxRight, Dictionary<int, int>? spannedCounts, int foreignMark, int openSpans)
         {
+            /// <summary>How many cells of earlier rows were open when the row began.</summary>
+            internal int OpenSpans { get; } = openSpans;
+
             /// <summary>How many foreign writes the cursor held before this row, so a retraction undoes only the ones from here on.</summary>
             internal int ForeignMark { get; } = foreignMark;
 
@@ -583,7 +653,7 @@ namespace PeachBrackets.Html.Fragmentation
             _rowForeignStart = _foreignWrites.Count;
             var mark = _rowForeignStart;
 
-            if (RowSpannedBoxes.Count == 0) return new RowPlacement(MaxBottom, MaxRight, null, mark);
+            if (RowSpannedBoxes.Count == 0) return new RowPlacement(MaxBottom, MaxRight, null, mark, _openSpans.Count);
 
             var spanned = new Dictionary<int, int>(RowSpannedBoxes.Count);
 
@@ -592,7 +662,7 @@ namespace PeachBrackets.Html.Fragmentation
                 spanned[endRow] = boxes.Count;
             }
 
-            return new RowPlacement(MaxBottom, MaxRight, spanned, mark);
+            return new RowPlacement(MaxBottom, MaxRight, spanned, mark, _openSpans.Count);
         }
 
         /// <summary>
@@ -621,6 +691,7 @@ namespace PeachBrackets.Html.Fragmentation
 
             // Every entry is the retracted row's own: a stopped row ends the pass, so no row begins with one.
             _unfinishedCells.Clear();
+            if (_openSpans.Count > placement.OpenSpans) _openSpans.RemoveRange(placement.OpenSpans, _openSpans.Count - placement.OpenSpans);
 
             for (var i = _foreignWrites.Count - 1; i >= placement.ForeignMark; i--)
             {
