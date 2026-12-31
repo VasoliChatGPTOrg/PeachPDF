@@ -304,7 +304,8 @@ namespace PeachBrackets.Html.Fragmentation
             && _unfinishedCells.TrueForAll(cell => BeginsAnew(cell.Token))
             && _finishedCells.TrueForAll(cell => cell.Boxes.Count == 0 && cell.Words.Count == 0);
 
-        private static bool BeginsAnew(BreakToken? token) => token switch
+        /// <summary>Whether what stopped at <paramref name="token"/> did so before its first line.</summary>
+        internal static bool BeginsAnew(BreakToken? token) => token switch
         {
             InlineBreakToken { ResumeWordIndex: 0, CompletedLineCount: 0 } => true,
             BlockBreakToken { ResumeChildIndex: 0 } block => block.IsBreakBefore || BeginsAnew(block.ChildToken),

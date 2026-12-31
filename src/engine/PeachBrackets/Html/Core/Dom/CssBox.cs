@@ -5945,12 +5945,14 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Whether a break before <paramref name="box"/>, the first child of its container, is one before a container that has content above it on the page
         /// being filled (css-break-3 section 3.1). A container that began on an earlier page does not go with the break, nor does one that would not fit the next
-        /// page with the first lines of the box. For a box that avoids breaks inside, that is not known here: the epilogue moves it, with what goes along.
+        /// page with the first lines of the box. For a box that avoids breaks inside, that is not known here but in columns: the epilogue moves it, with what goes along.
         /// </summary>
         private bool BreakGoesWithAContainer(CssBox box)
         {
-            if (HtmlContainer?.CurrentFragmentainer is not { } context
-                || BreakValues.AvoidsBreak(box.BreakInside.Value, context.HasOwnBand ? FragmentationContext.Column : FragmentationContext.Page)) return false;
+            if (HtmlContainer?.CurrentFragmentainer is not { } context) return false;
+
+            var staysWhole = BreakValues.AvoidsBreak(box.BreakInside.Value, context.HasOwnBand ? FragmentationContext.Column : FragmentationContext.Page);
+            if (staysWhole && (!context.HasOwnBand || box.UndividedHeight is null)) return false;
 
             var container = box;
 
@@ -5960,7 +5962,7 @@ namespace PeachBrackets.Html.Dom
                 if (container.Location.Y < context.BandTop - HtmlContainerInt.PageBoundaryEpsilon || !container.PlacesItselfAsBlockBox) return false;
             }
 
-            var firstLines = OrphansOf(box) * box.ActualLineHeight;
+            var firstLines = staysWhole ? box.UndividedHeight!.Value : OrphansOf(box) * box.ActualLineHeight;
             var nextPage = context.HasOwnBand
                 ? context.FreshPageBandHeight ?? context.BandHeight
                 : HtmlContainer.PageBottomOf(context.SlotIndex + 1) - HtmlContainer.PageTopOf(context.SlotIndex + 1);
@@ -6268,9 +6270,10 @@ namespace PeachBrackets.Html.Dom
                         return true;
                     }
 
-                    // A table that has only its caption or its header above the foot of the column goes to the next one, with a heading that stays with it.
+                    // A table that has only its caption or its header above the foot of the column goes to the next one, with a heading that stays with it. So does
+                    // a row of items none of which has a line here.
                     if (i > start
-                        && BeginsWithATableWithoutRows(childBox.PendingBreakToken)
+                        && (BeginsWithATableWithoutRows(childBox.PendingBreakToken) || BeginsWithItemsThatAllGoOn(childBox.PendingBreakToken))
                         && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: true } tableColumn })
                     {
                         PendingBreakToken = new BlockBreakToken(
@@ -6298,10 +6301,10 @@ namespace PeachBrackets.Html.Dom
                         return true;
                     }
 
-                    if (i > start
-                        && HtmlContainer is { IsFragmenting: true }
-                        && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } columnContext
-                        && (ForcedColumnBreakFallsBefore(childBox) || AvoidsBreakingAcrossThisColumn(childBox)))
+                    // The first child of a container that asks not to be broken goes with the container, where that has something above it.
+                    if (HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: true } columnContext }
+                        && (i > start && ForcedColumnBreakFallsBefore(childBox)
+                            || AvoidsBreakingAcrossThisColumn(childBox) && (i > start || !childBox._layoutWasResumed && BreakGoesWithAContainer(childBox) && HasRoomAboveInThisFragmentainer(childBox))))
                     {
                         // No target: every column of a container begins at the same block-axis coordinate,
                         // and the columns engine restates the record in the next column's terms
@@ -6368,8 +6371,13 @@ namespace PeachBrackets.Html.Dom
                                 }
                             }
 
+                            // In a column the headings above it begin the next one with it.
+                            var headOfTheRun = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } runColumn
+                                ? RunHeadThatFitsWith(childBox, start, runColumn)
+                                : null;
+
                             PendingBreakToken = new BlockBreakToken(
-                                this, childToken.ResumeSlotIndex, i, null, IsBreakBefore: true, propagatedTop);
+                                this, childToken.ResumeSlotIndex, headOfTheRun ?? i, null, IsBreakBefore: true, propagatedTop);
                             return true;
                         }
 
@@ -7332,6 +7340,9 @@ namespace PeachBrackets.Html.Dom
             childBox.PendingBreakToken is not null
             && BreakValues.AvoidsBreak(childBox.BreakInside.Value, FragmentationContext.Column);
 
+        /// <summary>The height of this box in one piece, where it avoids a break inside it and columns have been measured with it.</summary>
+        internal double? UndividedHeight { get; set; }
+
         /// <summary>
         /// The link of the chain to record when <paramref name="childBox"/> raised — or is passing on — a
         /// forced page break that escapes the nested fragmentainer being filled
@@ -7405,6 +7416,28 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// As <see cref="RunHeadAfter"/>, of the members that find room in <paramref name="column"/> above what <paramref name="childBox"/> begins with: that is what
+        /// asked for the break, and nothing below it is laid out yet.
+        /// </summary>
+        private int? RunHeadThatFitsWith(CssBox childBox, int start, FragmentainerContext column)
+        {
+            var first = childBox;
+            while (BreakPropagation.FirstInFlowChild(first) is { } inner && BreakPropagation.PropagatesBreakBeforeOutward(inner)) first = inner;
+
+            var extent = first.PlacesItselfAsBlockBox && first.RequestedBreakBeforeTop is null ? Math.Max(0, first.ActualBottom - first.Location.Y) : 0;
+            int? head = null;
+
+            foreach (var member in DomUtils.GetPrecedingKeepWithNextRun(childBox, FragmentationContext.Column))
+            {
+                var index = Boxes.IndexOf(member);
+                if (index <= start || first.Location.Y - member.Location.Y + extent > column.BandHeight) continue;
+                if (head is null || index < head) head = index;
+            }
+
+            return head;
+        }
+
+        /// <summary>
         /// The child a break at this column boundary really falls before: <paramref name="childIndex"/>,
         /// unless a run of preceding siblings is chained to that child by break avoidance
         /// (<see href="https://www.w3.org/TR/css-break-3/#break-between">§3.1</see>), in which case the
@@ -7431,8 +7464,7 @@ namespace PeachBrackets.Html.Dom
         /// §4.3's ladder otherwise applies as it does on the page grid: a run that cannot fit a whole
         /// column with the content it is chained to is trimmed from its <i>front</i> — the members nearest
         /// the breaking box are what the chain is about — and where no member can travel, the content
-        /// moves alone. So does a box whose height is not yet known, which is every box raising the
-        /// <c>avoid-column</c> arm: see the guard below.
+        /// moves alone. So does a box whose height is not yet known: see the guard below.
         /// </para>
         /// </remarks>
         private int ColumnBreakFallsBefore(int childIndex, int start, CssBox childBox, FragmentainerContext column)
@@ -7454,13 +7486,14 @@ namespace PeachBrackets.Html.Dom
             // is still its own top. Answering anyway reads as "the run always fits", which is how a run
             // gets moved into a column of its own while the box it is chained to breaks again in the next
             // one - the very outcome the test exists to prevent. §4.3's ladder gives a constraint up
-            // rather than acting on it speculatively, so the content moves alone.
-            if (childBox.PendingBreakToken is not null) return childIndex;
+            // rather than acting on it speculatively, so the content moves alone. The height of one that
+            // avoids a break inside it is known from the measurement the columns were filled after.
+            if (childBox.PendingBreakToken is not null && childBox.UndividedHeight is null) return childIndex;
 
             // Only a box that positions itself owns its ActualBottom; anything else holds its previous
             // sibling's, so measuring it would ask the fit question about the wrong box.
-            var extent = childBox.PlacesItselfAsBlockBox
-                ? childBox.ActualBottom - childBox.Location.Y
+            var extent = childBox.PendingBreakToken is not null ? childBox.UndividedHeight!.Value
+                : childBox.PlacesItselfAsBlockBox ? childBox.ActualBottom - childBox.Location.Y
                 : 0;
 
             for (var head = 0; head < run.Count; head++)
@@ -13265,6 +13298,24 @@ namespace PeachBrackets.Html.Dom
             }
 
             return token is TableBreakToken { HasNoRowYet: true };
+        }
+
+        /// <summary>
+        /// Whether the box that stopped at <paramref name="token"/> is a flexbox or a grid, or begins with one, whose first items were not begun or stopped before their first line.
+        /// </summary>
+        private static bool BeginsWithItemsThatAllGoOn(BreakToken? token)
+        {
+            while (token is BlockBreakToken { IsBreakBefore: false } link && link.Box.Boxes.FindIndex(box => !box.IsExcludedFromFlow) == link.ResumeChildIndex)
+            {
+                token = link.ChildToken;
+            }
+
+            return token switch
+            {
+                FlexBreakToken { ResumeLineIndex: 0, FinishedItems.Count: 0 } flex => flex.UnfinishedItems.All(item => TableRowCursor.BeginsAnew(item.Token)),
+                GridBreakToken { ResumeRowIndex: 0, FinishedItems.Count: 0 } grid => grid.UnfinishedItems.All(item => TableRowCursor.BeginsAnew(item.Token)),
+                _ => false
+            };
         }
 
         /// <summary>Whether <paramref name="token"/> stops at a break the document asks for, which a box that may not be broken has all the same.</summary>

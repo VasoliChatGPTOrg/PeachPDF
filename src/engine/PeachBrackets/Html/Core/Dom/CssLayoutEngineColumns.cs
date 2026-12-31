@@ -741,6 +741,7 @@ namespace PeachBrackets.Html.Dom
                     foreach (var childBox in ChildrenAndTheFloatsBeside(columnsBox, children))
                     {
                         await columnsBox.LayoutBlockChild(g, childBox);
+                        RememberUndividedHeights(childBox);
                     }
                 }
                 finally
@@ -795,8 +796,8 @@ namespace PeachBrackets.Html.Dom
                 var withFloats = ChildrenAndTheFloatsBeside(columnsBox, children);
                 target = Math.Max(target, (FurthestFloatIn(withFloats) - boxTop) / columnCount);
 
-                // A picture that is lower than the columns would stay where it is and reach over their foot. One no column has room for makes none of them higher.
-                target = Math.Min(pageBudget, Math.Max(target, TallestUnbreakableFloatIn(withFloats, pageBudget)));
+                // What is not divided would reach over the foot of lower columns, or be divided after all. One no column has room for makes none of them higher.
+                target = Math.Min(pageBudget, Math.Max(target, TallestUndividedIn(withFloats, boxTop, pageBudget)));
             }
 
             // Margins between the lines make a difference of less than a line worth looking for, but not every point of it.
@@ -870,7 +871,7 @@ namespace PeachBrackets.Html.Dom
                     else if (contentBottom > boxTop)
                     {
                         rebalanced = true;
-                        target = Math.Max(1, (contentBottom - boxTop) / columnCount);
+                        target = EvenShareOfThisPage(1);
                     }
                     else
                     {
@@ -912,7 +913,7 @@ namespace PeachBrackets.Html.Dom
                     // height is known, an even share of it is the target. All columns but the last it took are full.
                     rebalanced = true;
                     tooLow = 0;
-                    target = Math.Max(1, (contentBottom - boxTop) * Math.Max(1, filledColumns - 1) / columnCount);
+                    target = EvenShareOfThisPage(Math.Max(1, filledColumns - 1));
                 }
                 else if (balances && target < pageBudget && contentBottom - boxTop > target + lineHeight && enough is null && growths++ < GrowthsByALine && !HoldsAFloat())
                 {
@@ -920,7 +921,7 @@ namespace PeachBrackets.Html.Dom
                     tooLow = target;
                     target = Math.Min(pageBudget, contentBottom - boxTop);
                 }
-                else if (balances && tooLow > 0 && target < pageBudget && contentBottom - boxTop - tooLow > heightTolerance && refinements++ < MaxHeightRefinements)
+                else if (balances && tooLow > 0 && contentBottom - boxTop - tooLow > heightTolerance && refinements++ < MaxHeightRefinements)
                 {
                     enough = target;
                     target = (tooLow + contentBottom - boxTop) / 2;
@@ -997,6 +998,10 @@ namespace PeachBrackets.Html.Dom
             }
 
             return (carry, contentBottom, filledColumns, ruleSegments);
+
+            // The height of columns that share what is on this page, which takes so many of them in full.
+            double EvenShareOfThisPage(int fullColumns) =>
+                Math.Min(pageBudget, Math.Max(Math.Max(1, (contentBottom - boxTop) * fullColumns / columnCount), TallestUndividedIn(ChildrenAndTheFloatsBeside(columnsBox, children), boxTop, pageBudget)));
 
             // Columns that cannot be higher leave lines of a paragraph to the next one, where it would hold too few: they are filled again for each such paragraph.
             async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines)> Fill(double height)
@@ -1631,28 +1636,69 @@ namespace PeachBrackets.Html.Dom
             return furthest;
         }
 
-        /// <summary>The height, margins included, of the highest float among <paramref name="boxes"/> and inside them that goes from column to column whole and is not higher than <paramref name="room"/>.</summary>
-        private static double TallestUnbreakableFloatIn(List<CssBox> boxes, double room)
+        /// <summary>Records how high <paramref name="box"/> and what is in it are in one piece, for those that avoid a break inside them: the fill of a column stops before it knows.</summary>
+        private static void RememberUndividedHeights(CssBox box)
+        {
+            if (box.DerivedStyle.ActualDisplay == Keywords.None) return;
+
+            if (BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Column)) box.UndividedHeight = box.ActualBottom - box.Location.Y;
+
+            foreach (var child in box.Boxes) RememberUndividedHeights(child);
+        }
+
+        /// <summary>
+        /// The height of the highest box among <paramref name="boxes"/> and inside them that goes from column to column whole: what cannot be divided, and what
+        /// avoids a break inside it, a row of a table with the header and the footer that are repeated around it. A box higher than <paramref name="room"/> is
+        /// divided wherever it stands, so it is what is in it that counts, and one above <paramref name="top"/> was placed on an earlier page.
+        /// </summary>
+        /// <param name="boxes">the boxes to look among and in</param>
+        /// <param name="top">where the columns begin</param>
+        /// <param name="room">the height of the highest columns there can be</param>
+        /// <param name="repeated">the height of what is repeated around the boxes</param>
+        private static double TallestUndividedIn(List<CssBox> boxes, double top, double room, double repeated = 0)
         {
             var tallest = 0.0;
 
             foreach (var box in boxes)
             {
-                if (box.DerivedStyle.ActualDisplay == Keywords.None) continue;
+                if (box.DerivedStyle.ActualDisplay == Keywords.None || box.IsExcludedFromFlow && !box.IsFloated) continue;
 
-                if (!box.IsFloated)
+                if (box.Location.Y >= top - 0.5
+                    && (MonolithicContent.IsMonolithicForFragmentation(box) || BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Column)))
                 {
-                    if (!box.IsExcludedFromFlow) tallest = Math.Max(tallest, TallestUnbreakableFloatIn(box.Boxes, room));
-                    continue;
+                    var height = box.ActualBottom - box.Location.Y + repeated + (box.IsFloated ? box.ActualMarginTop + box.ActualMarginBottom : 0);
+
+                    if (height <= room)
+                    {
+                        tallest = Math.Max(tallest, height);
+                        continue;
+                    }
                 }
 
-                if (!MonolithicContent.IsMonolithicForFragmentation(box)) continue;
-
-                var height = box.ActualMarginTop + box.ActualBottom - box.Location.Y + box.ActualMarginBottom;
-                if (height <= room) tallest = Math.Max(tallest, height);
+                var around = box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable ? RepeatedHeightOf(box)
+                    : box.DerivedStyle.ActualDisplay is Keywords.TableRowGroup ? repeated
+                    : 0;
+                tallest = Math.Max(tallest, TallestUndividedIn(box.Boxes, top, room, around));
             }
 
             return tallest;
+        }
+
+        /// <summary>The height of the rows of <paramref name="table"/> that every column it goes on in repeats.</summary>
+        private static double RepeatedHeightOf(CssBox table)
+        {
+            var (header, footer) = (0.0, 0.0);
+
+            // A group that has been repeated already is there once for every page and column.
+            foreach (var group in table.Boxes)
+            {
+                var height = group.ActualBottom - group.Location.Y;
+
+                if (group.DerivedStyle.ActualDisplay == Keywords.TableHeaderGroup) header = Math.Max(header, height);
+                else if (group.DerivedStyle.ActualDisplay == Keywords.TableFooterGroup) footer = Math.Max(footer, height);
+            }
+
+            return header + footer;
         }
 
         /// <summary>
