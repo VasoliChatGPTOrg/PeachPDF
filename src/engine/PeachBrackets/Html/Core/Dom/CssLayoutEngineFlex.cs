@@ -8,6 +8,7 @@ using PeachBrackets.Html.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 namespace PeachBrackets.Html.Dom
@@ -532,7 +533,7 @@ namespace PeachBrackets.Html.Dom
                             && _flexBox.DerivedStyle.ActualDisplay == Keywords.Flex
                             ? BuildLineMeasures(lines, mainSize)
                             : null,
-                        lineBottoms: container is { UseVariableInlineMeasure: true }
+                        bottoms: container is { UseVariableInlineMeasure: true }
                             && _flexBox.DerivedStyle.ActualDisplay == Keywords.Flex
                             ? lineOrder.Select(boxes => boxes.Max(box => box.ActualBottom)).ToList()
                             : null);
@@ -1926,10 +1927,9 @@ namespace PeachBrackets.Html.Dom
             IReadOnlyList<CssBox>? seedFinished,
             PaintPoint placementOrigin,
             IReadOnlyList<double>? lineMeasures = null,
-            IReadOnlyList<double>? lineBottoms = null,
+            List<double>? bottoms = null,
             bool refitLine = false)
         {
-            var bottoms = lineBottoms?.ToList();
             var measures = lineMeasures?.ToList();
 
             var container = _flexBox.HtmlContainer;
@@ -1948,7 +1948,7 @@ namespace PeachBrackets.Html.Dom
 
                 if (!isResumedLine && LineRelocation.PageOfItsOwn(container, lines[lineIndex]) is { } page)
                 {
-                    _flexBox.SetPendingBreakToken(new FlexBreakToken(_flexBox, page, lineIndex, lines, [], [], placementOrigin, measures, bottoms));
+                    _flexBox.SetPendingBreakToken(new FlexBreakToken(_flexBox, page, lineIndex, lines, [], [], placementOrigin, measures, bottoms?.ToList()));
                     return;
                 }
 
@@ -1984,7 +1984,7 @@ namespace PeachBrackets.Html.Dom
                     var resumeSlot = unfinished.Max(u => u.Token.ResumeSlotIndex);
                     _flexBox.SetPendingBreakToken(new FlexBreakToken(
                         _flexBox, resumeSlot, lineIndex, lines, unfinished, finished, placementOrigin,
-                        measures, bottoms, lineRefit));
+                        measures, bottoms?.ToList(), lineRefit));
                     return;
                 }
 
@@ -2177,6 +2177,10 @@ namespace PeachBrackets.Html.Dom
             foreach (var word in box.Words)
                 bottom = Math.Max(bottom, word.Rectangle.Bottom);
 
+            // A line reaches further down than its letters where its height is larger than theirs.
+            foreach (var line in box.LineBoxes)
+                bottom = Math.Max(bottom, Math.Max(line.LineBottom, line.LineTop + (line.BaselineExtent?.Height ?? 0)));
+
             foreach (var child in box.Boxes)
             {
                 if (child.IsOutOfFlow) continue;
@@ -2280,8 +2284,17 @@ namespace PeachBrackets.Html.Dom
 
             await CommitLineContent(
                 g, resume.Lines, resume.ResumeLineIndex, resume.UnfinishedItems, resume.FinishedItems,
-                _flexBox.Location, lineMeasures, resume.LineBottoms, refitLine);
+                _flexBox.Location, lineMeasures, LineBottomsNow(resume), refitLine);
         }
+
+        /// <summary>
+        /// Where the lines a token names end now. A pass that is laid out again from the same token, for the last lines of a paragraph, finds them, what is below them and the
+        /// container already moved by the run before it.
+        /// </summary>
+        private static List<double>? LineBottomsNow(FlexBreakToken token) =>
+            token.LineBottoms is null ? null : BottomsByToken.GetValue(token, static key => [.. ((FlexBreakToken)key).LineBottoms!]);
+
+        private static readonly ConditionalWeakTable<BreakToken, List<double>> BottomsByToken = [];
 
         /// <summary>
         /// Re-fits the line a resumed pass is about to continue to the measure of the fragmentainer it

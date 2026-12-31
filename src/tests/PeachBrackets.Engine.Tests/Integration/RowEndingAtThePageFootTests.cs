@@ -59,7 +59,10 @@ namespace PeachBrackets.Engine.Tests.Integration
                 await PagesAsync(Table($"<td style='padding-bottom: 6pt'>{Lines("a", 6)}</td>", "<tfoot><tr><td>F</td></tr></tfoot>")));
         }
 
-        /// <summary>A border or a background that reaches over the foot is drawn on the next page, under the header.</summary>
+        /// <summary>
+        /// A border or a background that reaches over the foot is drawn on the next page, under the header, and the last two lines of its text go there with it: there is no
+        /// place for a break between a line and the edge of the box around it (css-break-3 section 4.1, class C). The strip of the box used to go on alone.
+        /// </summary>
         [Theory]
         [InlineData("background: silver")]
         [InlineData("border-bottom: 1pt solid")]
@@ -67,8 +70,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var pages = await PagesAsync(Table($"<td><div style='padding-bottom: 6pt; {box}'>{Lines("a", 7)}</div></td>"));
 
-            Assert.StartsWith("H@20 b1@4", pages[1], StringComparison.Ordinal);
-            Assert.False(pages[1].StartsWith("H@20 b1@40", StringComparison.Ordinal));
+            Assert.EndsWith("a5@120", pages[0], StringComparison.Ordinal);
+            Assert.StartsWith("H@20 a6@40 a7@60 b1@8", pages[1], StringComparison.Ordinal);
+            Assert.False(pages[1].StartsWith("H@20 a6@40 a7@60 b1@80", StringComparison.Ordinal));
         }
 
         private static string Table(string row, string foot = "", string style = "") =>

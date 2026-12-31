@@ -1,0 +1,91 @@
+using PeachBrackets.Css;
+using PeachBrackets.Html.Entities;
+using PeachBrackets.Html.Fragmentation;
+using PeachBrackets.Html.Parse;
+using PeachBrackets.Html.Utils;
+using System;
+
+namespace PeachBrackets.Html.Dom
+{
+    /// <summary>The last line of a block at the foot of a page, and the edge of the box around it.</summary>
+    internal static partial class CssLayoutEngine
+    {
+        /// <summary>
+        /// Takes a break before the last line of <paramref name="blockBox"/> where the line fits the page or column being filled and the bottom edge of the box around it does not.
+        /// There is no place for a break between the two (css-break-3 section 4.1, class C): the edge went on alone, and the next page began with a strip of an empty box.
+        /// </summary>
+        /// <remarks>
+        /// Asked once the flow has placed all of its content, since only then is the line the last one. The lines that go with it for <c>widows</c> are found as for any
+        /// other break, when the block ends.
+        /// </remarks>
+        private static void BreakBeforeALastLineWithoutItsEdge(CssBox blockBox, CssLineBoxCoordinates coordinates, bool isTheOnlyLineOfThePass)
+        {
+            if (coordinates is not { Break: null, ClampedStop: false, Fragmentainer: not null, Line: { FlowTop: { } lineTop } line }
+                || blockBox.IsFixed || blockBox.WritingMode.Value.IsVertical()
+                || blockBox.HtmlContainer is not { HasRealPageGrid: true, SuppressWordPageBreaks: false, CurrentFragmentainer: { } filling } container
+                || line.Words.TrueForAll(static word => word.IsLineBreak)) return;
+
+            var edge = VisibleEdgeBelow(blockBox, coordinates.MaxBottom);
+            if (edge <= 0) return;
+
+            var (clonedTop, clonedBottom) = MonolithicContent.ClonedBlockInsets(blockBox, container);
+            var slot = container.SlotStartingAt(lineTop);
+            var reservedEnd = clonedBottom + filling.BandEndInsetOf(slot);
+            var (bottom, depth) = (coordinates.MaxBottom + edge, coordinates.MaxBottom + edge - lineTop);
+            var band = filling.HasOwnBand ? filling.Band : container.BandBeingFilled(lineTop, container.BandStartingAt(lineTop));
+
+            // One that a fresh page would not hold either, or that is the first on its page, stays where it is and the edge goes on without it.
+            if (!HtmlContainerInt.FallsPast(bottom + reservedEnd, band)
+                || MonolithicContent.FitsNoFragmentainer(depth, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container)
+                || (filling.HasOwnBand && !MonolithicContent.FitsInBand(depth, clonedTop, reservedEnd, filling.FreshPageBandHeight ?? filling.BandHeight))
+                || isTheOnlyLineOfThePass
+                || lineTop - filling.ResumeContentInset - band.Top <= HtmlContainerInt.PageBoundaryEpsilon) return;
+
+            coordinates.Break = new InlineBreakToken(
+                blockBox, HtmlContainerInt.FallsPast(bottom + reservedEnd, container.BandOfSlot(slot)) ? slot + 1 : slot, [], coordinates.LineStartOrdinal, CompletedLineCount: 0,
+                FollowsForcedBreak: line.FollowsForcedBreak, ConsecutiveHyphenatedLines: coordinates.ConsecutiveHyphenatedLines);
+        }
+
+        /// <summary>
+        /// How far below the last line of <paramref name="block"/> the last border or background around it ends that begins to end with it: the paddings, borders and margins of the
+        /// boxes it is the last content of. Zero where nothing is drawn there. Paddings alone may be cut by the foot of a page, as a margin is.
+        /// </summary>
+        /// <remarks>The edges of a table cell are those of its row, which the table's own engine ends, and the ones that <c>box-decoration-break: clone</c> repeats have their room on every page.</remarks>
+        /// <param name="block">the block the line is in</param>
+        /// <param name="lineBottom">where the line ends</param>
+        private static double VisibleEdgeBelow(CssBox block, double lineBottom)
+        {
+            var (visible, edge, margin) = (0d, 0d, 0d);
+
+            for (var box = block; box is { IsRoot: false } && box.HtmlTag?.Name is not "body"; box = box.ParentBox!)
+            {
+                if (box.DerivedStyle.ActualDisplay == Keywords.TableCell || CssValueParser.IsValidLength(box.MinHeight)) break;
+
+                // A flexbox or a grid writes the height it gave an item into the item. One as high as the row beside a longer item ends below its own text.
+                if (box.ItemContentSizeEverPinned
+                        ? CssValueParser.IsValidLength(box.HeightBeforeItemPin ?? Keywords.Auto)
+                          || lineBottom + edge + margin + box.ActualPaddingBottom + box.ActualBorderBottomWidth < box.Location.Y + CssValueParser.ParseLength(box.Height, 0, box) + box.ActualBoxSizeIncludedHeight - 0.5
+                        : HasDefiniteHeight(box)) break;
+
+                if (box.BoxDecorationBreak.Value != BoxDecorationBreakMode.Clone)
+                {
+                    var own = box.ActualPaddingBottom + box.ActualBorderBottomWidth;
+
+                    if (own > 0)
+                    {
+                        edge += margin + own;
+                        margin = 0;
+                        if (box.ActualBorderBottomWidth > 0 || box.HasOwnBackground) visible = edge;
+                    }
+                }
+
+                if (box.IsOutOfFlow || box.PositionAssignedByEngine || DomUtils.IsAtomicInline(box) || box.ParentBox is not { } parent
+                    || !ReferenceEquals(BreakPropagation.LastInFlowChild(parent), box) || parent.EstablishesMultiColumnContext) break;
+
+                margin = Math.Max(margin, box.ActualMarginBottom);
+            }
+
+            return visible;
+        }
+    }
+}

@@ -722,6 +722,8 @@ namespace PeachBrackets.Html.Dom
                 GrowLineForEmptyInlines(blockBox, coordinates, trailing);
             }
 
+            BreakBeforeALastLineWithoutItsEdge(blockBox, coordinates, isTheOnlyLineOfThePass: resume is not null && blockBox.LineBoxes.Count <= completedLines + 1);
+
             // A resumed flow's seed line is abandoned when its first word forces a wrap - a <br>, or
             // content that no longer fits. Leaving it behind would put an empty line box in the middle
             // of the block's line list, which every count-based rule downstream reads: orphans/widows
