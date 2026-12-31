@@ -90,7 +90,7 @@ namespace PeachBrackets.Html.Paint
             // A detached root (a footnote body, a margin box's content) is painted on its own, outside any page tree, so
             // nothing above it can claim its descendants: it is an ordering scope itself (css-page-3 3.1 for a margin box).
             var floatsOnly = !isDetachedRoot && !IsLocalOrderingScope(box);
-            if (floatsOnly && !OrdersItsOwnFloats(fragment)) yield break;
+            if (floatsOnly && !(box.HtmlContainer is { HasFloatedBoxes: true } && OrdersItsOwnFlow(box))) yield break;
             // The flag is read off the document's own tree. A detached tree is not in it (a footnote body is added to it by hand, the content a formula's token holds is not), so it has no say.
             if (!isDetachedRoot && !(box.HtmlContainer?.HasStackingHoistCandidates ?? true)) yield break;
 
@@ -148,34 +148,12 @@ namespace PeachBrackets.Html.Paint
             box.Position.Value is PositionMode.Absolute or PositionMode.Relative or PositionMode.Fixed or PositionMode.Sticky;
 
         /// <summary>
-        /// Whether a plain block paints the floats among its lines itself, between its own background and its text (CSS 2.1 Appendix E steps 4, 5 and 7). Painted
-        /// by the stacking context instead, a float comes after the whole block, its text included, which shows only where the two meet: a negative margin lets
-        /// the lines run over the float, and they disappeared under its picture or background. Only a float that ends inside the block is ordered here, as one
-        /// that hangs out of it also belongs over the backgrounds of the blocks after it.
+        /// Whether <paramref name="box"/> paints the blocks, floats and text in it in an order of its own. Besides the boxes above that is what paints as one unit among
+        /// others, "as if it created a new stacking context" (Appendix E steps 5 and 7, CSS Flexbox 1 section 4.3, CSS Grid 1 section 6.2): a float, an inline block or
+        /// table, an item of a flex or grid container. What is positioned in one of those still belongs to the stacking context around it.
         /// </summary>
-        private static bool OrdersItsOwnFloats(BoxFragment fragment)
-        {
-            if (fragment.Box.HtmlContainer is not { HasFloatedBoxes: true } || fragment.Box.IsInline || fragment.Box.IsFloated) return false;
-
-            var linesMayMeetAFloat = false;
-
-            foreach (var child in fragment.Children)
-            {
-                var box = child.Box;
-
-                if (!box.IsFloated)
-                {
-                    if (!box.IsInline && !box.IsMarkerPseudoElement) return false;
-                    continue;
-                }
-
-                if (child.WholeBoxRect.Bottom > fragment.WholeBoxRect.Bottom + 0.01) return false;
-
-                linesMayMeetAFloat |= box.ActualMarginTop < 0 || box.ActualMarginBottom < 0 || box.ActualMarginLeft < 0 || box.ActualMarginRight < 0;
-            }
-
-            return linesMayMeetAFloat;
-        }
+        internal static bool OrdersItsOwnFlow(CssBox box) =>
+            IsLocalOrderingScope(box) || box.IsOutOfFlow || DomUtils.IsAtomicInline(box) || IsFlexOrGridItem(box);
 
         // Tunnels through plain wrapper boxes looking for content that needs to compete at `box`'s own
         // local ordering scope. Two categories of content are hoisted here, with different stopping
@@ -216,7 +194,7 @@ namespace PeachBrackets.Html.Paint
                 var isLocalOrderingScope = !isStackingContext && IsLocalOrderingScope(childBox);
                 var isPlainFloatToClaim = claimFloatsHere && !isStackingContext && !isLocalOrderingScope && childBox.IsOutOfFlow;
 
-                // What a block that orders only its own floats leaves to the stacking context around it.
+                // What a box that orders only its own flow leaves to the stacking context around it.
                 if (floatsOnly && !isPlainFloatToClaim && (isStackingContext || isLocalOrderingScope)) continue;
 
                 if (isStackingContext || isLocalOrderingScope || isPlainFloatToClaim)
@@ -228,7 +206,7 @@ namespace PeachBrackets.Html.Paint
                 // Once the walk passes through a merely-positioned (non-stacking-context) box, any
                 // further floats beneath it belong to THAT box's own local claim, not this search's -
                 // only genuine stacking contexts still need to keep escaping past it.
-                var claimBeyond = !isLocalOrderingScope && claimFloatsHere && !OrdersItsOwnFloats(childFragment);
+                var claimBeyond = !isLocalOrderingScope && claimFloatsHere && !OrdersItsOwnFlow(childBox);
                 if (floatsOnly && !claimBeyond) continue;
 
                 ancestorPath.Add(childFragment);
@@ -295,28 +273,13 @@ namespace PeachBrackets.Html.Paint
         /// <c>auto</c>. Every participant of one <see cref="ByLayers"/> group shares it.
         /// </summary>
         internal static int LayerOf(StackingParticipant participant) =>
-            participant.Box.ZIndex.Value is { IsValue: true } zIndexValue
+            participant.Box.ZIndex.Value is { IsValue: true } zIndexValue && DomUtils.IsStackingContextBox(participant.Box)
                 ? zIndexValue.Value.GetValueOrDefault()
                 : 0;
 
         /// <summary>
-        /// Whether <paramref name="box"/> belongs in the "inline" paint pass of the block/float/inline
-        /// ordering: either it's genuinely inline-level itself, or it's a plain block-level box whose
-        /// entire content is inline (an "invisible" wrapper carrying only inline content, own box aside
-        /// - e.g. Acid2's own "#eyes-a", a div around nothing but its resolved inline &lt;object&gt;
-        /// image). <c>Boxes.Count > 0</c> guards against misclassifying a genuinely empty block box as
-        /// inline (<see cref="System.Linq.Enumerable.All{T}"/> on an empty sequence is vacuously true).
-        /// An anonymous block around a run of inline content counts as that content: a paragraph whose block-level footnote has left it
-        /// holds its text in one, and painted in the block pass that text came ahead of the paragraphs before it in the reading order of the page.
-        /// </summary>
-        internal static bool ActsAsInline(CssBox box) =>
-            !IsFlexOrGridItem(box) && (box.IsInline || (box.Boxes.Count > 0 && box.Boxes.All(b => b.IsInline || b.IsInlineRunWrapper)));
-
-        /// <summary>
         /// Whether <paramref name="box"/> is an item of a flex or grid container. Such an item is block-level (CSS Display 3 §2.7) and paints as an
-        /// atomic unit, like an inline block, in the container's item order (CSS Flexbox 1 §4.3), so what it holds must not decide which pass it
-        /// paints in: a block of nothing but inline content and a flex container beside it would otherwise paint in different passes and swap places,
-        /// putting the later item's text ahead of the earlier one's in the page's reading order.
+        /// atomic unit, like an inline block, in the container's item order (CSS Flexbox 1 §4.3), so what it holds has no say in where it paints.
         /// </summary>
         private static bool IsFlexOrGridItem(CssBox box) =>
             box.ParentBox?.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.InlineFlex or Keywords.Grid or Keywords.InlineGrid

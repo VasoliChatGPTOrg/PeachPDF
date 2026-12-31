@@ -6,5 +6,4 @@ list, table and quotation ahead of the plain paragraphs before it. The page look
 `FlowPaintsInDocumentOrder` now paints the in-flow participants of a layer in tree order when the order cannot be seen: no float is among them, and nothing a block
 paints besides text (background, border, outline, shadow, image) reaches inline content that comes before it. Otherwise the block, float and inline passes stay.
 
-Still open: with a float in the layer, or with such an overlap, the text of the blocks still comes first. The full Appendix E order needs the backgrounds of
-blocks and their text in separate walks.
+What was left open here, the backgrounds of blocks and their text in separate walks, came with `2026-12-31-the-backgrounds-of-blocks-come-before-all-text.md`.

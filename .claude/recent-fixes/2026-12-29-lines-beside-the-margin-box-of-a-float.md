@@ -12,5 +12,4 @@ Two older defects came to light when random documents were compared by the words
 - `RightFloatAt` had no counterpart of the column test in `LeftFloatAt`: a float of the second column continued on the next page gave its left edge as the end
   of the lines of the first column.
 
-A line may now lie over a float with a negative margin, and the stacking context painted the float after the paragraph with its text. `StackingOrder.OrdersItsOwnFloats`
-lets the block paint such floats itself. It does so only for a float that ends inside the block, as one that hangs out belongs over the backgrounds of later blocks.
+A line may now lie over a float with a negative margin. It is painted over the float (`2026-12-31-the-backgrounds-of-blocks-come-before-all-text.md`).

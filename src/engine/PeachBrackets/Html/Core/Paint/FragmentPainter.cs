@@ -481,6 +481,28 @@ namespace PeachBrackets.Html.Paint
             if (EngineTrace.Enabled) Console.WriteLine($"paint: {box}");
 #endif
 
+            // What paints as one unit is left to the sweep over the content, and holds nothing back there.
+            var enclosingPhase = _flowPhase;
+            if (enclosingPhase != FlowPhase.Both && !IsBlockOfTheFlow(box))
+            {
+                if (enclosingPhase == FlowPhase.Backgrounds) return;
+                _flowPhase = FlowPhase.Both;
+            }
+
+            try
+            {
+                PaintFragmentInPhase(g, fragment);
+            }
+            finally
+            {
+                _flowPhase = enclosingPhase;
+            }
+        }
+
+        private void PaintFragmentInPhase(Canvas g, BoxFragment fragment)
+        {
+            var box = fragment.Box;
+
             // A backdrop repaint (see FragmentPainter.Backdrop.cs) ends where the element it is repainting for begins.
             if (_stopped)
                 return;
@@ -555,7 +577,7 @@ namespace PeachBrackets.Html.Paint
 
                 // Its text is not drawn either, and it never reaches the word loop that reports a word the clip cuts, so a word lost past the edge of
                 // the page would go unreported.
-                if (!visible && !_textOnly)
+                if (!visible && !_textOnly && _flowPhase != FlowPhase.Backgrounds)
                     RecordWordsPastPageEnd(fragment);
 
                 if (visible && !paintedAsContext)
@@ -644,7 +666,7 @@ namespace PeachBrackets.Html.Paint
             finally
             {
                 // A flatten repaint ends when the box it is repainting for has been painted.
-                if (ReferenceEquals(fragment, _stopAfter))
+                if (ReferenceEquals(fragment, _stopAfter) && _flowPhase != FlowPhase.Backgrounds)
                     _stopped = true;
             }
         }
@@ -703,6 +725,10 @@ namespace PeachBrackets.Html.Paint
             {
                 // The visible content was drawn already; this pass only supplies its text, so no effect applies.
                 PaintTagged(g, fragment);
+            }
+            else if (_flowPhase == FlowPhase.Backgrounds && NeedsFlattening(g, fragment, filter))
+            {
+                // Painted as an opaque bitmap with its content.
             }
             else if (HasMask(box) && filter is { RequiresRaster: false, HasColorMatrix: false, OpacityMultiplier: >= 1.0 } && PaintMasked(g, fragment))
             {
@@ -863,6 +889,13 @@ namespace PeachBrackets.Html.Paint
 
         private void PaintTagged(Canvas g, BoxFragment fragment)
         {
+            // The backgrounds of the flow are one artifact, opened around all of them.
+            if (_flowPhase == FlowPhase.Backgrounds)
+            {
+                if (!_painted.Contains(fragment)) PaintContent(g, fragment);
+                return;
+            }
+
             // Mirrors PaintBoxContent's own early-out: skip classification/tagging entirely for a
             // fragment that has already been painted on this page.
             if (!_painted.Add(fragment))
@@ -1092,7 +1125,9 @@ namespace PeachBrackets.Html.Paint
             var collectsOutline = box.OutlineStyle.Value is not (OutlineStyle.None or OutlineStyle.Hidden);
 
             // A text-only pass paints no shadows, backgrounds, borders or outlines.
-            for (var i = 0; !_textOnly && FormulaPhase != FormulaPhase.Content && i < lines.Count; i++)
+            var paintsDecorations = !_textOnly && _flowPhase != FlowPhase.Content && FormulaPhase != FormulaPhase.Content;
+            var measuresOutline = collectsOutline && !_textOnly && _flowPhase != FlowPhase.Backgrounds && FormulaPhase != FormulaPhase.Content;
+            for (var i = 0; (paintsDecorations || measuresOutline) && i < lines.Count; i++)
             {
                 var actualRect = lines[i].Rect;
 
@@ -1123,10 +1158,10 @@ namespace PeachBrackets.Html.Paint
                 // so it's suppressed on this box alongside the border stroke itself, not on its own
                 // flag - painting it here too would double the shadow (once at this box's own,
                 // caption-inclusive rect, once at the decoration box's grid-only one).
-                if (box.ActualBackdropFilterFunctions.Count > 0)
+                if (paintsDecorations && box.ActualBackdropFilterFunctions.Count > 0)
                     PaintBackdropFilter(g, fragment, geometry);
 
-                if (!box.SuppressOwnBorderPaint && BoxDecorationGeometry.HasBoxShadow(box))
+                if (paintsDecorations && !box.SuppressOwnBorderPaint && BoxDecorationGeometry.HasBoxShadow(box))
                 {
                     using (OpenDecorationArtifact(g, box))
                         PaintBoxShadows(g, box, geometry, inset: false);
@@ -1135,7 +1170,7 @@ namespace PeachBrackets.Html.Paint
                 // filter: drop-shadow() paints at the same point box-shadow's own outset layers do -
                 // behind the box's background (CSS Backgrounds & Borders 3 §5's ordering, which this
                 // approximation borrows wholesale).
-                if (box.ActualFilterFunctions.Count > 0)
+                if (paintsDecorations && box.ActualFilterFunctions.Count > 0)
                     PaintFilterDropShadows(g, box, geometry);
 
                 // A box whose background was "promoted" to fill the whole page canvas (see
@@ -1143,7 +1178,7 @@ namespace PeachBrackets.Html.Paint
                 // painted for every page - skip this box's own normal paint pass so it isn't painted
                 // twice. A table track's background covers only the cells that originate in it (see
                 // FragmentPainter.TableBackgrounds).
-                if (!box.SuppressOwnBackgroundPaint && IsTableTrack(box))
+                if (paintsDecorations && !box.SuppressOwnBackgroundPaint && IsTableTrack(box))
                 {
                     // A table box has one rectangle per page; the guard only keeps the areas from being painted once per rectangle.
                     if (i == 0)
@@ -1152,7 +1187,7 @@ namespace PeachBrackets.Html.Paint
                             PaintTrackBackgroundOverItsCells(g, fragment, geometry);
                     }
                 }
-                else if (!box.SuppressOwnBackgroundPaint)
+                else if (paintsDecorations && !box.SuppressOwnBackgroundPaint)
                 {
                     // A sliced background is painted over the whole unbroken box, so this clip is what
                     // keeps it out of the space beside this rectangle - which belongs to other content.
@@ -1172,7 +1207,7 @@ namespace PeachBrackets.Html.Paint
 
                 // Inset shadows paint AFTER (over) the background, clipped to the padding box. See the
                 // outset call above for why this is gated on SuppressOwnBorderPaint too.
-                if (!box.SuppressOwnBorderPaint && BoxDecorationGeometry.HasBoxShadow(box))
+                if (paintsDecorations && !box.SuppressOwnBorderPaint && BoxDecorationGeometry.HasBoxShadow(box))
                 {
                     using (OpenDecorationArtifact(g, box))
                         PaintBoxShadows(g, box, geometry, inset: true);
@@ -1214,7 +1249,7 @@ namespace PeachBrackets.Html.Paint
 
                 // A captioned table's own border is suppressed - its grid decoration box paints the
                 // border instead, at the grid's own rect (CssBox.SuppressOwnBorderPaint, issue #721).
-                if (!box.SuppressOwnBorderPaint)
+                if (paintsDecorations && !box.SuppressOwnBorderPaint)
                 {
                     // border-image (CSS Backgrounds & Borders 3 §13) replaces the ordinary border-style
                     // stroke entirely once its source resolves to a real, loaded image - falls back to
@@ -1251,7 +1286,7 @@ namespace PeachBrackets.Html.Paint
                 // right edges of a horizontal line and the top and bottom edges of a vertical column
                 // (IsVerticalDecorationGeometry), and those are the ones closed.
                 var inlineEndsAreTopAndBottom = IsVerticalDecorationGeometry(box);
-                if (collectsOutline)
+                if (measuresOutline)
                 {
                     (outlinePaints ??= []).Add(new OutlineRect(
                         outlineRect,
@@ -1262,13 +1297,13 @@ namespace PeachBrackets.Html.Paint
                 }
             }
 
-            if (!_textOnly && (box.ColumnRuleSegments is { Count: > 0 } || box.BlockAxisColumnRuleSegments is { Count: > 0 })
+            if (!_textOnly && _flowPhase != FlowPhase.Content && (box.ColumnRuleSegments is { Count: > 0 } || box.BlockAxisColumnRuleSegments is { Count: > 0 })
                 && box.ActualColumnRuleWidth > 0)
             {
                 PaintColumnRules(g, box, fragment.OriginY, clip, container.SnapBoxDecorationsToCssPixels);
             }
 
-            PaintWords(g, box, fragment);
+            if (_flowPhase != FlowPhase.Backgrounds) PaintWords(g, box, fragment);
 
             // A block container's own decoration area is one rectangle - its border box - which is the
             // right area for its background and border but never for its text decoration: css-text-decor-3
@@ -1289,11 +1324,11 @@ namespace PeachBrackets.Html.Paint
             // reach this code, so they need no say here.
             // The line is drawn, not text, so in a tagged document it is an artifact: the text it decorates is already content.
             var decorationBuilder = _taggingSuppressed ? null : box.HtmlContainer?.StructureTagBuilder;
-            var decorationArtifact = decorationBuilder is { IsInMarkedContent: false } && DecorationsWorthCollecting(box) ? decorationBuilder.OpenArtifact(g) : null;
+            var decorationArtifact = _flowPhase != FlowPhase.Backgrounds && decorationBuilder is { IsInMarkedContent: false } && DecorationsWorthCollecting(box) ? decorationBuilder.OpenArtifact(g) : null;
 
-            if (_textOnly)
+            if (_textOnly || _flowPhase == FlowPhase.Backgrounds)
             {
-                // Text decorations (underline, line-through) are drawn shapes, not text.
+                // Text decorations (underline, line-through) are drawn shapes, not text, and are drawn with the text.
             }
             else if (box is CssBoxFormField)
             {
@@ -1366,7 +1401,7 @@ namespace PeachBrackets.Html.Paint
                 if (StackingOrder.LayerOf(layerBoxes[0]) > 0)
                     (raisedLayers ??= []).Add(layerBoxes);
                 else
-                    PaintLayer(g, layerBoxes);
+                    PaintLayer(g, fragment, layerBoxes);
             }
 
             _deferredClips = entryDeferred;
@@ -1383,9 +1418,9 @@ namespace PeachBrackets.Html.Paint
 
             if (_linesOfRowGroups is not null && box.IsTableRowGroupBox && !DomUtils.IsStackingContextBox(box))
             {
-                if (!_textOnly && !_stopped && box.CollapsedBorderSegments is { Count: > 0 }) _linesOfRowGroups.Add((fragment, clip));
+                if (!_textOnly && !_stopped && _flowPhase != FlowPhase.Content && box.CollapsedBorderSegments is { Count: > 0 }) _linesOfRowGroups.Add((fragment, clip));
             }
-            else if (!_textOnly && !_stopped && (box.CollapsedBorderSegments is { Count: > 0 } || linesOfTheRowGroups is { Count: > 0 }))
+            else if (!_textOnly && !_stopped && _flowPhase != FlowPhase.Content && (box.CollapsedBorderSegments is { Count: > 0 } || linesOfTheRowGroups is { Count: > 0 }))
             {
                 // The grid lines are drawn, not content: an artifact in a tagged document.
                 var borderBuilder = _taggingSuppressed ? null : box.HtmlContainer?.StructureTagBuilder;
@@ -1406,12 +1441,12 @@ namespace PeachBrackets.Html.Paint
             }
 
             // A scroll container shows how far it is scrolled over its content, inside whatever clips the container itself.
-            if (!_textOnly && !_stopped && box.Overflow.Value is Overflow.Auto or Overflow.Scroll && container.Continuous)
+            if (!_textOnly && !_stopped && _flowPhase != FlowPhase.Backgrounds && box.Overflow.Value is Overflow.Auto or Overflow.Scroll && container.Continuous)
                 PaintScrollbars(g, fragment);
 
             PopClips(g, clipScope);
 
-            if (paintMarkers && !_stopped)
+            if (paintMarkers && !_stopped && _flowPhase != FlowPhase.Backgrounds)
             {
                 var markerFragment = FindMarkerFragment(fragment);
                 if (markerFragment != null)
@@ -1420,7 +1455,7 @@ namespace PeachBrackets.Html.Paint
                 }
             }
 
-            if (!_textOnly && !_stopped)
+            if (!_textOnly && !_stopped && _flowPhase != FlowPhase.Backgrounds)
                 PaintContentImage(g, box, fragment);
 
             if (raisedLayers is null || _stopped) return;
@@ -1445,7 +1480,7 @@ namespace PeachBrackets.Html.Paint
                 _deferredClips = Combine(entryDeferred, [new ClipEntry(raisedClipper, raisedClip!.Value, raisedClipCurve)]);
 
             foreach (var layerBoxes in raisedLayers)
-                PaintLayer(g, layerBoxes);
+                PaintLayer(g, fragment, layerBoxes);
 
             _linesOfRowGroups = linesOfTheEnclosingGroups;
             _deferredClips = entryDeferred;
@@ -1460,108 +1495,66 @@ namespace PeachBrackets.Html.Paint
         private List<(BoxFragment Group, Rect Clip)>? _linesOfRowGroups;
 
         /// <summary>
-        /// Paints one z-index layer of a stacking context's participants, in CSS 2.1 Appendix E's
-        /// block / float / inline / positioned order.
+        /// Paints one z-index layer of a stacking context's participants, in CSS 2.1 Appendix E's order: the in-flow blocks, the non-positioned floats, the text and
+        /// inline boxes in the blocks, then what is positioned.
         /// </summary>
-        private void PaintLayer(Canvas g, List<StackingOrder.StackingParticipant> layerBoxes)
+        /// <remarks>
+        /// The blocks are painted whole, one after the other, where that looks the same (see <see cref="ShowsTheOrderOfItsFlow"/>), and in two sweeps with the floats
+        /// between them where it does not. A box inside the flow of <paramref name="parent"/>'s stacking context only passes on the sweep it is painted in.
+        /// </remarks>
+        private void PaintLayer(Canvas g, BoxFragment parent, List<StackingOrder.StackingParticipant> layerBoxes)
         {
-            // Split paint to handle z-order, per CSS2.1 Appendix E's within-a-stacking-context
-            // order: in-flow block-level descendants, then non-positioned floats, then in-flow
-            // inline-level descendants (text and inline replaced content), then positioned
-            // descendants. Block and inline normal-flow content used to share a single pass here
-            // (painted in tree order with no float-relative ordering guarantee at all) - Acid2's own
-            // ".eyes" trap (a block, a float, and an inline replaced <object> as siblings, each
-            // required to paint in a different layer) depends on inline being its own later pass.
-            //
-            // A plain (non-inline-itself) box whose entire content is inline - e.g. Acid2's own
-            // "#eyes-a" div, a block wrapper around nothing but its resolved inline <object> image -
-            // is treated as belonging to the inline pass too, via StackingOrder.ActsAsInline. Its
-            // own recursive paint call is what actually paints its inline child (through ITS OWN
-            // nested stacking loop), so deferring that whole call to this stacking context's inline
-            // pass is what makes the child paint after this context's float pass, matching Appendix
-            // E, without needing to hoist the descendant out of its normal DOM position/ancestor at
-            // all (unlike the out-of-flow float/absolute/fixed hoisting StackingOrder.Flatten
-            // already does - that mechanism moves a box's paint call across ancestor boundaries
-            // entirely, which isn't needed or wanted here since "#eyes-a" itself already belongs to
-            // this stacking context's own direct children).
-            //
-            // Where the passes would only change the order things are written in, and not what the page shows, the in-flow
-            // content is painted in document order instead (see FlowPaintsInDocumentOrder).
-            var inDocumentOrder = FlowPaintsInDocumentOrder(layerBoxes);
+            var inSweeps = !_textOnly && _flowPhase == FlowPhase.Both && layerBoxes.Exists(p => IsInTheFlow(p.Box))
+                && (ReferenceEquals(parent, _detachedRoot) || StackingOrder.OrdersItsOwnFlow(parent.Box)) && ShowsTheOrderOfItsFlow(parent);
 
-            foreach (var p in layerBoxes)
+            if (inSweeps)
             {
-                if ((inDocumentOrder || !StackingOrder.ActsAsInline(p.Box)) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
-                    PaintStackingParticipant(g, p);
+                var wasSuppressed = _taggingSuppressed;
+                using (OpenDecorationArtifact(g, parent.Box))
+                {
+                    _taggingSuppressed = true;
+                    PaintTheFlow(FlowPhase.Backgrounds);
+                    _taggingSuppressed = wasSuppressed;
+                }
+            }
+            else
+            {
+                PaintTheFlow(_flowPhase);
             }
 
+            // Appendix E step 5 is NON-positioned floats only. A float that is also positioned belongs to step 8 below, in tree order with every other positioned
+            // box - painting it here let a later positioned sibling or ancestor's background cover it.
             foreach (var p in layerBoxes)
             {
-                // Appendix E step 5 is NON-positioned floats only. A float that is also positioned
-                // belongs to step 8 below, in tree order with every other positioned box - painting it
-                // here let a later positioned sibling or ancestor's background cover it.
                 if (p.Box.IsFloated && !PaintsWithPositioned(p.Box))
                     PaintStackingParticipant(g, p);
             }
 
-            foreach (var p in layerBoxes)
-            {
-                if (!inDocumentOrder && StackingOrder.ActsAsInline(p.Box) && !PaintsWithPositioned(p.Box) && !p.Box.IsFloated)
-                    PaintStackingParticipant(g, p);
-            }
+            if (inSweeps) PaintTheFlow(FlowPhase.Content);
 
-            foreach (var p in layerBoxes)
-            {
-                // CSS 2.1 Appendix E step 8 is one tree-order bucket for every positioned
-                // descendant at stack level 0. Splitting absolute/fixed/relative into separate
-                // passes reorders otherwise-equal siblings by positioning scheme.
-                if (PaintsWithPositioned(p.Box))
-                    PaintStackingParticipant(g, p);
-            }
-        }
-
-        /// <summary>
-        /// Whether the in-flow participants of one layer can be painted in document order with the same picture as in the block pass and the
-        /// inline pass. A participant is painted whole, its text included, so the two passes put the text of a list, a table or a quotation
-        /// ahead of the plain paragraphs before it, and a reader that takes the text in the order of the page's content (search, copying, a
-        /// screen reader without the structure tree) gets it in that order. The order shows only where something a block paints besides text
-        /// meets inline content that comes before it, so any such overlap keeps the passes, and so does a float, which belongs between them.
-        /// Text over text is in document order in Appendix E too.
-        /// </summary>
-        private static bool FlowPaintsInDocumentOrder(List<StackingOrder.StackingParticipant> layerBoxes)
-        {
-            Rect? inlineSoFar = null;
-
+            // CSS 2.1 Appendix E step 8 is one tree-order bucket for every positioned descendant at stack level 0. Splitting absolute/fixed/relative into separate
+            // passes reorders otherwise-equal siblings by positioning scheme.
             foreach (var p in layerBoxes)
             {
                 if (PaintsWithPositioned(p.Box))
-                    continue;
-
-                if (p.Box.IsFloated)
-                    return false;
-
-                var isInline = StackingOrder.ActsAsInline(p.Box);
-                if (!isInline && inlineSoFar is null)
-                    continue;
-
-                if (PaintedExtent(p.Fragment, withText: isInline) is not { } extent)
-                    continue;
-
-                if (isInline)
-                    inlineSoFar = inlineSoFar is { } before ? Union(before, extent) : extent;
-                else if (Overlap(inlineSoFar!.Value, extent))
-                    return false;
+                    PaintStackingParticipant(g, p);
             }
 
-            return true;
-        }
+            void PaintTheFlow(FlowPhase phase)
+            {
+                var enclosingPhase = _flowPhase;
+                _flowPhase = phase;
 
-        /// <summary>Whether two extents share an area. Edges that only touch, as those of stacked blocks do up to rounding, do not.</summary>
-        private static bool Overlap(Rect a, Rect b)
-        {
-            const double touching = 0.01;
-            return Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left) > touching
-                && Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top) > touching;
+                foreach (var p in layerBoxes)
+                {
+                    if (IsInTheFlow(p.Box))
+                        PaintStackingParticipant(g, p);
+                }
+
+                _flowPhase = enclosingPhase;
+            }
+
+            static bool IsInTheFlow(CssBox box) => !box.IsFloated && !PaintsWithPositioned(box);
         }
 
         /// <summary>

@@ -137,22 +137,6 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Paint
             Assert.Contains(wrapperFlattened, p => p.Box == plainChild);
         }
 
-        [Theory]
-        // Genuinely inline-level content is in the inline pass.
-        [InlineData("<span id='t'>Text</span>", true)]
-        // A block wrapper whose entire content is inline joins the inline pass too (Acid2's #eyes-a).
-        [InlineData("<div id='t'><span>Text</span></div>", true)]
-        // A block with a block child does not.
-        [InlineData("<div id='t'><div>Text</div></div>", false)]
-        // An empty block box is not vacuously inline.
-        [InlineData("<div id='t' style='height:5pt'></div>", false)]
-        public async Task ActsAsInline_ClassifiesBoxesForTheInlinePass(string html, bool expected)
-        {
-            var (root, _) = await RenderWithContainer(html);
-
-            Assert.Equal(expected, StackingOrder.ActsAsInline(DomUtils.GetBoxById(root, "t")!));
-        }
-
         /// <summary>
         /// Renders and returns the container too: the flatten walks the fragment tree, so a box has to
         /// be resolved to its fragment first.

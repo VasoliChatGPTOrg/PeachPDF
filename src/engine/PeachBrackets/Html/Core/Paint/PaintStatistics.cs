@@ -7,7 +7,7 @@ namespace PeachBrackets.Html.Paint
     /// <summary>
     /// Optional accounting of what one page paint walked, written when the environment variable <c>PEACH_PAINT_STATS</c> is set (the same switch as the
     /// canvas backends'; <c>PEACH_PAINT_STATS_FILE</c> appends to a file): per <c>FragmentPainter.Paint</c>, how many fragments the page holds against
-    /// how many the paint entered, how many nodes the stacking-order search and the escaping-descendant check walked, and how long the paint-reach
+    /// how many the paint entered, how many nodes the stacking-order search, the escaping-descendant check and the search for text over a later block or a float walked, and how long the paint-reach
     /// pre-pass and the whole paint took. The first three show work that scales with the page rather than with the region being painted.
     /// </summary>
     internal static class PaintStatistics
@@ -32,13 +32,16 @@ namespace PeachBrackets.Html.Paint
         [ThreadStatic]
         internal static long EscapeCheckNodes;
 
+        [ThreadStatic]
+        internal static long FlowOrderNodes;
+
         internal static long Start()
         {
             if (!Enabled)
                 return 0;
 
             // What this thread counted before the paint began (a layout, a paint of another kind) is not the paint's.
-            ReachNodes = FragmentsEntered = HoistSearchNodes = EscapeCheckNodes = 0;
+            ReachNodes = FragmentsEntered = HoistSearchNodes = EscapeCheckNodes = FlowOrderNodes = 0;
             return Stopwatch.GetTimestamp();
         }
 
@@ -59,7 +62,7 @@ namespace PeachBrackets.Html.Paint
 
         internal static void Report(double reachMs, double totalMs) =>
             Write($"PEACH_PAINT_STATS(engine) pageFragments={Take(ref ReachNodes)} entered={Take(ref FragmentsEntered)} " +
-                $"hoistSearchNodes={Take(ref HoistSearchNodes)} escapeCheckNodes={Take(ref EscapeCheckNodes)} reach={reachMs:F2}ms paint={totalMs:F2}ms");
+                $"hoistSearchNodes={Take(ref HoistSearchNodes)} escapeCheckNodes={Take(ref EscapeCheckNodes)} flowOrderNodes={Take(ref FlowOrderNodes)} reach={reachMs:F2}ms paint={totalMs:F2}ms");
 
         private static long Take(ref long counter)
         {

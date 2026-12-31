@@ -46,7 +46,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             // Other tests paint while the statistics are on, so their lines arrive too: one of them is this paint's.
             Assert.Contains(lines, l => System.Text.RegularExpressions.Regex.IsMatch(l,
-                @"^PEACH_PAINT_STATS\(engine\) pageFragments=[1-9]\d* entered=[1-9]\d* hoistSearchNodes=\d+ escapeCheckNodes=\d+ reach=[\d.,]+ms paint=[\d.,]+ms$"));
+                @"^PEACH_PAINT_STATS\(engine\) pageFragments=[1-9]\d* entered=[1-9]\d* hoistSearchNodes=\d+ escapeCheckNodes=\d+ flowOrderNodes=\d+ reach=[\d.,]+ms paint=[\d.,]+ms$"));
         }
 
         [Fact]

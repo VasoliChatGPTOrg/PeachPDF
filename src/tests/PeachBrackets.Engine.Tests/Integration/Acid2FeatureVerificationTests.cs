@@ -707,8 +707,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             // ENTIRE content is a single inline-level child (an <img>, matching Acid2's resolved
             // <object>/image - not display:inline-block on a plain element, which isn't a distinct
             // layout mode this engine implements) - it must be treated as belonging to the inline pass
-            // itself (see CssBox.ActsAsInline), since its own recursive Paint() call is what actually
-            // paints that child.
+            // itself, since its own recursive Paint() call is what actually paints that child.
+            // The float and the block reach over the image (margin-top), because only then does the order show: a page where the three are apart is
+            // painted in document order (FragmentPainter.ShowsTheOrderOfItsFlow).
             //
             // The three participants are wrapped in "#container", which establishes its own stacking
             // context (position:relative + z-index:0). A non-positioned float is hoisted
@@ -720,19 +721,15 @@ namespace PeachBrackets.Engine.Tests.Integration
             // is now also fixed (see DomUtils.SearchForHoistableDescendants's claimFloatsHere parameter
             // and Acid2RegressionTests.Eyes_FloatChild_OrdersLocally_NotHoistedPastNonStackingContextAncestor)
             // - a merely-positioned (position:absolute/relative/fixed/sticky, z-index:auto) immediate
-            // container now claims its own float locally too, not just a full stacking context. The
-            // remaining, narrower gap (noted in CLAUDE.md): a float whose immediate container is a
-            // *plain, non-positioned* wrapper (no `position` at all) still hoists past it to the nearest
-            // true stacking-context ancestor instead of preserving local order - fixing that would touch
-            // the same float/clip-ancestor hoisting logic a prior round already had to harden against a
-            // double-paint regression (see StackingContextPaintRegressionTests.cs).
+            // container now claims its own float locally too, not just a full stacking context. A float
+            // in a plain wrapper is ordered against all the blocks and the text of that scope.
             const string png1x1 =
                 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4/58BAAT/Af9jgNErAAAAAElFTkSuQmCC";
             var html = Wrap($@"
                 <div id='container' style='position:relative; z-index:0;'>
                     <div id='inlineWrapper'><img id='inlineEl' src='{png1x1}' style='display:inline; background:rgb(10,20,30); width:20px; height:20px;' /></div>
-                    <div id='floatEl' style='float:left; background:rgb(40,50,60); width:20px; height:20px;'></div>
-                    <div id='blockEl' style='background:rgb(70,80,90); width:20px; height:20px;'></div>
+                    <div id='floatEl' style='float:left; margin-top:-15px; background:rgb(40,50,60); width:20px; height:20px;'></div>
+                    <div id='blockEl' style='margin-top:-15px; background:rgb(70,80,90); width:20px; height:20px;'></div>
                 </div>");
 
             var renderContext = new HtmlRenderContext { PixelsPerPoint = 1.0 };

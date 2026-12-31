@@ -2379,7 +2379,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
         // A line moved below the floats that crowd it begins at the float's margin edge, which a negative margin-bottom pulls up inside its border box
         // (CSS 2.1 section 9.5: a line is shortened by the margin box of a float). This asked for the border box before, because the float was painted over
-        // the words there; the words are painted over the float now, as Chromium does with this document (StackingOrder.OrdersItsOwnFloats).
+        // the words there; the words are painted over the float now, as Chromium does with this document (FragmentPainter.PaintLayer).
         [Theory]
         [InlineData("left")]
         [InlineData("right")]

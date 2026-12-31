@@ -41,13 +41,19 @@ namespace PeachBrackets.Html.Paint
 
         private bool TryFlatten(Canvas g, BoxFragment fragment, FilterEffectResolver.Resolved filter)
         {
-            if (!g.FlattensTransparency || _pageRoot is null || _stopAt is not null || _stopAfter is not null || g.IsOffscreenTile)
-                return false;
-
             // A fragment reached a second time (nested, then hoisted out for stacking order) was painted - or flattened - the first
             // time. Claiming it here keeps the second visit from composing an empty group, which would itself need transparency.
-            if (_painted.Contains(fragment))
+            if (CanFlatten(g) && _painted.Contains(fragment))
                 return true;
+
+            return NeedsFlattening(g, fragment, filter) && FlattenSubtree(g, fragment);
+        }
+
+        private bool CanFlatten(Canvas g) => g.FlattensTransparency && _pageRoot is not null && _stopAt is null && _stopAfter is null && !g.IsOffscreenTile;
+
+        private bool NeedsFlattening(Canvas g, BoxFragment fragment, FilterEffectResolver.Resolved filter)
+        {
+            if (!CanFlatten(g)) return false;
 
             var box = fragment.Box;
             if (!HasGroupEffect(box, filter) && !OwnPaintNeedsTransparency(g, fragment))
@@ -60,7 +66,7 @@ namespace PeachBrackets.Html.Paint
                     return false;
             }
 
-            return FlattenSubtree(g, fragment);
+            return true;
         }
 
         private static bool HasGroupEffect(CssBox box, FilterEffectResolver.Resolved filter) =>

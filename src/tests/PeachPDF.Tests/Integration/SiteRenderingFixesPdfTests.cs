@@ -42,9 +42,10 @@ namespace PeachPDF.Tests.Integration
         public async Task EachSelectorOfANestedList_IsRelativeToTheParent()
         {
             // `& p, div` is `& p, & div`; the commas inside `:is()`, a string and an escape do not split the list.
+            // The first block is as high as its text: text that runs over its edge would have the backgrounds painted in one go, and a colour is written once for all fills that follow.
             var (fills, _) = await RenderAsync(
                 ".pg { & p, div { background: #fcc } } .box { &:is(.a, .b), [data-x=\"p,q\"], .c\\,d { background: #cfc } }",
-                "<div style='height: 5px'>out</div><div class='pg'><p>in</p><div>deep</div></div>"
+                "<div style='height: 25px'>out</div><div class='pg'><p>in</p><div>deep</div></div>"
                 + "<div class='box a'>one</div><div class='box'><i data-x='p,q'>two</i></div><div class='box'><div class='c,d'>three</div></div><div class='box'>four</div>");
 
             // The two inside .pg, not the `div` outside it; `.box.a`, and inside a `.box` the `[data-x]` element and the escaped class.
