@@ -2,6 +2,7 @@ using PeachBrackets.Css;
 using PeachDrawing.Core;
 using PeachDrawing.Text.Unicode;
 using PeachBrackets.Html.Dom;
+using PeachBrackets.Html.Entities;
 using PeachBrackets.Html.Fragments;
 using PeachBrackets.Html.Handlers;
 using PeachBrackets.Html.Utils;
@@ -18,6 +19,12 @@ namespace PeachBrackets.Html.Paint.Content
         public void Paint(FragmentPainter painter, Canvas g, BoxFragment fragment)
         {
             var box = (CssBoxMarker)fragment.Box;
+
+            if (box.ContentImage is CssImage.Url picture)
+            {
+                if (box.Words.Count > 0 && fragment.TryGetWordRect(box.Words[0], out var place)) FragmentPainter.PaintContentPicture(g, box, picture, place);
+                return;
+            }
 
             if (box.ContentImage is not null)
             {

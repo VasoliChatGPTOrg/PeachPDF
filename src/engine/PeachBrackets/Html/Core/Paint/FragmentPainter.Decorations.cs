@@ -2,6 +2,7 @@ using PeachDrawing.Text.Shaping;
 using PeachBrackets.Css;
 using PeachDrawing.Core;
 using PeachBrackets.Html.Dom;
+using PeachBrackets.Html.Entities;
 using PeachBrackets.Html.Fragments;
 using PeachBrackets.Html.Handlers;
 using PeachBrackets.Html.Parse;
@@ -1926,12 +1927,34 @@ namespace PeachBrackets.Html.Paint
             }
         }
 
+        /// <summary>Draws the picture that is a box's content (<c>content: url(...)</c>, <c>list-style-image</c>), filling <paramref name="rect"/>.</summary>
+        internal static void PaintContentPicture(Canvas g, CssBox box, CssImage picture, Rect rect)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+
+            CssImagePainter.Paint(g, picture, layerIndex: 0,
+                originRect: rect, clipRect: rect, roundedClipPath: null,
+                positionList: "0% 0%", sizeList: "100% 100%", repeatList: "no-repeat",
+                attachmentList: Keywords.Scroll, viewportRect: rect, box: box,
+                drawBrush: static brush => brush.Dispose());
+        }
+
         /// <summary>
-        /// Draws a box's resolved <c>content: url(...)</c> image, once per decoration rectangle.
+        /// Draws a box's resolved <c>content: url(...)</c> image over the place its word has on the line, or its gradient over each decoration rectangle.
         /// </summary>
         private static void PaintContentImage(Canvas g, CssBox box, BoxFragment fragment)
         {
             if (box.ContentImage == null) return;
+
+            if (box.ContentImage is CssImage.Url)
+            {
+                foreach (var word in fragment.Words)
+                {
+                    if (word.Word.IsImage) PaintContentPicture(g, box, box.ContentImage, word.Rect);
+                }
+
+                return;
+            }
 
             foreach (var line in fragment.Lines)
             {

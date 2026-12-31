@@ -687,6 +687,7 @@ namespace PeachBrackets.Html.Dom
                 // Until a word says so itself: the line may begin with a box.
                 LineStartOrdinal = resume?.ResumeWordIndex ?? 0,
                 BalanceInset = balanceInset,
+                OutsideMarkerExtent = await OutsideMarkerExtentOf(g, blockBox),
                 EmptyInlinesBeforeResume = lineBeforeResume?.EmptyInlines,
                 SuppressLeadingWrap = resume is not null,
                 // hyphenate-limit-lines (CSS Text 4 §6.3.5): a run of consecutive hyphenated lines that
@@ -6331,7 +6332,8 @@ namespace PeachBrackets.Html.Dom
             if (extent is { } own)
             {
                 own = RaisedBy(own, CumulativeRaiseOf(b, owner));
-                held = held is { } known ? known.Union(own) : own;
+                if (EdgeAlignedInlineAround(b, owner) is { } around) line.HoldEdgeAlignedText(around, own);
+                else held = held is { } known ? known.Union(own) : own;
             }
 
             CommitLineExtent(coordinates, held ?? default);
@@ -8085,7 +8087,7 @@ namespace PeachBrackets.Html.Dom
         /// </para>
         /// </remarks>
         private static LineBoxExtent LineBoxContributionOf(CssRect word, CssBox blockBox, double pixelsPerPoint,
-            bool reserveDoubleOverlineReach, bool isCentral = false)
+            bool reserveDoubleOverlineReach, bool isCentral = false, CssLineBox? line = null)
         {
             // The first-line pseudo wraps the root inline box, so its inherited font and line-height
             // replace the block's ordinary strut on that line and can reduce as well as increase the
@@ -8130,9 +8132,9 @@ namespace PeachBrackets.Html.Dom
             // GrowLineToItsExtent instead. A non-replaced inline ancestor around it still owns an
             // ordinary inline box, so the loop below deliberately continues to include those.
             if (!word.IsImage)
-                extent = extent.Union(RaisedBy(ExtentOf(word.FirstLineStyle ?? ownerBox), raise));
+                extent = Hold(ownerBox, extent, RaisedBy(ExtentOf(word.FirstLineStyle ?? ownerBox), raise));
 
-            if (!ReferenceEquals(ownerBox, blockBox)) raise -= OwnRaiseOf(ownerBox);
+            if (!ReferenceEquals(ownerBox, blockBox)) raise = AlignsItsTextToAnEdge(ownerBox) ? EnclosingRaiseOf(ownerBox, blockBox) : raise - OwnRaiseOf(ownerBox);
 
             // A word owned by the block itself has no inline ancestors. Starting at its parent in
             // that case would walk *outside* the line's formatting context and let an outer element's
@@ -8149,12 +8151,47 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 // On the first line an inline ancestor contributes the font it has there, which inherits from ::first-line.
-                extent = extent.Union(RaisedBy(
+                extent = Hold(inlineAncestor, extent, RaisedBy(
                     ExtentOf(word.FirstLineStyle is null ? inlineAncestor : inlineAncestor.FirstLineInlineStyle ?? inlineAncestor), raise));
-                raise -= OwnRaiseOf(inlineAncestor);
+                raise = AlignsItsTextToAnEdge(inlineAncestor) ? EnclosingRaiseOf(inlineAncestor, blockBox) : raise - OwnRaiseOf(inlineAncestor);
             }
 
             return extent;
+
+            LineBoxExtent Hold(CssBox inline, LineBoxExtent ofTheLine, LineBoxExtent own)
+            {
+                if (line is null || EdgeAlignedInlineAround(inline, blockBox) is not { } edgeAligned) return ofTheLine.Union(own);
+
+                line.HoldEdgeAlignedText(edgeAligned, own);
+                return ofTheLine;
+            }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="box"/> has a <c>vertical-align</c> of its own: an element, a pseudo-element, or a picture in generated content, which is on the
+        /// baseline of the box it is in. Text has the value of the box it is directly in.
+        /// </summary>
+        private static bool HasStyleOfItsOwn(CssBox box) => box.HtmlTag is not null || box.IsPseudoElement || box.ContentImage is not null;
+
+        /// <summary>
+        /// Whether <paramref name="box"/> is an inline box that <c>vertical-align: top</c> or <c>bottom</c> puts at an edge of its line, with everything in it: its aligned
+        /// subtree (CSS 2.1 section 10.8.1) has a baseline of its own, which the raises inside count from.
+        /// </summary>
+        private static bool AlignsItsTextToAnEdge(CssBox box) =>
+            HasStyleOfItsOwn(box) && !box.IsImage && box.DerivedStyle.ActualDisplay is Keywords.Inline
+            && box.VerticalAlign.Value is { IsValue: false, Keyword: VerticalAlignment.Top or VerticalAlignment.Bottom };
+
+        /// <summary>The inline whose aligned subtree <paramref name="box"/> is in on a line of <paramref name="lineOwner"/>, itself included, or null when the line's baseline governs it.</summary>
+        private static CssBox? EdgeAlignedInlineAround(CssBox box, CssBox lineOwner)
+        {
+            CssBox? found = null;
+            for (var inline = box; inline is not null; inline = inline.ParentBox)
+            {
+                if (ReferenceEquals(inline, lineOwner)) return found;
+                if (found is null && AlignsItsTextToAnEdge(inline)) found = inline;
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -8171,7 +8208,7 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private static double OwnRaiseOf(CssBox box)
         {
-            if (box.HtmlTag is null && !box.IsMarkerPseudoElement) return 0;
+            if (!HasStyleOfItsOwn(box)) return 0;
 
             var align = box.VerticalAlign.Value;
 
@@ -8193,7 +8230,7 @@ namespace PeachBrackets.Html.Dom
 
             if (keyword == VerticalAlignment.Sub) return -SubscriptShiftOf(parentFont);
             if (keyword == VerticalAlignment.Super) return SuperscriptShiftOf(parentFont);
-            if (box.IsImage || box.DerivedStyle.ActualDisplay is Keywords.InlineBlock) return 0;
+            if (box.IsImage || DomUtils.IsAtomicInline(box)) return 0;
 
             var own = HalfLeadingExtentOf(box.ActualFont, box.ActualLineHeight);
 
@@ -8207,7 +8244,8 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The raise of <paramref name="box"/> from the line's baseline: its own offset plus every enclosing
-        /// inline's, up to but not including <paramref name="blockBox"/>, which owns the line.
+        /// inline's, up to but not including <paramref name="blockBox"/>, which owns the line. Inside an inline aligned to an edge of the line it is the raise from that
+        /// inline's own baseline (<see cref="AlignsItsTextToAnEdge"/>).
         /// </summary>
         private static double CumulativeRaiseOf(CssBox box, CssBox blockBox)
         {
@@ -8215,7 +8253,7 @@ namespace PeachBrackets.Html.Dom
 
             for (var inline = box; inline is not null; inline = inline.ParentBox)
             {
-                if (ReferenceEquals(inline, blockBox)) return total;
+                if (ReferenceEquals(inline, blockBox) || AlignsItsTextToAnEdge(inline)) return total;
 
                 total += OwnRaiseOf(inline);
             }
@@ -8285,8 +8323,7 @@ namespace PeachBrackets.Html.Dom
         {
             var line = coordinates.Line;
             line.BaselineAlignedExtent = baselineExtent;
-            var extent = StepExtent(line.OwnerBox, IncludeEdgeAlignedAtomicHeights(
-                baselineExtent, line.TopAlignedAtomicHeight, line.BottomAlignedAtomicHeight));
+            var extent = StepExtent(line.OwnerBox, IncludeEdgeAlignedHeights(baselineExtent, line));
             line.BaselineExtent = extent;
 
             // The line box's own top, stated while the cursor still names it. Every question about
@@ -8480,9 +8517,18 @@ namespace PeachBrackets.Html.Dom
             return false;
         }
 
-        private static LineBoxExtent IncludeEdgeAlignedAtomicHeights(
-            LineBoxExtent extent, double topAlignedHeight, double bottomAlignedHeight)
+        /// <summary><paramref name="extent"/>, made as tall as what <paramref name="line"/> holds at its top and bottom edges: grown away from the edge the box is aligned to.</summary>
+        private static LineBoxExtent IncludeEdgeAlignedHeights(LineBoxExtent extent, CssLineBox line)
         {
+            var topAlignedHeight = line.TopAlignedAtomicHeight;
+            var bottomAlignedHeight = line.BottomAlignedAtomicHeight;
+
+            foreach (var (inline, own) in line.EdgeAlignedText)
+            {
+                if (inline.VerticalAlign.Value.Keyword is VerticalAlignment.Top) topAlignedHeight = Math.Max(topAlignedHeight, own.Height);
+                else bottomAlignedHeight = Math.Max(bottomAlignedHeight, own.Height);
+            }
+
             if (topAlignedHeight > extent.Height)
                 extent = extent with { BelowBaseline = extent.BelowBaseline + topAlignedHeight - extent.Height };
 
@@ -8536,7 +8582,7 @@ namespace PeachBrackets.Html.Dom
             void GrowLineToItsExtent(CssRect word)
             {
                 var line = coordinates.Line;
-                var baselineExtent = LineBoxContributionOf(word, blockBox, g.PixelsPerPoint, reserveDoubleOverlineReach: true);
+                var baselineExtent = LineBoxContributionOf(word, blockBox, g.PixelsPerPoint, reserveDoubleOverlineReach: true, line: line);
 
                 // An outside marker is not in this flow (IsOutsideMarker), but it does sit on this
                 // line's baseline, so the line has to be tall enough to hold it - otherwise a marker
@@ -8549,7 +8595,7 @@ namespace PeachBrackets.Html.Dom
                 // the item's own 2px, rather than growing to the marker's ~5.7px descent. css-lists-3
                 // §3.5 leaves this interaction expressly undefined, so browsers are the reference.
                 if (blockBox.LineBoxes.Count > 0 && ReferenceEquals(line, blockBox.LineBoxes[0])
-                    && OutsideMarkerExtentOf(blockBox) is { } markerExtent)
+                    && coordinates.OutsideMarkerExtent is { } markerExtent)
                 {
                     baselineExtent = baselineExtent with
                     {
@@ -8606,8 +8652,9 @@ namespace PeachBrackets.Html.Dom
                             var aboveBaseline = !isTheBoxOfItsLine && SitsOnItsTextLine(word.OwnerBox, line.OwnerBox) is { } textControl
                                 ? word.OwnerBox.ActualMarginTop + textControl.TextLineBaselineOffset(word.Height)
                                 : atomicHeight;
-                            baselineExtent = baselineExtent.Union(RaisedBy(
-                                new LineBoxExtent(aboveBaseline, atomicHeight - aboveBaseline), CumulativeRaiseOf(word.OwnerBox, blockBox)));
+                            var ofThePicture = RaisedBy(new LineBoxExtent(aboveBaseline, atomicHeight - aboveBaseline), CumulativeRaiseOf(word.OwnerBox, blockBox));
+                            if (EdgeAlignedInlineAround(word.OwnerBox, blockBox) is { } around) line.HoldEdgeAlignedText(around, ofThePicture);
+                            else baselineExtent = baselineExtent.Union(ofThePicture);
                             break;
                     }
                 }
@@ -9031,6 +9078,7 @@ namespace PeachBrackets.Html.Dom
                         var baselineAlignedExtentBeforeIncomingWord = coordinates.Line.BaselineAlignedExtent;
                         var topAlignedAtomicHeightBeforeIncomingWord = coordinates.Line.TopAlignedAtomicHeight;
                         var bottomAlignedAtomicHeightBeforeIncomingWord = coordinates.Line.BottomAlignedAtomicHeight;
+                        var edgeAlignedTextBeforeIncomingWord = coordinates.Line.EdgeAlignedText;
                         GrowLineToItsExtent(word);
 
                         // See shiftsWordsThatCannotWrap.
@@ -9185,6 +9233,7 @@ namespace PeachBrackets.Html.Dom
                                 coordinates.Line.BaselineAlignedExtent = baselineAlignedExtentBeforeIncomingWord;
                                 coordinates.Line.TopAlignedAtomicHeight = topAlignedAtomicHeightBeforeIncomingWord;
                                 coordinates.Line.BottomAlignedAtomicHeight = bottomAlignedAtomicHeightBeforeIncomingWord;
+                                coordinates.Line.EdgeAlignedText = edgeAlignedTextBeforeIncomingWord;
                             }
                             else
                             {
@@ -12214,7 +12263,7 @@ namespace PeachBrackets.Html.Dom
             // past itself to that container and take the container's `vertical-align`, which moved the
             // pseudo-element's text off its box by the container's alignment.
             styledBox = box;
-            while (styledBox.HtmlTag is null && !styledBox.IsMarkerPseudoElement && styledBox.ParentBox is not null
+            while (!HasStyleOfItsOwn(styledBox) && styledBox.ParentBox is not null
                    && !ReferenceEquals(styledBox, ownerBox))
                 styledBox = styledBox.ParentBox;
 
@@ -12284,7 +12333,8 @@ namespace PeachBrackets.Html.Dom
                     new LineBoxExtent(atomicBaseline - marginTop, marginBottom - atomicBaseline),
                     CumulativeRaiseOf(box, lineBox.OwnerBox));
 
-                baselineExtent = baselineExtent is { } held ? held.Union(atomicExtent) : atomicExtent;
+                if (EdgeAlignedInlineAround(box, lineBox.OwnerBox) is { } around) lineBox.HoldEdgeAlignedText(around, atomicExtent);
+                else baselineExtent = baselineExtent is { } held ? held.Union(atomicExtent) : atomicExtent;
 
                 // Replaced words are initially placed at FlowTop without their vertical margins. Their
                 // top margin therefore belongs below that origin and alignment moves the border box down
@@ -12297,8 +12347,7 @@ namespace PeachBrackets.Html.Dom
             if (baselineExtent is { } alignedExtent)
             {
                 lineBox.BaselineAlignedExtent = alignedExtent;
-                baselineExtent = StepExtent(lineBox.OwnerBox, IncludeEdgeAlignedAtomicHeights(
-                    alignedExtent, lineBox.TopAlignedAtomicHeight, lineBox.BottomAlignedAtomicHeight));
+                baselineExtent = StepExtent(lineBox.OwnerBox, IncludeEdgeAlignedHeights(alignedExtent, lineBox));
             }
 
             lineBox.BaselineExtent = baselineExtent;
@@ -12490,6 +12539,20 @@ namespace PeachBrackets.Html.Dom
                 // relative to its parent's baseline, which is itself raised), the same sum that sized the line.
                 var enclosingRaise = EnclosingRaiseOf(styledBoxForVerticalAlign, lineBox.OwnerBox);
 
+                // In an inline aligned to an edge of the line everything counts from the baseline of that inline.
+                if (EdgeAlignedInlineAround(styledBoxForVerticalAlign, lineBox.OwnerBox) is { } edgeAligned && lineBox.BaselineY is { } lineBaseline
+                    && lineBox.EdgeAlignedText.TryGetValue(edgeAligned, out var aligned))
+                {
+                    var ownBaseline = edgeAligned.VerticalAlign.Value.Keyword is VerticalAlignment.Top ? lineTop + aligned.AboveBaseline : lineBottom - aligned.BelowBaseline;
+                    enclosingRaise = (ReferenceEquals(edgeAligned, styledBoxForVerticalAlign) ? 0 : enclosingRaise) - (ownBaseline - lineBaseline);
+
+                    if (ReferenceEquals(edgeAligned, styledBoxForVerticalAlign))
+                    {
+                        OffsetBoxWithinLine(lineBox, box, baselineDeltas[box] - enclosingRaise);
+                        continue;
+                    }
+                }
+
                 OffsetBoxWithinLine(lineBox, box, VerticalAlignDeltaOf(
                     lineBox, effectiveVerticalAlign, styledBoxForVerticalAlign, rect, baselineDeltas[box], lineTop, lineBottom, flowTop)
                     - enclosingRaise);
@@ -12531,6 +12594,13 @@ namespace PeachBrackets.Html.Dom
             }
 
             var alignsMarginBox = (styledBox.IsImage || DomUtils.IsAtomicInline(styledBox)) && !ReferenceEquals(styledBox, lineBox.OwnerBox);
+
+            // The box of an inline that is aligned is as tall as its line-height, whatever its font, padding and border are.
+            if (!alignsMarginBox && lineBox.BaselineY is not null
+                && verticalAlign.Value.Keyword is VerticalAlignment.Middle or VerticalAlignment.TextTop or VerticalAlignment.TextBottom)
+            {
+                return baselineDelta - OwnRaiseOf(styledBox);
+            }
 
             //Important notes on http://www.w3.org/TR/CSS21/tables.html#height-layout
             switch (verticalAlign.Value.Keyword)
@@ -12886,23 +12956,39 @@ namespace PeachBrackets.Html.Dom
         /// box may affect … the height of its first line box; this interaction is also not defined"), so
         /// this follows what browsers actually do rather than a rule.
         /// <para>
-        /// Only the item's <i>own</i> inline content is reached: an item whose content is block-level
-        /// (<c>&lt;li&gt;&lt;p&gt;…&lt;/p&gt;&lt;/li&gt;</c>) produces its first line inside that child
-        /// block, which is a different <c>blockBox</c> and never asks. That marker is still baseline-
-        /// aligned, just without growing the line it sits on.
+        /// The first line of an item can be in a block the item begins with (<c>&lt;li&gt;&lt;p&gt;…&lt;/p&gt;&lt;/li&gt;</c>), and the item can be such a block of
+        /// another one, whose marker is on the same line.
         /// </para>
         /// </remarks>
-        private static LineBoxExtent? OutsideMarkerExtentOf(CssBox blockBox)
+        private static async ValueTask<LineBoxExtent?> OutsideMarkerExtentOf(Canvas g, CssBox blockBox)
         {
-            if (blockBox.DerivedStyle.ActualDisplay != Keywords.ListItem) return null;
+            LineBoxExtent? extent = null;
 
-            foreach (var child in blockBox.Boxes)
+            for (var box = blockBox; box is not null; box = box.ParentBox)
             {
-                if (CssBox.IsOutsideMarker(child))
-                    return HalfLeadingExtentOf(child.ActualFont, child.ActualLineHeight);
+                if (box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot)) break;
+
+                if (box.DerivedStyle.ActualDisplay is Keywords.ListItem)
+                {
+                    foreach (var child in box.Boxes)
+                    {
+                        if (!CssBox.IsOutsideMarker(child)) continue;
+
+                        // The marker itself is laid out after the item's content.
+                        await child.MeasureWordsSize(g);
+                        if (child.Words.Count == 0) break;
+
+                        // A picture stands on the baseline with nothing around it (CssBoxMarker.PerformLayoutImp).
+                        var own = child.ContentImage is not null ? new LineBoxExtent(child.Words[0].Height, 0) : HalfLeadingExtentOf(child.ActualFont, child.ActualLineHeight);
+                        extent = extent?.Union(own) ?? own;
+                        break;
+                    }
+                }
+
+                if (box.ParentBox is not { } parent || !ReferenceEquals(BreakPropagation.FirstInFlowChild(parent), box)) break;
             }
 
-            return null;
+            return extent;
         }
 
         /// <summary>

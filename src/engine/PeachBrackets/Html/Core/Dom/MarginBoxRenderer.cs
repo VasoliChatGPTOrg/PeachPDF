@@ -53,7 +53,7 @@ namespace PeachBrackets.Html.Dom
                 if (string.IsNullOrEmpty(boxName))
                     continue;
 
-                var contentValue = marginRule.Style.Content;
+                var contentValue = WithoutAlternative(marginRule.Style.Content);
 
                 // content: element() (css-gcpm-3) is handled entirely by HtmlContainerInt's own margin-box
                 // layout phase - a real CssBox subtree needs real layout, which this text/image-only
@@ -83,7 +83,8 @@ namespace PeachBrackets.Html.Dom
                 if (rect.Width <= 0 || rect.Height <= 0)
                     continue;
 
-                var image = await ResolveContentImage(contentValue, renderContext, htmlContainer, imageCache);
+                var pictures = await ResolvePicturesAmongText(contentValue, renderContext, htmlContainer, imageCache);
+                var image = pictures.Count > 0 ? null : await ResolveContentImage(contentValue, renderContext, htmlContainer, imageCache);
                 if (image != null)
                 {
                     var position = ResolveImagePosition(marginRule.Style, pageStyle, boxName);
@@ -100,7 +101,7 @@ namespace PeachBrackets.Html.Dom
                 // pageY is internal-pixel document space, the same space NamedString Ys are registered
                 // in - deriving page attribution from the point-space pageSize/margins here used to
                 // skew it whenever ShrinkToFit made PixelsPerPoint diverge from 1.0.
-                var text = ResolveContent(contentValue, pageNumber, totalPages, pageY, htmlContainer, namedStrings);
+                var text = ResolveContent(contentValue, pageNumber, totalPages, pageY, htmlContainer, namedStrings, pictures.Count > 0);
                 if (text == null)
                     continue;
 
@@ -111,10 +112,42 @@ namespace PeachBrackets.Html.Dom
                 var visualText = ResolveBidiText(text, marginRule.Style, pageStyle, out var logicalText);
                 var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
                 var rectPx = new Rect(rect.X * pixelsPerPoint, rect.Y * pixelsPerPoint, rect.Width * pixelsPerPoint, rect.Height * pixelsPerPoint);
+
+                if (pictures.Count > 0 && htmlContainer.Root is { } root)
+                {
+                    if (IsRtl(marginRule.Style, pageStyle)) pictures.Reverse();
+
+                    DrawParts(canvas, PartsWithPictures(), font, color, rectPx, horizontal, vertical, (picture, place) => PaintImage(
+                        canvas, picture, new Rect(place.X / pixelsPerPoint, place.Y / pixelsPerPoint, place.Width / pixelsPerPoint, place.Height / pixelsPerPoint), "left top",
+                        renderContext, htmlContainer, null, marginRule.Style, color));
+                    continue;
+
+                    List<LinePart> PartsWithPictures()
+                    {
+                        var parts = new List<LinePart>();
+                        var start = 0;
+
+                        for (var i = 0; i <= visualText.Length; i++)
+                        {
+                            if (i < visualText.Length && visualText[i] != PictureCharacter) continue;
+
+                            var words = visualText[start..i];
+                            parts.AddRange(TextParts(canvas, words, logicalText?[start..i], FontRunsOf(words, font, marginRule.Style, pageStyle, renderContext)));
+                            var drawn = parts.Count(static part => part.Picture is not null);
+                            if (i < visualText.Length && drawn < pictures.Count)
+                                parts.Add(new LinePart("", null, null, pictures[drawn], NaturalSizeOf(pictures[drawn], root, font.Size, pixelsPerPoint)));
+
+                            start = i + 1;
+                        }
+
+                        return parts;
+                    }
+                }
+
                 var runs = FontRunsOf(visualText, font, marginRule.Style, pageStyle, renderContext);
 
                 if (runs.Count > 1)
-                    DrawRuns(canvas, visualText, logicalText, runs, font, color, rectPx, horizontal, vertical);
+                    DrawParts(canvas, TextParts(canvas, visualText, logicalText, runs), font, color, rectPx, horizontal, vertical, null);
                 else
                     canvas.DrawStringInRect(visualText, runs.Count == 1 ? runs[0].Font : font, color, rectPx, horizontal, vertical, logicalText);
             }
@@ -153,28 +186,66 @@ namespace PeachBrackets.Html.Dom
             return runs;
         }
 
-        /// <summary>Draws the parts of a line one after another on the baseline of <paramref name="font"/>, whose height the line has.</summary>
-        private static void DrawRuns(
-            Canvas canvas, string text, string? logicalText, List<(int Start, int Length, Font Font)> runs, Font font, PaintColor color, Rect rect,
-            BoxAlignment horizontal, BoxAlignment vertical)
-        {
-            var sizes = runs.ConvertAll(run => canvas.MeasureString(text.Substring(run.Start, run.Length), run.Font));
-            // A font states its height and ascent once something was measured with it.
-            canvas.MeasureString(text, font);
+        /// <summary>The character that stands for a picture in the text of a margin box, as the bidirectional algorithm has it for an inline object.</summary>
+        private const char PictureCharacter = '\uFFFC';
 
-            var spare = rect.Width - sizes.Sum(static size => size.Width);
-            var x = rect.X + (horizontal switch { BoxAlignment.Center => spare / 2, BoxAlignment.End => spare, _ => 0 });
-            var below = rect.Height - font.Height;
-            var baseline = rect.Y + (vertical switch { BoxAlignment.Center => below / 2, BoxAlignment.End => below, _ => 0 }) + font.TextBaselineOffset;
+        /// <summary>A part of the line of a margin box: text of one font, or a picture.</summary>
+        private readonly record struct LinePart(string Text, string? LogicalText, Font? Font, CssImage? Picture, Size Size);
 
-            for (var i = 0; i < runs.Count; i++)
+        private static IEnumerable<LinePart> TextParts(Canvas canvas, string text, string? logicalText, List<(int Start, int Length, Font Font)> runs) =>
+            runs.Select(run =>
             {
-                var run = runs[i];
-                canvas.DrawString(
-                    text.Substring(run.Start, run.Length), run.Font, color, new PaintPoint(x, baseline - run.Font.TextBaselineOffset), sizes[i], 0, null, null,
-                    logicalText?.Substring(run.Start, run.Length));
-                x += sizes[i].Width;
+                var part = text.Substring(run.Start, run.Length);
+                return new LinePart(part, logicalText?.Substring(run.Start, run.Length), run.Font, null, canvas.MeasureString(part, run.Font));
+            });
+
+        /// <summary>
+        /// Draws the parts of a line one after another on the baseline of <paramref name="font"/>, whose height the line has unless a picture on it is higher.
+        /// </summary>
+        private static void DrawParts(
+            Canvas canvas, IEnumerable<LinePart> line, Font font, PaintColor color, Rect rect, BoxAlignment horizontal, BoxAlignment vertical, Action<CssImage, Rect>? drawPicture)
+        {
+            var parts = line.ToList();
+            // A font states its height and ascent once something was measured with it.
+            canvas.MeasureString("x", font);
+
+            var spare = rect.Width - parts.Sum(static part => part.Size.Width);
+            var x = rect.X + (horizontal switch { BoxAlignment.Center => spare / 2, BoxAlignment.End => spare, _ => 0 });
+            var above = Math.Max(font.TextBaselineOffset, parts.Max(static part => part.Picture is null ? 0 : part.Size.Height));
+            var below = rect.Height - above - (font.Height - font.TextBaselineOffset);
+            var baseline = rect.Y + (vertical switch { BoxAlignment.Center => below / 2, BoxAlignment.End => below, _ => 0 }) + above;
+
+            foreach (var part in parts)
+            {
+                if (part.Font is { } used)
+                    canvas.DrawString(part.Text, used, color, new PaintPoint(x, baseline - used.TextBaselineOffset), part.Size, 0, null, null, part.LogicalText);
+                else if (part.Picture is { } picture && part.Size is { Width: > 0, Height: > 0 })
+                    drawPicture?.Invoke(picture, new Rect(x, baseline - part.Size.Height, part.Size.Width, part.Size.Height));
+
+                x += part.Size.Width;
             }
+        }
+
+        /// <summary>The natural size of a picture among text, in layout units; one that states none is as high or wide as the text's <paramref name="em"/>.</summary>
+        private static Size NaturalSizeOf(CssImage image, CssBox root, double em, double pixelsPerPoint)
+        {
+            if (image is not CssImage.Url picture) return default;
+
+            if (picture.SvgDocument is { } drawing)
+            {
+                var (width, height, _) = Svg.SvgIntrinsicSize.ResolveForBox(drawing);
+                if (width is { } w && height is { } h) return Points(w, h);
+
+                var (emWidth, emHeight) = Svg.SvgIntrinsicSize.WithinAnEm(drawing, em);
+                return new Size(emWidth, emHeight);
+            }
+
+            if (picture.Image is not { } raster) return default;
+
+            var (rasterWidth, rasterHeight) = ImageResolutionResolver.NaturalSize(root, raster);
+            return Points(rasterWidth / picture.Density, rasterHeight / picture.Density);
+
+            Size Points(double width, double height) => new(width * 0.75 * pixelsPerPoint, height * 0.75 * pixelsPerPoint);
         }
 
         /// <summary>
@@ -491,6 +562,44 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// The pictures of a content list that has more in it than one picture, in order; their places in its text are those of <see cref="PictureCharacter"/>. A gradient or barcode
+        /// among text has no size and is left out.
+        /// </summary>
+        private static async ValueTask<List<CssImage>> ResolvePicturesAmongText(
+            string contentValue, RenderContext renderContext, HtmlContainerInt htmlContainer, Dictionary<string, CssImage?> imageCache)
+        {
+            var pictures = new List<CssImage>();
+            foreach (var declaration in DeclarationsOf(contentValue))
+            {
+                if (await ResolveContentImage(declaration, renderContext, htmlContainer, imageCache) is { } picture) pictures.Add(picture);
+                else pictures.Add(new CssImage.Url(declaration));
+            }
+
+            return pictures;
+
+            // The pooled token list must not live across an await.
+            static List<string> DeclarationsOf(string contentValue)
+            {
+                using var pooledTokens = CssValueParser.GetCssTokensPooled(contentValue);
+                List<Token> tokens = pooledTokens;
+                if (tokens.Count(static token => token.Type is not TokenType.Whitespace) < 2) return [];
+
+                return [.. tokens.Where(CssContentEngine.IsPicture).Select(static token => new[] { token }.ToText())];
+            }
+        }
+
+        /// <summary>A <c>content</c> value up to the slash before its alternative text.</summary>
+        private static string? WithoutAlternative(string? contentValue)
+        {
+            if (contentValue is null || !contentValue.Contains('/')) return contentValue;
+
+            using var pooledTokens = CssValueParser.GetCssTokensPooled(contentValue);
+            List<Token> tokens = pooledTokens;
+            var shown = CssContentEngine.LengthWithoutAlternative(tokens);
+            return shown == tokens.Count ? contentValue : tokens.GetRange(0, shown).ToText().Trim();
+        }
+
+        /// <summary>
         /// Paints one margin box's own <c>background</c> then <c>border</c>, in that order - matching
         /// normal CSS box painting order and #943's own suggested placement ("between the background
         /// fill and the content"). <paramref name="outerRect"/> is the box's slot as
@@ -683,7 +792,8 @@ namespace PeachBrackets.Html.Dom
         /// <c>counters()</c>, and <c>string()</c> - against this page's context. <c>string()</c>'s page
         /// attribution goes through <see cref="ResolveNamedString"/> via <see cref="HtmlContainerInt.SlotStartingAt"/>,
         /// the same table <paramref name="pageY"/> itself was derived from - see that method's own
-        /// <c>pageIndexOf</c> doc for why a raw Y-range window isn't used here.
+        /// <c>pageIndexOf</c> doc for why a raw Y-range window isn't used here. With <paramref name="hasPlacesOfPictures"/> the text has a
+        /// <see cref="PictureCharacter"/> for each picture in the list.
         /// </summary>
         internal static string? ResolveContent(
             string contentValue,
@@ -691,7 +801,8 @@ namespace PeachBrackets.Html.Dom
             int totalPages,
             double pageY,
             HtmlContainerInt htmlContainer,
-            IReadOnlyList<NamedString> namedStrings)
+            IReadOnlyList<NamedString> namedStrings,
+            bool hasPlacesOfPictures = false)
         {
             if (contentValue.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
@@ -699,6 +810,7 @@ namespace PeachBrackets.Html.Dom
             using var pooledTokens = CssValueParser.GetCssTokensPooled(contentValue);
             List<Token> tokens = pooledTokens;
             var text = ResolveTokens(tokens, pageNumber, totalPages, pageY, htmlContainer, namedStrings);
+            if (!hasPlacesOfPictures) text = text.Replace(PictureCharacter.ToString(), "");
             return text.Length > 0 ? text : null;
         }
 
@@ -719,6 +831,9 @@ namespace PeachBrackets.Html.Dom
                 {
                     case { Type: TokenType.String } stringToken:
                         sb.Append(stringToken.Data);
+                        break;
+                    case var picture when CssContentEngine.IsPicture(picture):
+                        sb.Append(PictureCharacter);
                         break;
                     case { Type: TokenType.Function, Data: FunctionNames.ScriptFunction } scriptToken:
                     {

@@ -181,6 +181,24 @@ namespace PeachBrackets.Html.Dom
         internal double BottomAlignedAtomicHeight { get; set; }
 
         /// <summary>
+        /// The inline boxes that <c>vertical-align: top</c> or <c>bottom</c> puts at an edge of this line, each with the extent of all that is in it around its own baseline
+        /// (the aligned subtree of CSS 2.1 section 10.8.1). Never changed in place, so that a word which turns out to belong to the next line can be taken back.
+        /// </summary>
+        internal IReadOnlyDictionary<CssBox, LineBoxExtent> EdgeAlignedText { get; set; } = NoEdgeAlignedText;
+
+        private static readonly IReadOnlyDictionary<CssBox, LineBoxExtent> NoEdgeAlignedText = new Dictionary<CssBox, LineBoxExtent>();
+
+        /// <summary>Makes the aligned subtree of <paramref name="inline"/> hold <paramref name="extent"/> too.</summary>
+        internal void HoldEdgeAlignedText(CssBox inline, LineBoxExtent extent)
+        {
+            var known = EdgeAlignedText.TryGetValue(inline, out var held);
+            var together = known ? held.Union(extent) : extent;
+            if (known && together == held) return;
+
+            EdgeAlignedText = new Dictionary<CssBox, LineBoxExtent>(EdgeAlignedText) { [inline] = together };
+        }
+
+        /// <summary>
         /// This line's baseline, in the same document-Y space as its words — filled in by
         /// <c>CssLayoutEngine.ApplyVerticalAlignment</c> once the line closes, and null for a line that
         /// never got one (an empty line, or one from the vertical-writing-mode engine). Read by

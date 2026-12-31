@@ -170,13 +170,10 @@ namespace PeachBrackets.Html.Dom
                         Words.Add(new CssRectShape(this) { Width = shapeSize, Height = shapeSize });
                     }
                 }
-                else if (ContentImage is not null && !_ownsContentImage && Words.Count == 0)
+                else if (ContentImage is not null and not Entities.CssImage.Url && Words.Count == 0)
                 {
-                    // Default (procedural) list-style-image marker: sized as a font-height square,
-                    // matching the disc/circle/square/text markers, rather than the generic
-                    // 20px/CSS-width-driven replaced-element fallback base.MeasureWordsSize would use
-                    // for an ordinary content-image box - preserves today's list-style-image sizing.
-                    var size = ActualFont.Height;
+                    // A gradient has no natural size: one em each way (css-lists-3 section 3.1). A picture's size is for base.MeasureWordsSize to find, once it is read.
+                    var size = ActualFont.Size;
                     Words.Add(new CssRectImage(this) { Width = size, Height = size });
                 }
             }
@@ -248,7 +245,8 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                top = baselineY is { } textBaseline ? textBaseline - ActualFont.Ascent : contentTop;
+                // A picture stands on the baseline.
+                top = baselineY is { } textBaseline ? textBaseline - (IsImage ? height : ActualFont.Ascent) : contentTop;
             }
 
             // Outside the edge the item's text begins at: the left one, or the right one in an item that runs right to left.

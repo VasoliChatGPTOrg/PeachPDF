@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -31,6 +32,9 @@ namespace PeachBrackets.Engine.Tests.Integration
     public class MarginBoxRendererImageTests
     {
         private const string PngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+        /// <summary>40 by 20 pixels, 30pt by 15pt.</summary>
+        private static string Png40X20 => Convert.ToBase64String(PeachPDF.Tests.TestSupport.RasterPngFixture.MakeRgbaPngBytes(40, 20, static (_, _) => (200, 0, 0, 255)));
 
         private const string SvgMarkup = """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
@@ -109,6 +113,40 @@ namespace PeachBrackets.Engine.Tests.Integration
                 double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
                 double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
         }
+
+        /// <summary>
+        /// A picture among strings (part of BookProof issue 450; css-content-3 section 2) stands between them on the baseline of the text. In Chromium too the three parts at 10pt Arial are
+        /// "A" at the left edge, the picture 6.67pt after it, which is the width of the letter, and "B" 30pt further, the width of the picture.
+        /// </summary>
+        [Fact]
+        public async Task PictureAmongStrings_StandsBetweenThemOnTheBaseline()
+        {
+            var pdf = await GetPdfText($"@top-left {{ font: 10pt Arial; content: \"A\" url(\"data:image/png;base64,{Png40X20}\") \"B\"; }}");
+
+            var picture = GetImagePlacement(pdf);
+            var letters = LinesOfText(pdf);
+            Assert.Equal(2, letters.Count);
+            Assert.Equal(letters[0].Y, letters[1].Y, 2);
+            Assert.Equal(letters[0].Y, picture.Y, 2);
+            Assert.InRange(picture.X - letters[0].X, 6, 7.5);
+            Assert.Equal(picture.X + 30, letters[1].X, 1);
+        }
+
+        [Theory]
+        [InlineData("/ \"Publisher\"")]
+        [InlineData("/ \"Publisher\" counter(page)")]
+        public async Task AlternativeTextAfterASlash_IsNotShown(string alternative)
+        {
+            Assert.Equal(LinesOfText(await GetPdfText("@top-left { content: \"A\"; }")), LinesOfText(await GetPdfText($"@top-left {{ content: \"A\" {alternative}; }}")));
+        }
+
+        /// <summary>Where the text above the page area begins.</summary>
+        private static List<(double X, double Y)> LinesOfText(string pdf) =>
+            [.. Regex.Matches(pdf, @"1 0 (?:0|-?[\d.]+) -?1 ([\d.]+) ([\d.]+) Tm|(?<![\d.] )([\d.]+) ([\d.]+) Td")
+                .Select(static match => (X: Number(match.Groups[match.Groups[1].Success ? 1 : 3]), Y: Number(match.Groups[match.Groups[1].Success ? 2 : 4])))
+                .Where(static place => place.Y > 800)];
+
+        private static double Number(Group group) => double.Parse(group.Value, CultureInfo.InvariantCulture);
 
         [Fact]
         public async Task RasterUrlContent_TopRight_ImageFlushToRightContentEdge()

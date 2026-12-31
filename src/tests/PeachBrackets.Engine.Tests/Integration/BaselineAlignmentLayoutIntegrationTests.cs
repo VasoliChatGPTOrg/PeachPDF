@@ -318,26 +318,34 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(line.BaselineY.Value, Assert.Single(marker.Words).Top + marker.ActualFont.Ascent, 3);
         }
 
-        [Fact]
-        public async Task VerticalAlignTop_AlignsToTheLineBox_NotToTheTopmostInk()
+        [Theory]
+        [InlineData("line-height:normal")]
+        [InlineData("")]
+        public async Task VerticalAlignTop_AlignsToTheLineBox_NotToTheTopmostInk(string lineHeight)
         {
             // CSS 2.1 §10.8.1 aligns `vertical-align: top` with the top of the LINE BOX. Its content sits
             // half a leading below that, so reading the line's extent off its boxes' rectangles - which is
             // all there was to read while words were placed flush with the line's top - now answers a
             // different question.
+            //
+            // What is aligned is the box of the inline, which is as high as its line-height ("the box used for
+            // alignment ... for inline non-replaced elements is the box whose height is the 'line-height'"): the
+            // letters are half of the inline's own leading below the top of the line, as Chromium has them. The
+            // case with an inherited line-height expected none of it before that was so.
             var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
                 "<div id='d' style='font:10pt Arial;line-height:40pt'>x" +
-                "<span id='t' style='vertical-align:top;font-size:8pt'>up</span></div>"));
+                $"<span id='t' style='vertical-align:top;font-size:8pt;{lineHeight}'>up</span></div>"));
 
             var block = LayoutHarness.FindById(root, "d")!;
             var line = Assert.Single(block.LineBoxes);
             var aligned = WordOf(line, "up");
             var ordinary = WordOf(line, "x");
+            var halfLeading = (aligned.OwnerBox.ActualLineHeight - aligned.OwnerBox.ActualFont.Height) / 2;
 
             Assert.True(ordinary.Top > line.LineTop + 1,
                 $"fixture needs positive leading, so the line's ink starts below its top ({line.LineTop}) - got {ordinary.Top}");
 
-            Assert.Equal(line.LineTop, aligned.Top, 3);
+            Assert.Equal(line.LineTop + halfLeading, aligned.Top, 3);
         }
 
         [Theory]

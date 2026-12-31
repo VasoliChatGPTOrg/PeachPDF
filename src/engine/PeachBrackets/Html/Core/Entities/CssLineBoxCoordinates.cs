@@ -46,6 +46,9 @@ namespace PeachBrackets.Html.Entities
         /// </summary>
         public double BalanceInset { get; init; }
 
+        /// <summary>The room the list marks beside the block's first line take on it (<c>CssLayoutEngine.OutsideMarkerExtentOf</c>), or null when it has none.</summary>
+        public LineBoxExtent? OutsideMarkerExtent { get; init; }
+
         /// <summary>
         /// Whether the content visited since <paramref name="fromOrdinal"/> is being placed by this
         /// pass rather than skipped past — true when it begins at or after the resume point, and true

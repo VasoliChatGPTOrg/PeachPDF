@@ -74,14 +74,15 @@ namespace PeachBrackets.Css
 
         private static readonly ContentMode[] DefaultContent = [new NormalContentMode()];
 
-        /// <summary><c>content</c>: <c>normal | none | [ &lt;quote&gt; | &lt;url&gt; | &lt;gradient&gt; | &lt;content-list item&gt; | element() ]+</c>.</summary>
-        internal static readonly IValueConverter Content = Assign(Keywords.Normal, DefaultContent).OrNone().Or(
+        /// <summary><c>content</c>: <c>normal | none | [ &lt;quote&gt; | &lt;url&gt; | &lt;gradient&gt; | &lt;content-list item&gt; | element() ]+ [ / [ &lt;string&gt; | &lt;counter&gt; | &lt;attr()&gt; ]+ ]?</c>.</summary>
+        internal static readonly IValueConverter Content = Assign(Keywords.Normal, DefaultContent).OrNone().Or(new ContentWithAlternativeConverter(
             ContentModes.ToConverter().Or(
                 UrlConverter).Or(
                 Converters.GradientConverter).Or(
                 Converters.BarcodeImageFunctionConverter).Or(
                 Converters.ContentListItemConverter).Or(
-                new GcpmElementFunctionConverter()).Many());
+                new GcpmElementFunctionConverter()).Many(),
+            StringConverter.Or(CounterConverter).Or(AttrConverter).Many()));
 
         private static readonly IValueConverter FeatureTagValueConverter =
             WithOrder(StringConverter.Required(), FontFeatureTagListGrammar.FeatureValueConverter.Option());

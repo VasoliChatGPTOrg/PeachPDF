@@ -94,6 +94,13 @@ namespace PeachBrackets.Svg
             return (null, null, viewBoxRatio);
         }
 
+        /// <summary>The size of a drawing that states none, in its own proportions, within a square of <paramref name="em"/>.</summary>
+        public static (double Width, double Height) WithinAnEm(SvgDocument document, double em)
+        {
+            var ratio = RatioOnly(document) ?? 1;
+            return (em * System.Math.Min(1, ratio), em / System.Math.Max(1, ratio));
+        }
+
         /// <summary>
         /// The aspect ratio (width over height) of a document that has one but no size of its own: a <c>viewBox</c> and neither <c>width</c> nor
         /// <c>height</c>. Null for any other document. Such a document sizes like a block-level replaced element with a ratio and no natural size

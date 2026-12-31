@@ -9983,15 +9983,24 @@ namespace PeachBrackets.Html.Dom
                 leaderWord.Height = ActualFont.Height;
             }
 
-            if (_wordsSizeMeasured) return;
+            if (_wordsSizeMeasured)
+            {
+                MeasureContentPicture();
+                return;
+            }
 
             await EnsureAuxiliaryImagesLoadedAsync();
 
             if (ContentImage != null)
             {
                 await ContentImage.EnsureLoadedAsync(HtmlContainer!);
+                if (ContentImage is CssImage.Url)
+                {
+                    if (Words.Count == 0) Words.Add(new CssRectImage(this));
+                    MeasureContentPicture();
+                }
                 // Add a phantom image word so this box claims space in inline layout
-                if (Words.Count == 0)
+                else if (Words.Count == 0)
                 {
                     var w = CssValueParser.IsValidLength(Width)
                         ? CssValueParser.ParseLength(Width, ContainingBlock?.Size.Width ?? 0, this) : 20;
@@ -10428,6 +10437,38 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>A box with no element of its own, that is not a generated pseudo-element or a text run: what layout wraps content in, whether or not it holds any yet.</summary>
         internal bool IsAnonymousBox => HtmlTag is null && !IsPseudoElement && Text is null;
+
+        /// <summary>
+        /// Gives the picture that is this box's content (<c>content: url(...)</c>, <c>list-style-image</c>) the size an <c>&lt;img&gt;</c> with that picture and
+        /// this box's style has. One that could not be read is nothing.
+        /// </summary>
+        private void MeasureContentPicture()
+        {
+            if (ContentImage is not CssImage.Url picture || Words.Count != 1 || Words[0] is not CssRectImage word) return;
+
+            if (picture.SvgDocument is { } drawing)
+            {
+                var (width, height, hasRatio) = PeachBrackets.Svg.SvgIntrinsicSize.ResolveForBox(drawing);
+
+                // The room a list mark has for a picture with no size of its own is one em each way (css-lists-3 section 3.1).
+                if (IsMarkerPseudoElement && width is null && height is null)
+                {
+                    (word.Width, word.Height) = PeachBrackets.Svg.SvgIntrinsicSize.WithinAnEm(drawing, ActualFont.Size);
+                    return;
+                }
+
+                CssLayoutEngine.MeasureIntrinsicSize(word, width, height, hasRatio, PeachBrackets.Svg.SvgIntrinsicSize.RatioOnly(drawing));
+            }
+            else if (picture.Image is { } raster)
+            {
+                var (width, height) = ImageResolutionResolver.NaturalSize(this, raster);
+                CssLayoutEngine.MeasureIntrinsicSize(word, width / picture.Density, height / picture.Density);
+            }
+            else
+            {
+                word.Width = word.Height = 0;
+            }
+        }
 
         /// <summary>
         /// Whether this is generated content, or a first letter, that is a box of its own (a block, a float, an inline-block) and holds its text itself, where an

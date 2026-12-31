@@ -32,9 +32,18 @@ namespace PeachBrackets.Html.Dom
             using var pooledTokens = CssValueParser.GetCssTokensPooled(cssBox.Content);
             List<Token> tokens = pooledTokens;
 
+            var shown = LengthWithoutAlternative(tokens);
+            if (shown < tokens.Count) tokens = tokens.GetRange(0, shown);
+
             // Detect image content (url() or gradient functions) before building text
             if (tokens.Count > 0 && cssBox.HtmlContainer?.RenderContext is RenderContext renderContext)
             {
+                if (IsListWithPictures(cssBox, tokens))
+                {
+                    SetPartsOfTheContent(cssBox, tokens, new CssValueParser(renderContext));
+                    return;
+                }
+
                 var first = tokens[0];
                 if (first.Type == TokenType.Url ||
                     (first is { Type: TokenType.Function } ft && IsImageFunctionName(ft.Data)))
@@ -102,6 +111,111 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the content of a <c>::before</c> or <c>::after</c> is a list with a picture in it. Each item of such a list is a box of its own in the generated
+        /// box, a picture one as an <c>&lt;img&gt;</c> would be (css-content-3 section 2): it has its natural size, whatever the generated box's own
+        /// <c>width</c> and <c>height</c> are. A lone gradient or barcode, which has no natural size, fills the generated box instead.
+        /// </summary>
+        private static bool IsListWithPictures(CssBox cssBox, List<Token> tokens)
+        {
+            if (!cssBox.IsBeforePseudoElement && !cssBox.IsAfterPseudoElement) return false;
+
+            var items = 0;
+            var pictures = 0;
+            var hasAddress = false;
+            foreach (var token in tokens)
+            {
+                if (token.Type is TokenType.Whitespace) continue;
+
+                items++;
+                if (!IsPicture(token)) continue;
+
+                pictures++;
+                hasAddress |= token.Type is TokenType.Url || token.Data.Is(FunctionNames.ImageSet);
+            }
+
+            return hasAddress || (pictures > 0 && items > 1);
+        }
+
+        /// <summary>The number of items before <paramref name="tokens"/>' alternative text, which is read out in place of the content and not shown.</summary>
+        internal static int LengthWithoutAlternative(List<Token> tokens) =>
+            tokens.FindIndex(ContentWithAlternativeConverter.IsSlash) is >= 0 and var slash ? slash : tokens.Count;
+
+        internal static bool IsPicture(Token token) =>
+            token.Type is TokenType.Url || (token.Type is TokenType.Function && IsImageFunctionName(token.Data));
+
+        /// <summary>
+        /// Gives the items of a content list with pictures (see <see cref="IsListWithPictures"/>) their boxes: one for each picture, and one for the text of the
+        /// items between two of them. Applied again, for a page number or a named string that is known only now, it changes the text of the same boxes.
+        /// </summary>
+        private static void SetPartsOfTheContent(CssBox container, List<Token> tokens, CssValueParser parser)
+        {
+            var made = new List<CssBox>();
+            CollectParts(container, made);
+
+            var isNew = made.Count == 0;
+            var next = 0;
+            var quoteDepth = GetQuoteDepthAtStart(container);
+            var text = new List<Token>();
+
+            foreach (var token in tokens)
+            {
+                if (!IsPicture(token))
+                {
+                    text.Add(token);
+                    continue;
+                }
+
+                SetText(ref quoteDepth);
+
+                if (isNew && parser.ParseImage(token.ToValue(), container.HtmlContainer) is { } image)
+                {
+                    var picture = new CssBox(container, null);
+                    picture.InheritStyle();
+                    picture.ContentImage = image;
+                }
+                else if (!isNew)
+                {
+                    next++;
+                }
+            }
+
+            SetText(ref quoteDepth);
+
+            void SetText(ref int depth)
+            {
+                if (!text.Exists(static token => token.Type is not TokenType.Whitespace)) return;
+
+                var resolved = ResolveContentTokens(container, text, ref depth);
+                text.Clear();
+
+                CssBox part;
+                if (isNew)
+                {
+                    part = new CssBox(container, null);
+                    part.InheritStyle();
+                }
+                else
+                {
+                    if (next >= made.Count) return;
+                    part = made[next++];
+                }
+
+                part.Text = resolved;
+                CssBidiParagraphResolver.ResolveParagraph(part);
+                part.ParseToWords();
+            }
+
+            static void CollectParts(CssBox box, List<CssBox> parts)
+            {
+                foreach (var child in box.Boxes)
+                {
+                    if (child.Text is not null || child.ContentImage is not null) parts.Add(child);
+                    else CollectParts(child, parts);
+                }
             }
         }
 
