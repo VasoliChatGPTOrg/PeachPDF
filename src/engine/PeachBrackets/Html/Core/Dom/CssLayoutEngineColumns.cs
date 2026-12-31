@@ -403,10 +403,10 @@ namespace PeachBrackets.Html.Dom
                     const int spanColumnCount = 1;
                     const double spanPitch = 0; // unused: FillColumns only ever reaches col 0 here.
 
-                    (carry, contentBottom, filledColumns, _) = await FillColumns(
+                    (carry, contentBottom, filledColumns, _, _) = await FillColumns(
                         g, columnsBox, segment.Children, segmentStartAt, boxTop, pageBudget, columnLeft,
                         spanPitch, containerWidth, containerWidth, spanColumnCount, startSlot,
-                        htmlContainer);
+                        htmlContainer, []);
                 }
                 else
                 {
@@ -811,18 +811,22 @@ namespace PeachBrackets.Html.Dom
             // ends with a float deferred to a column that never came would otherwise hand it to the first column of the next.
             var deferredAtTheStart = columnsBox.SnapshotDeferredFloats();
 
+            // The paragraphs of which too few lines are in the first column, and how many of each the last one of the page before may hold.
+            List<(CssBox Paragraph, int Lines)> onThePageBefore = [];
+
             // How far the document reaches is the furthest any box ever did: a discarded attempt with taller columns would count, too.
             var actualSizeBeforeTheFill = htmlContainer.ActualSize;
 
             for (var attempt = 0; ; attempt++)
             {
-                (carry, contentBottom, filledColumns, var heightForLines) =
-                    await FillColumns(g, columnsBox, children, startAt, boxTop, target, columnLeft, pitch,
-                        columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
+                (carry, contentBottom, filledColumns, var heightForLines) = await Fill(target);
 
                 // The run ended because the next child spans, not because it ran out of room: all of it is here, as where the flow ends.
                 var finished = carry is null || IsColumnSpanBoundary(carry);
                 if (finished && target >= pageBudget) finishedAtTheFullBudget = true;
+
+                // What comes before a box that spans the columns is balanced whatever `column-fill` says (css-multicol-1 section 6.1).
+                balances |= IsColumnSpanBoundary(carry);
 
                 if (attempt >= MaxFillAttempts || settled) break;
 
@@ -931,9 +935,7 @@ namespace PeachBrackets.Html.Dom
                 columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
-                (carry, contentBottom, filledColumns, _) =
-                    await FillColumns(g, columnsBox, children, startAt, boxTop, pageBudget, columnLeft, pitch,
-                        columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
+                (carry, contentBottom, filledColumns, _) = await Fill(pageBudget);
             }
 
             // css-multicol-1 section 3.3 (overflow columns): content that does not fit the last column of a container on a surface with no page grid goes in further
@@ -948,9 +950,7 @@ namespace PeachBrackets.Html.Dom
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
                     columnCount++;
-                    (carry, contentBottom, filledColumns, _) =
-                        await FillColumns(g, columnsBox, children, startAt, boxTop, pageBudget, columnLeft, pitch,
-                            columnWidth, containerWidth, columnCount, startSlot, htmlContainer);
+                    (carry, contentBottom, filledColumns, _) = await Fill(pageBudget);
                 }
             }
 
@@ -962,6 +962,9 @@ namespace PeachBrackets.Html.Dom
             {
                 htmlContainer.ForgetInCapturedInstancesFrom(columnsBox, startSlot, recordedBefore, BeyondThisColumn(carry));
             }
+
+            foreach (var (paragraph, lines) in onThePageBefore) paragraph.LeaveLinesForThisPage(lines);
+
             // Columns that are not balanced are as high as the room there is, so a container that has begun a second one ends with the first, on a page at its foot.
             if (!balances && filledColumns > 1 && pageBudget < HtmlContainerInt.ContinuousBandPoints && htmlContainer.HasRealPageGrid) contentBottom = Math.Max(contentBottom, boxTop + pageBudget);
 
@@ -982,6 +985,29 @@ namespace PeachBrackets.Html.Dom
             }
 
             return (carry, contentBottom, filledColumns, ruleSegments);
+
+            // Columns that cannot be higher leave lines of a paragraph to the next one, where it would hold too few: they are filled again for each such paragraph.
+            async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines)> Fill(double height)
+            {
+                Dictionary<int, Dictionary<CssBox, int>> mostLines = [];
+
+                while (true)
+                {
+                    var filled = await FillColumns(g, columnsBox, children, startAt, boxTop, height, columnLeft, pitch,
+                        columnWidth, containerWidth, columnCount, startSlot, htmlContainer, mostLines);
+
+                    onThePageBefore = filled.TooFewLines.Column < 0 ? filled.TooFewLines.Paragraphs : [];
+
+                    if (height < pageBudget || filled.TooFewLines is not { Column: >= 0, Paragraphs: { Count: > 0 } few }
+                        || !mostLines.TryAdd(filled.TooFewLines.Column, few.ToDictionary(static at => at.Paragraph, static at => at.Lines)))
+                        return (filled.Carry, filled.ContentBottom, filled.FilledColumns, filled.HeightForLines);
+
+                    PassRewind.RollBackTo(resume, reached, rearm: true);
+                    columnsBox.RestoreDeferredFloats(deferredAtTheStart);
+                    htmlContainer.ActualSize = actualSizeBeforeTheFill;
+                    htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
+                }
+            }
 
             // A float is placed where the columns it was tried in left room for it, and another height puts it in another column.
             bool HoldsAFloat() => floats.Count > 0 || children.Exists(HasAFloat);
@@ -1201,12 +1227,15 @@ namespace PeachBrackets.Html.Dom
         /// Fills this container's columns once at <paramref name="target"/>, returning what would not fit,
         /// how far down the content reached, how many columns it took, and the height a column would have to have
         /// for a paragraph to keep its lines together (<see cref="FragmentainerContext.HeightForItsFirstLines"/>, <see cref="HeightOfItsLastLines"/>).
+        /// Where it cannot have that height, the paragraphs that ended with too few lines in the first column that has such, and how many the column before may hold of each instead.
         /// </summary>
-        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines)> FillColumns(
+        private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines, (int Column, List<(CssBox Paragraph, int Lines)> Paragraphs) TooFewLines)> FillColumns(
             Canvas g, CssBox columnsBox, List<CssBox> children, BreakToken? resume,
             double boxTop, double target, double columnLeft, double pitch, double columnWidth,
-            double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer)
+            double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer, Dictionary<int, Dictionary<CssBox, int>> mostLines)
         {
+            BoxGeometrySnapshot? columnBefore = null;
+            (int Column, List<(CssBox Paragraph, int Lines)> Paragraphs) tooFewLines = (-1, []);
             var inheritsSuppression = !RootsItsOwnFormattingContext(columnsBox, htmlContainer);
             var carry = resume;
             var contentBottom = boxTop;
@@ -1271,10 +1300,12 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 column.NestedInAColumn = htmlContainer.CurrentFragmentainer is { HasOwnBand: true };
+                column.MostLines = mostLines.GetValueOrDefault(col);
 
                 var previousContext = htmlContainer.EnterNestedFragmentainer(column);
 
                 bool stopped;
+                BoxGeometrySnapshot held;
                 var columnBottom = boxTop;
 
                 var columnStart = FirstChildIndexOf(carry, children);
@@ -1330,12 +1361,13 @@ namespace PeachBrackets.Html.Dom
                     // no fragmentainer at all: laid out, and painted nowhere. Extending the block axis
                     // cannot claim a neighbouring column's content, because columns are told apart by the
                     // inline axis, and nothing outside this container is ever asked about this region.
+                    held = BoxGeometrySnapshot.Capture(ChildrenIn(children, columnStart, placedBelow), beyond);
                     htmlContainer.RecordCapturedInstance(
                         columnsBox,
                         startSlot,
                         (boxTop, Math.Max(boxTop + target, columnBottom)),
                         (columnInlineLeft, columnInlineLeft + columnWidth),
-                        BoxGeometrySnapshot.Capture(ChildrenIn(children, columnStart, placedBelow), beyond),
+                        held,
                         ContinuingPast(columnsBox.PendingBreakToken),
                         column,
                         previousContext);
@@ -1365,8 +1397,18 @@ namespace PeachBrackets.Html.Dom
                 filledColumns = col + 1;
                 heightForLines = Math.Max(heightForLines, column.HeightForItsFirstLines);
 
-                if (HeightOfItsLastLines(carry, stopped ? columnsBox.PendingBreakToken : null) is > 0 and var lastLines)
-                    heightForLines = Math.Max(heightForLines, target + lastLines);
+                var ended = ParagraphsEndedTooSoon(carry, stopped ? columnsBox.PendingBreakToken : null);
+
+                // The first lines are in the last column of the page before where this is the first one here, and no height of these columns brings them together.
+                if (col > 0 && ended.Count > 0) heightForLines = Math.Max(heightForLines, target + ended.Max(HeightOfItsLastLines));
+
+                if (tooFewLines.Paragraphs.Count == 0)
+                {
+                    var isAlone = InnermostOf(carry) is InlineBreakToken;
+                    tooFewLines = (col - 1, [.. ended.Select(at => LinesToLeaveInTheColumnBefore(at, isAlone ? columnBefore : null, boxTop)).OfType<(CssBox, int)>()]);
+                }
+
+                columnBefore = held;
 
                 contentBottom = Math.Max(contentBottom, columnBottom);
 
@@ -1398,22 +1440,59 @@ namespace PeachBrackets.Html.Dom
                 carry = ResumeInTheNextColumn(columnsBox, boxTop, startSlot);
             }
 
-            return (carry, contentBottom, filledColumns, heightForLines);
+            return (carry, contentBottom, filledColumns, heightForLines, tooFewLines);
         }
 
         /// <summary>
-        /// The height of the lines a column holds of the paragraph it went on with, when the paragraph ended in it with fewer of them than its <c>widows</c> asks for,
-        /// and zero otherwise. Columns higher by that much hold the whole paragraph before the break.
+        /// How many lines of a paragraph that ended in a column with fewer than its <c>widows</c> asks for the column before may hold so that it gets them: none where the rest
+        /// would be fewer than <c>orphans</c>, for then the paragraph begins the next column. Null where neither is possible, and the lines stay as they are.
         /// </summary>
-        private static double HeightOfItsLastLines(BreakToken? wentOnFrom, BreakToken? stoppedAt)
+        /// <param name="stopped">the record of the paragraph in the column before</param>
+        /// <param name="columnBefore">what that column holds, or null where it is on the page before, or where the paragraph is beside others (in a cell of a row) and does not go to the next one alone</param>
+        /// <param name="boxTop">the top of the columns</param>
+        private static (CssBox Paragraph, int Count)? LinesToLeaveInTheColumnBefore(InlineBreakToken stopped, BoxGeometrySnapshot? columnBefore, double boxTop)
         {
-            if (InnermostOf(wentOnFrom) is not InlineBreakToken { Box: var paragraph } resumed
-                || InnermostOf(stoppedAt) is InlineBreakToken next && ReferenceEquals(next.Box, paragraph))
-                return 0;
+            var paragraph = stopped.Box;
+            if (paragraph.WritingMode.Value.IsVertical() || !int.TryParse(paragraph.Widows, out var widows) || paragraph.Boxes.Exists(HoldsAFloat)) return null;
 
-            var lines = paragraph.LineBoxes.Count - resumed.CompletedLineCount;
-            return lines > 0 && int.TryParse(paragraph.Widows, out var widows) && lines < widows ? lines * paragraph.ActualLineHeight : 0;
+            var completedEarlier = stopped.CompletedLineCount - stopped.LinesKeptHere;
+            var lines = paragraph.LineBoxes.Count - widows;
+            var orphans = CssBox.OrphansOf(paragraph);
+
+            if (completedEarlier > 0) return lines - completedEarlier >= Math.Max(orphans, widows) ? (paragraph, lines) : null;
+            if (lines >= orphans) return (paragraph, lines);
+
+            return columnBefore is not null && columnBefore.TryGetGeometry(paragraph, out var placed) && placed.Location.Y > boxTop + HtmlContainerInt.PageBoundaryEpsilon ? (paragraph, 0) : null;
+
+            static bool HoldsAFloat(CssBox box) => box.IsFloated || box.Boxes.Exists(HoldsAFloat);
         }
+
+        /// <summary>
+        /// The paragraphs a column went on with that ended in it with fewer lines than their <c>widows</c> asks for. In the cells of a row or the items of a flexbox or grid there
+        /// are several.
+        /// </summary>
+        private static List<InlineBreakToken> ParagraphsEndedTooSoon(BreakToken? wentOnFrom, BreakToken? stoppedAt)
+        {
+            List<InlineBreakToken> wentOn = [];
+            List<InlineBreakToken> stopped = [];
+            AddStopped(wentOnFrom, wentOn);
+            AddStopped(stoppedAt, stopped);
+
+            return wentOn.FindAll(paragraph => !stopped.Exists(next => ReferenceEquals(next.Box, paragraph.Box))
+                                               && paragraph.Box.LineBoxes.Count - paragraph.CompletedLineCount is > 0 and var lines
+                                               && int.TryParse(paragraph.Box.Widows, out var widows) && lines < widows);
+
+            static void AddStopped(BreakToken? token, List<InlineBreakToken> found)
+            {
+                if (InnermostOf(token) is not { } innermost) return;
+                if (innermost is InlineBreakToken paragraph) found.Add(paragraph);
+
+                foreach (var flow in innermost.FanOutContinuations) AddStopped(flow, found);
+            }
+        }
+
+        /// <summary>The height of the lines a column holds of the paragraph it went on with. Columns higher by that much hold the whole paragraph before the break.</summary>
+        private static double HeightOfItsLastLines(InlineBreakToken wentOn) => (wentOn.Box.LineBoxes.Count - wentOn.CompletedLineCount) * wentOn.Box.ActualLineHeight;
 
         /// <summary>The last link of the chain a break is recorded in: the box that holds the break itself.</summary>
         private static BreakToken? InnermostOf(BreakToken? token)

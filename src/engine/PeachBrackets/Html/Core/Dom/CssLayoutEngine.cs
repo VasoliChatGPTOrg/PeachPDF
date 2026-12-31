@@ -752,6 +752,7 @@ namespace PeachBrackets.Html.Dom
                 // "last line" in question is the one this same pass just finished, not one that has yet
                 // to be laid out.
                 stopped = EnforceHyphenateLimitLastBeforeBreak(blockBox, coordinates.Line, context, stopped, completedLines);
+                stopped = LeaveLinesForTheNextColumn(blockBox, context, stopped, completedLines);
 
                 // Discarding the line leaves its words where they were being built, which is inside the
                 // fragmentainer being left - and that fragmentainer's fragments are frozen at the end of this
@@ -13287,7 +13288,7 @@ namespace PeachBrackets.Html.Dom
         /// words on <paramref name="line"/>, so alignment has to measure and move it as a unit. An <c>inline-block</c> is one too when it
         /// was laid out by itself (<see cref="FlowAtomicBlockContentChild"/>); one whose inline content was flowed into this line is not.
         /// </summary>
-        private static bool IsAtomicLineUnit(CssLineBox line, CssBox box) =>
+        internal static bool IsAtomicLineUnit(CssLineBox line, CssBox box) =>
             !ReferenceEquals(box, line.OwnerBox)
             && (box.DerivedStyle.ActualDisplay is Keywords.InlineFlex or Keywords.InlineGrid or Keywords.InlineTable
                 || (box.DerivedStyle.ActualDisplay == Keywords.InlineBlock && (box.IsLaidOutByItself || LastOwnLineBaselineOf(box) is not null)));

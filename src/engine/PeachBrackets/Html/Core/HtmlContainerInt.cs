@@ -4516,6 +4516,7 @@ namespace PeachBrackets.Html
                 if (!TryRebuildForBudget(rebuilt, box, budget, out var shorter)) continue;
 
                 rebuilt = shorter;
+                _emitter?.ForgetLinesInCapturedInstances(box, budget, _passEntries[CurrentPassIndex].Slot - 1);
                 InvalidateEmittedFragmentsFor(box, firstLineTop);
             }
 

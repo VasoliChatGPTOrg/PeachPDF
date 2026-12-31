@@ -3580,6 +3580,19 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Asks for the pass of this page to be run again with no more than <paramref name="lines"/> lines of this paragraph on the page before, where its last lines are too few in the
+        /// first of the columns here (<see cref="CssLayoutEngineColumns"/> says how many may stay).
+        /// </summary>
+        internal void LeaveLinesForThisPage(int lines)
+        {
+            if (_widowsRewindTaken || !OrphansAndWidowsMayMoveABreak || Boxes.Exists(DomUtils.IsAtomicInline)
+                || HtmlContainer is not { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, SlotIndex: > 0 and var slot } }
+                || !HtmlContainer.MeasureIsSharedBetween(slot - 1, slot)) return;
+
+            _widowsRewindTaken = HtmlContainer.RequestWidowsRewind(this, lines, onlyWhereItStopped: true);
+        }
+
+        /// <summary>
         /// The document Y this box asked to be placed at in a later fragmentainer, when the placement
         /// code decided the break falls <i>before</i> it. Distinct from
         /// <see cref="PendingBreakToken"/> because the box cannot name itself in a token — only its
@@ -5876,8 +5889,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private bool BreakGoesWithAContainer(CssBox box)
         {
-            if (HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: false } context
-                || BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page)) return false;
+            if (HtmlContainer?.CurrentFragmentainer is not { } context
+                || BreakValues.AvoidsBreak(box.BreakInside.Value, context.HasOwnBand ? FragmentationContext.Column : FragmentationContext.Page)) return false;
 
             var container = box;
 
@@ -5888,7 +5901,9 @@ namespace PeachBrackets.Html.Dom
             }
 
             var firstLines = OrphansOf(box) * box.ActualLineHeight;
-            var nextPage = HtmlContainer.PageBottomOf(context.SlotIndex + 1) - HtmlContainer.PageTopOf(context.SlotIndex + 1);
+            var nextPage = context.HasOwnBand
+                ? context.FreshPageBandHeight ?? context.BandHeight
+                : HtmlContainer.PageBottomOf(context.SlotIndex + 1) - HtmlContainer.PageTopOf(context.SlotIndex + 1);
 
             return !ReferenceEquals(container, box) && box.Location.Y - container.Location.Y + firstLines <= nextPage
                 && container.ParentBox is { } parent

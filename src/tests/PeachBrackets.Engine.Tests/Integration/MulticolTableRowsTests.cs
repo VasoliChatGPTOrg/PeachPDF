@@ -92,7 +92,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
         /// <summary>
         /// The content of a cell over several rows is in two columns: aligned in the second one, all of its lines were moved, and those of the first column
-        /// were drawn on the next page as well.
+        /// were drawn on the next page as well. The cell keeps its last two lines together (<c>widows</c>, css-break-3 section 3.3), as Chromium prints it.
         /// </summary>
         [Fact]
         public async Task ContentOfACellOverRows_CutByAColumn_IsNotAligned()
@@ -100,7 +100,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var columns = await ColumnsAsync(
                 $"<table><tbody>{Rows(1, 13)}<tr><td rowspan='2'>{Lines("s", 4)}</td><td>x</td></tr><tr><td>{Lines("y", 8)}</td></tr>{Rows(14, 20)}</tbody></table>");
 
-            Assert.Equal(["r1 r2 r3 r4 r5 r6 r7 r8", "r9 r10 r11 r12 r13 s1 s2 s3", "s4 y1 y2 y3 y4 y5 y6 y7 y8", "r14 r15 r16 r17 r18 r19 r20"], columns);
+            Assert.Equal(["r1 r2 r3 r4 r5 r6 r7 r8", "r9 r10 r11 r12 r13 s1 s2", "s3 s4 y1 y2 y3 y4 y5 y6 y7 y8", "r14 r15 r16 r17 r18 r19 r20"], columns);
         }
 
         /// <summary>

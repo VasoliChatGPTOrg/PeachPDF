@@ -1723,6 +1723,20 @@ namespace PeachBrackets.Html.Fragmentation
             return true;
         }
 
+        /// <summary>
+        /// Takes the lines of <paramref name="paragraph"/> from <paramref name="firstLine"/> on out of the columns recorded for the page <paramref name="slot"/>, which gives them to
+        /// the next one: what a column holds is read from its record, not from the boxes.
+        /// </summary>
+        internal void ForgetLinesInCapturedInstances(CssBox paragraph, int firstLine, int slot)
+        {
+            for (var ancestor = paragraph.ParentBox; ancestor is not null; ancestor = ancestor.ParentBox)
+            {
+                if (!ancestor.EstablishesMultiColumnContext || !_capturedInstances.TryGetValue((ancestor, slot), out var columns)) continue;
+
+                foreach (var column in columns) column.Geometry.ForgetLines(paragraph.LineBoxes[firstLine..]);
+            }
+        }
+
         internal int CapturedInstanceCount(CssBox contextRoot, int slot) =>
             _capturedInstances.TryGetValue((contextRoot, slot), out var fragmentainers) ? fragmentainers.Count : 0;
 

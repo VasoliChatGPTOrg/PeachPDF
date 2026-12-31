@@ -1,5 +1,6 @@
 using PeachBrackets.Html.Dom;
 using System;
+using System.Collections.Generic;
 
 namespace PeachBrackets.Html.Fragmentation
 {
@@ -82,6 +83,12 @@ namespace PeachBrackets.Html.Fragmentation
         /// fewer; zero otherwise. A balanced container that chose a lower column takes this height instead.
         /// </summary>
         internal double HeightForItsFirstLines { get; set; }
+
+        /// <summary>
+        /// The paragraphs this column holds no more than so many lines of, counted from the beginning of each, so that the next column gets as many as their <c>widows</c> asks
+        /// for; null where every line that fits stays.
+        /// </summary>
+        internal IReadOnlyDictionary<CssBox, int>? MostLines { get; set; }
 
         /// <summary>
         /// Whether this column belongs to a container that is itself inside another container's column, whose band

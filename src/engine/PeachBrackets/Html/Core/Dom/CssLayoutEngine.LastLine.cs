@@ -46,6 +46,16 @@ namespace PeachBrackets.Html.Dom
                 FollowsForcedBreak: line.FollowsForcedBreak, ConsecutiveHyphenatedLines: coordinates.ConsecutiveHyphenatedLines);
         }
 
+        /// <summary>Gives the lines past the ones <see cref="FragmentainerContext.MostLines"/> allows to the next column, with the break.</summary>
+        private static InlineBreakToken LeaveLinesForTheNextColumn(CssBox blockBox, FragmentainerContext? context, InlineBreakToken stopped, int completedLines)
+        {
+            if (context?.MostLines?.TryGetValue(blockBox, out var most) is not true || most < completedLines || blockBox.LineBoxes.Count <= most
+                || !HtmlContainerInt.TryRebuildForBudget(stopped with { CompletedLineCount = blockBox.LineBoxes.Count }, blockBox, most, out var shorter)) return stopped;
+
+            blockBox.DiscardLineBoxesFrom(most);
+            return (InlineBreakToken)shorter;
+        }
+
         /// <summary>
         /// How far below the last line of <paramref name="block"/> the last border or background around it ends that begins to end with it: the paddings, borders and margins of the
         /// boxes it is the last content of. Zero where nothing is drawn there. Paddings alone may be cut by the foot of a page, as a margin is.

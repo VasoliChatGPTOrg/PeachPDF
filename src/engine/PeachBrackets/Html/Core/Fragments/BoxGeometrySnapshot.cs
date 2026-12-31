@@ -250,6 +250,28 @@ namespace PeachBrackets.Html.Fragments
             }
         }
 
+        /// <summary>Drops lines a fragmentainer had already recorded and gives to the next one: their boxes are drawn without them.</summary>
+        internal void ForgetLines(IEnumerable<CssLineBox> lines)
+        {
+            foreach (var line in lines)
+            {
+                foreach (var hosted in line.Rectangles.Keys)
+                {
+                    if (!_geometry.TryGetValue(hosted, out var geometry) || !geometry.Rectangles.Remove(line)) continue;
+
+                    // A ruby or an inline-block has its content in lines of its own, and is on this one alone.
+                    if (CssLayoutEngine.IsAtomicLineUnit(line, hosted))
+                    {
+                        Forget(hosted);
+                        continue;
+                    }
+
+                    for (var word = 0; word < geometry.WordOrigins.Count && word < hosted.Words.Count; word++)
+                        if (ReferenceEquals(hosted.Words[word].Line, line)) geometry.WordOrigins[word] = null;
+                }
+            }
+        }
+
         /// <summary>
         /// Forgets every box this snapshot holds that <paramref name="moved"/> names, or that lies under one it names: the same
         /// boxes <see cref="Forget(CssBox)"/> would drop for each moved box in turn, found by asking each held box instead of
