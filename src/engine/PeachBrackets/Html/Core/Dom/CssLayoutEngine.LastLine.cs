@@ -46,6 +46,36 @@ namespace PeachBrackets.Html.Dom
                 FollowsForcedBreak: line.FollowsForcedBreak, ConsecutiveHyphenatedLines: coordinates.ConsecutiveHyphenatedLines);
         }
 
+        /// <summary>Whether what is left of a paragraph after a break is text that has room on one line. Asked where the paragraph stops, before the rest is laid out.</summary>
+        internal static bool HasOneLineLeft(InlineBreakToken stopped)
+        {
+            var (room, ordinal) = (stopped.Box.ClientRight - stopped.Box.ClientLeft, 0);
+
+            return Has(stopped.Box) && ordinal > stopped.ResumeWordIndex;
+
+            bool Has(CssBox box)
+            {
+                foreach (var child in box.Boxes)
+                {
+                    if (child.DerivedStyle.ActualDisplay == Keywords.None || CssBox.IsOutsideMarker(child)) continue;
+
+                    if (child.IsFloated || child.IsExcludedFromFlow || child.IsBlock || IsPlacedAsOneWord(child)) return false;
+
+                    foreach (var word in child.Words)
+                    {
+                        if (ordinal++ < stopped.ResumeWordIndex) continue;
+
+                        room -= word.FullWidth;
+                        if (word.IsLineBreak || room + word.ActualWordSpacing < 0) return false;
+                    }
+
+                    if (!Has(child)) return false;
+                }
+
+                return true;
+            }
+        }
+
         /// <summary>Gives the lines past the ones <see cref="FragmentainerContext.MostLines"/> allows to the next column, with the break.</summary>
         private static InlineBreakToken LeaveLinesForTheNextColumn(CssBox blockBox, FragmentainerContext? context, InlineBreakToken stopped, int completedLines)
         {

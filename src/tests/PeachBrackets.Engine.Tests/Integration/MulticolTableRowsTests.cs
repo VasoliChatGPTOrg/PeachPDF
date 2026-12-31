@@ -114,7 +114,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                 $"<table>{Foot}<tbody>{Rows(1, 5)}<tr><td id='s' style='vertical-align: middle'>s</td><td>{Lines("a", 4)}<br><ruby>a5<rt>an</rt></ruby><br>a6</td></tr>{Rows(6, 23)}</tbody></table>");
 
             Assert.Equal("r1 r2 r3 r4 r5 s F a1 a2", columns[0]);
-            Assert.Equal((120d, 36d), HeightOf(container, "s", page: 0));
+            // The boxes of a row that goes on reach down to the footer (css-tables-3 section 6.1), as in Chromium: 36pt was where the lines of the longer cell end.
+            Assert.Equal((120d, 40d), HeightOf(container, "s", page: 0));
         }
 
         /// <summary>The content of a cell that spans rows of the next column too may be deeper here than its rows: the last of them ends with it, and the footer is below.</summary>

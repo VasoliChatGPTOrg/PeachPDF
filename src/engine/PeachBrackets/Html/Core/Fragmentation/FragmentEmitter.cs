@@ -3939,6 +3939,12 @@ namespace PeachBrackets.Html.Fragmentation
                 && !(words.Count == 0 && children.Count == 0 && !isFixed && snapshot is null && capture is null && displacement is null
                     && CssBox.OnlyLeadingReachesInto(box, slot.Index));
 
+            // The last line of a cell can reach over the foot of the page by its half-leading, and the cell's box with it. What layout states for the
+            // rest of the row covers that strip, so the statement stands for the box here.
+            if (ownBoundsCoverRegion && lines.Count == 0 && words.Count == 0 && children.Count == 0 && capture is null && displacement is null
+                && _frozen.Contains(box) && ShellIn(box, region) is not null)
+                ownBoundsCoverRegion = false;
+
             if (lines.Count == 0 && words.Count == 0 && children.Count == 0 && !ownBoundsCoverRegion)
             {
                 // A shell continues a fragment; it never invents one. Requiring the box to already hold a

@@ -1440,6 +1440,9 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The cells spanning rows that began in a column filled before this one and have no content left.</summary>
         private readonly HashSet<CssBox> _spansFromEarlierColumns = [];
 
+        /// <summary>Where the cells an earlier column has all the content of stand in the row this one begins with. Nothing is laid out for them here, so their boxes do not say it.</summary>
+        private readonly Dictionary<CssBox, double> _leftOfFinishedCells = [];
+
         /// <summary>The cells spanning rows that began in a column filled before this one, whose content is in both: it is not aligned, like that of a cell cut by a page.</summary>
         private readonly HashSet<CssBox> _spansCutByAColumn = [];
 
@@ -1490,7 +1493,8 @@ namespace PeachBrackets.Html.Dom
             var place = _bodyRows[ResumeRowIndex].Boxes.Find(box => ReferenceEquals(box, cell) || box is CssSpacingBox spacer && ReferenceEquals(spacer.ExtendedBox, cell));
             if (place is null) return;
 
-            container.RecordContinuationShell(cell, column.SlotIndex, new Rect(place.Location.X, _firstRowTop, cell.ActualRight - cell.Location.X, bottom - _firstRowTop));
+            var left = _leftOfFinishedCells.TryGetValue(cell, out var here) ? here : place.Location.X;
+            container.RecordContinuationShell(cell, column.SlotIndex, new Rect(left, _firstRowTop, cell.ActualRight - cell.Location.X, bottom - _firstRowTop));
         }
 
         /// <summary>Where the first body row of this pass begins, and the edges its rows run between.</summary>
@@ -2203,13 +2207,14 @@ namespace PeachBrackets.Html.Dom
                 bool IsHere(CssBox cell) =>
                     _gridLineSource is null || snapshot is not null || (cell.Location.X >= _rowsLeft - 1 && cell.ActualRight <= _rowsRight + 1);
 
-                if (line < grid.ColumnCount && grid.CellAt(r, line) is { } right && IsHere(right))
+                // A cell spanning over the line has no edge on it.
+                if (line < grid.ColumnCount && grid.CellAt(r, line) is { } right && grid.TryGetSpan(right, out var after) && after.Column == line && IsHere(right))
                 {
                     if (snapshot is not null && snapshot.TryGetGeometry(right, out var shown)) return _columnsRunFromTheRight ? shown.ActualRight : shown.Location.X;
                     return _isVertical ? right.Location.Y : _columnsRunFromTheRight ? right.ActualRight : right.Location.X;
                 }
 
-                if (line > 0 && grid.CellAt(r, line - 1) is { } left && IsHere(left))
+                if (line > 0 && grid.CellAt(r, line - 1) is { } left && grid.TryGetSpan(left, out var preceding) && preceding.LastColumn == line - 1 && IsHere(left))
                 {
                     if (snapshot is not null && snapshot.TryGetGeometry(left, out var shown)) return _columnsRunFromTheRight ? shown.Location.X : shown.ActualRight;
                     return _isVertical ? left.ActualBottom : _columnsRunFromTheRight ? left.Location.X : left.ActualRight;
@@ -2220,8 +2225,8 @@ namespace PeachBrackets.Html.Dom
             if (_gridLineSource is { Snapshot: null } && first < end && (line == 0 || line == grid.ColumnCount))
                 return line == 0 == _columnsRunFromTheRight ? _rowsRight : _rowsLeft;
 
-            // A repeated header or footer with fewer cells than the table has columns: the lines after its last cell are where the columns are.
-            if (_gridLineSource is { Snapshot: not null } && line > 0 && GetGridLineX(grid, line - 1) is { } before)
+            // Rows with fewer cells than the table has columns, or with cells that span over the line: it is where the columns are.
+            if (_gridLineSource is not null && line > 0 && GetGridLineX(grid, line - 1) is { } before)
                 return _columnsRunFromTheRight ? before - _columnWidths![line - 1] : before + _columnWidths![line - 1];
 
             return null;
@@ -2483,10 +2488,9 @@ namespace PeachBrackets.Html.Dom
                 {
                     var cell = row.Boxes[k];
                     var rowSpan = GetRowSpan(cell);
-                    var realColumnIndex = GetCellRealColumnIndex(cell); //Real column of the cell
                     var endRowIndex = GetEffectiveEndRowIndex(currentRow, rowSpan);
 
-                    InsertSpacingBoxesForSpan(cell, realColumnIndex, currentRow, endRowIndex);
+                    InsertSpacingBoxesForSpan(cell, currentRow, endRowIndex);
                 }
             }
 
@@ -2496,7 +2500,7 @@ namespace PeachBrackets.Html.Dom
             // for "opened outside the body's own numbering" (-1) rather than any real _bodyRows index.
             foreach (var (cell, endBodyRow) in _headerRowSpansCrossingIntoBody)
             {
-                InsertSpacingBoxesForSpan(cell, GetCellRealColumnIndex(cell), -1, endBodyRow);
+                InsertSpacingBoxesForSpan(cell, -1, endBodyRow);
             }
 
             _tableBox._tableFixed = true;
@@ -2505,47 +2509,26 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Places a <see cref="CssSpacingBox"/> continuation placeholder for <paramref name="cell"/>'s own
         /// <c>rowspan</c> into every <see cref="_bodyRows"/> entry between <paramref name="openingBodyRow"/>
-        /// (exclusive) and <paramref name="endRowIndex"/> (inclusive), at <paramref name="realColumnIndex"/> -
+        /// (exclusive) and <paramref name="endRowIndex"/> (inclusive), before the first box of a later column -
         /// the shared body of <see cref="InsertEmptyBoxes"/>'s own loop, reused for a header-opened cell
         /// crossing into the body (issue #788), whose own opening row isn't a member of <see cref="_bodyRows"/>
         /// at all.
         /// </summary>
         /// <remarks>
-        /// <paramref name="realColumnIndex"/> is deliberately mutated across the outer loop's own
-        /// iterations rather than reset to <see cref="GetCellRealColumnIndex(CssBox)"/>'s own value per
-        /// row - matching this method's pre-extraction shape exactly, since re-deriving whether that was
-        /// itself a latent bug is out of scope for whichever change last touched this loop.
+        /// Every row of the span gets one, also a row with fewer cells than columns before the span, or with none: the row that ends the span takes the
+        /// cell's height from it.
         /// </remarks>
-        private void InsertSpacingBoxesForSpan(CssBox cell, int realColumnIndex, int openingBodyRow, int endRowIndex)
+        private void InsertSpacingBoxesForSpan(CssBox cell, int openingBodyRow, int endRowIndex)
         {
+            var column = GetCellRealColumnIndex(cell);
+
             for (var i = openingBodyRow + 1; i <= endRowIndex; i++)
             {
-                var columnCount = 0;
-                var inserted = false;
-                for (var j = 0; j < _bodyRows[i].Boxes.Count; j++)
-                {
-                    if (columnCount == realColumnIndex)
-                    {
-                        _bodyRows[i].Boxes.Insert(columnCount, new CssSpacingBox(_tableBox, ref cell, openingBodyRow, endRowIndex));
-                        _bodyRows[i].HoldsSpacingBox = true;
-                        inserted = true;
-                        break;
-                    }
-                    columnCount++;
-                    realColumnIndex -= GetColSpan(_bodyRows[i].Boxes[j]) - 1;
-                }
+                var row = _bodyRows[i];
+                var at = row.Boxes.FindIndex(box => GetCellRealColumnIndex(box) > column);
 
-                // The loop above only ever compares columnCount against a later row's *existing*
-                // cells, so a rowspan whose column sits at or past that row's last cell (the
-                // common case: a rowspan in the table's last column) never matches inside the
-                // loop and falls through here with no placeholder inserted at all - the row's
-                // column count then silently undercounts and CalculateCountAndWidth's tally
-                // (below) misses this row's contribution to it (issue #522).
-                if (!inserted && columnCount == realColumnIndex)
-                {
-                    _bodyRows[i].Boxes.Add(new CssSpacingBox(_tableBox, ref cell, openingBodyRow, endRowIndex));
-                    _bodyRows[i].HoldsSpacingBox = true;
-                }
+                row.Boxes.Insert(at < 0 ? row.Boxes.Count : at, new CssSpacingBox(_tableBox, ref cell, openingBodyRow, endRowIndex));
+                row.HoldsSpacingBox = true;
             }
         }
 
@@ -4450,9 +4433,10 @@ namespace PeachBrackets.Html.Dom
                     _isVertical);
 
             // A column is a fragmentainer beside the one before it, on the same page or at the top of another: the rows go on at the table's own top there, and
-            // how far right the columns before reached says nothing.
+            // how far right the columns before reached says nothing. The spacing above the first row was in the column the table begins in, as on the pages of a book.
             if (_continuesAPreviousPass && ColumnOf(container) is { } column)
             {
+                startY -= Math.Max(StartYSpacing(), 0);
                 cursor.RestartAt(startY, column.SlotIndex);
                 cursor.MaxRight = startX;
                 cursor.MaxBottom = startY;
@@ -5356,7 +5340,7 @@ namespace PeachBrackets.Html.Dom
                 // The same for a row that turned out taller than the estimate and is not one that goes on in the next column, or must not.
                 // The first row takes the table with it: the text of its cells may have had room above the footer where their padding has not.
                 if (column is not null && (i > ResumeRowIndex || TakesTheTableToTheNext(column, i, cursor)) && !RowHoldsAnInternalForcedBreak(row)
-                    && (cursor.Stopped ? RowAvoidsBreakInside(row) || cursor.NothingOfTheRowIsHere : ReachesOutOf(column, i, cursor.MaxBottom)))
+                    && (cursor.Stopped ? BelongsWholeOnTheNextPage(row, cursor, column.BandBottom) || cursor.NothingOfTheRowIsHere : ReachesOutOf(column, i, cursor.MaxBottom)))
                 {
                     var height = cursor.MaxBottom - rowTop;
                     cursor.Retract(placement);
@@ -7181,11 +7165,13 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Whether the row just placed is the first of a table that has something above it in the column and that has room for it, its header and its footer
-        /// from the top of the next.
+        /// from the top of the next, or whose row is to go on whole (see <see cref="BelongsWholeOnTheNextPage"/>).
         /// </summary>
         private bool TakesTheTableToTheNext(FragmentainerContext column, int row, TableRowCursor cursor) =>
-            row == 0 && !cursor.Stopped && !_continuesAPreviousPass && _tableBox.Location.Y > column.BandTop + 0.01
-            && cursor.MaxBottom + RoomBelowRow(row) - _tableBox.Location.Y <= column.BandHeight;
+            row == 0 && !_continuesAPreviousPass && _tableBox.Location.Y > column.BandTop + 0.01
+            && (cursor.Stopped
+                ? BelongsWholeOnTheNextPage(_bodyRows[row], cursor, column.BandBottom)
+                : cursor.MaxBottom + RoomBelowRow(row) - _tableBox.Location.Y <= column.BandHeight);
 
         /// <summary>
         /// Ends the pass before row <paramref name="i"/>, or before the first of the rows that stay with it (css-break-3 §3.1) where they do not begin the column
@@ -7334,9 +7320,9 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Whether a row that avoids breaks inside it (<c>break-inside: avoid</c> on the row or one of its
-        /// cells, css-break-3 §3.2) but had a cell stop at the band's foot is moved whole into the next band
-        /// instead (#1835).
+        /// Whether a row that had a cell stop at the band's foot is moved whole into the next band instead: one that
+        /// avoids breaks inside it (<c>break-inside: avoid</c> on the row or one of its cells, css-break-3 §3.2, #1835), or
+        /// one of whose cells has no room for what it begins with (see <see cref="BelongsWholeOnTheNextPage"/>).
         /// </summary>
         /// <remarks>
         /// <see cref="StraddleCorrectionAppliesTo"/> declines every stopped row, so without this a row whose
@@ -7358,13 +7344,11 @@ namespace PeachBrackets.Html.Dom
             if (rowIndex == 0 || Grid(container).SlotStartingAt(_bodyRows[rowIndex - 1].Location.Y) != slot) return false;
 
             var row = _bodyRows[rowIndex];
-            if (RowHoldsAnInternalForcedBreak(row)) return false;
-
-            return RowAvoidsBreakInside(row);
+            return !RowHoldsAnInternalForcedBreak(row) && BelongsWholeOnTheNextPage(row, cursor, Grid(container).PageBottomOf(slot));
         }
 
         /// <summary>
-        /// Whether the first row avoids a break inside it and had a cell stop at the foot of the page, or reaches over the foot with no more than the end of its box, below
+        /// Whether the first row had a cell stop at the foot of the page and goes on whole (see <see cref="BelongsWholeOnTheNextPage"/>), or reaches over the foot with no more than the end of its box, below
         /// what stands above the table there: the table goes to the next page whole, as its captions and its header would be left alone. At the top of a page the row
         /// is divided whatever it asks (css-break-3 section 4.4). A table that is itself an item of a flex row or a grid stands where the row of items does, and cannot
         /// go anywhere on its own.
@@ -7375,7 +7359,7 @@ namespace PeachBrackets.Html.Dom
             && page.SlotIndex == slot && _tableBox.Location.Y - HtmlContainerInt.PageBoundaryEpsilon > Grid(container).PageTopOf(slot)
             && !RowHoldsAnInternalForcedBreak(row)
             && (cursor.Stopped
-                ? RowAvoidsBreakInside(row)
+                ? BelongsWholeOnTheNextPage(row, cursor, Grid(container).PageBottomOf(slot))
                 : HtmlContainerInt.FallsPast(cursor.MaxBottom + EdgeBelowTheRows(0, cursor.MaxBottom) + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))
                   && cursor.MaxBottom - _tableBox.Location.Y + Math.Max(RoomBelowRow(0), EdgeBelowTheRows(0, cursor.MaxBottom)) <= Grid(container).PageBandHeightOf(slot + 1));
 
@@ -7398,6 +7382,27 @@ namespace PeachBrackets.Html.Dom
             }
 
             _tableBox.StartAgainAt(tableTop + PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot, room, height));
+        }
+
+        /// <summary>
+        /// Whether a row that stopped at the foot of the page is to go to the next one as a whole: it avoids a break inside it, or one of its cells had no room for what it begins with.
+        /// Browsers do the same, for the rule that a break stands between two pieces of content and not before the first (css-break-3 section 4.1): the row would
+        /// leave an empty cell beside the text of the others, or nothing but a strip of its frame.
+        /// </summary>
+        /// <param name="row">the row</param>
+        /// <param name="cursor">this pass's row cursor, holding the cells that stopped</param>
+        /// <param name="foot">the foot of the page or column</param>
+        private static bool BelongsWholeOnTheNextPage(CssBox row, TableRowCursor cursor, double foot)
+        {
+            return RowAvoidsBreakInside(row)
+                || cursor.UnfinishedCells.Any(stopped => stopped.Cell.ParentBox == row && CssBox.HasNoRoomForItsBeginning(stopped.Token))
+                || row.Boxes.Exists(cell => cell is not CssSpacingBox && BeginsBelowTheFoot(cell));
+
+            // A table in the cell, or a block that is kept whole, has gone to the next page by itself.
+            bool BeginsBelowTheFoot(CssBox box) =>
+                box.LineBoxes.Count == 0
+                && box.Boxes.Find(child => !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None && !CssBox.IsOutsideMarker(child)) is { } first
+                && (first.Location.Y >= foot - HtmlContainerInt.PageBoundaryEpsilon || BeginsBelowTheFoot(first));
         }
 
         private static bool RowAvoidsBreakInside(CssBox row)
@@ -7876,6 +7881,9 @@ namespace PeachBrackets.Html.Dom
         /// <param name="cursor">this pass's row cursor, naming the band being filled</param>
         private (bool GoesOn, double Bottom) RowAtTheFoot(CssBox row, double rowMaxBottom, bool isStopped, TableRowCursor cursor)
         {
+            // The boxes of a row that goes on in the next column reach down to the foot of this one.
+            if (isStopped && ColumnOf(_tableBox.HtmlContainer) is { } column) return (true, Math.Max(rowMaxBottom, column.BandBottom - RepeatedFooterHeight));
+
             if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false } container) return (false, rowMaxBottom);
 
             // While a row is laid out the page keeps the room of the repeated footer too; inside a row the enclosing table cuts, only that of the notes counts here.
@@ -8062,6 +8070,8 @@ namespace PeachBrackets.Html.Dom
                     // Still finished, and this pass's own record has to say so - see CarryForwardFinished
                     // for what a record that forgets costs.
                     cursor.CarryForwardFinished(cell);
+
+                    _leftOfFinishedCells[cell is CssSpacingBox { ExtendedBox: var spanning } ? spanning : cell] = MirrorColumnAxis(currentX, width, startX);
 
                     // A rowspan placeholder reaches this arm too - LayoutBodyRow records every cell it
                     // enters as finished or not, spacers included - and states nothing here. It is
@@ -8372,7 +8382,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             var (rowGoesOn, bottomHere) = RowAtTheFoot(row, rowMaxBottom, cursor.HasOpenSpanEndingOn(rowIndex) || stoppedCells.Exists(cell => !GoesOnBeside(cell, cursor)), cursor);
-            if (!rowGoesOn) rowMaxBottom = bottomHere;
+            if (!rowGoesOn || ColumnOf(_tableBox.HtmlContainer) is not null) rowMaxBottom = bottomHere;
 
             foreach (var cell in boxesToVerticallyAlign)
             {
@@ -8429,9 +8439,9 @@ namespace PeachBrackets.Html.Dom
                     // reach CloseSpanningCell even where it also - falsely, for this row - answers resumed.
                     //
                     // The box of one that ends here goes as far as the row does all the same (css-tables-3 section 6.1): its borders and background run on beside the
-                    // cells that are longer.
-                    if (rowGoesOn && !stoppedCells.Contains(cell) && GetRowSpan(cell) == 1) cell.ActualBottom = Math.Max(cell.ActualBottom, bottomHere);
-
+                    // cells that are longer. In a column so does that of one that goes on: the next column takes the box over, and does not say how far it went here.
+                    if (GetRowSpan(cell) == 1 && (!stoppedCells.Contains(cell) || ColumnOf(_tableBox.HtmlContainer) is not null))
+                        cell.ActualBottom = Math.Max(cell.ActualBottom, bottomHere);
 
                     continue;
                 }
@@ -8641,18 +8651,18 @@ namespace PeachBrackets.Html.Dom
             // place rows without ever calling BeginRow - cannot dedupe one row's cell against another's.
             if (cursor.AlreadyWroteTo(cell)) return;
 
-            // Nothing of a cell an earlier pass finished belongs to this fragmentainer, so neither does
-            // its geometry. The loop's own guard above tests the CssSpacingBox, not the cell it stands in
-            // for, so that route reaches here with a finished cell - unless skipFinishedGuard says the
-            // caller already settled this question for a cell ending its span on the current row.
-            if (!skipFinishedGuard && cursor.FinishedOnAnEarlierPass(cell)) return;
-
-            // The column it is in is filled: only its box goes on here, down to this row.
+            // The column it is in is filled: only its box goes on here, down to this row. Also where the row it begins in goes on here: that row stated its box for itself alone.
             if (_spansFromEarlierColumns.Contains(cell))
             {
                 StateSpanInThisColumn(cell, rowMaxBottom);
                 return;
             }
+
+            // Nothing of a cell an earlier pass finished belongs to this fragmentainer, so neither does
+            // its geometry. The loop's own guard above tests the CssSpacingBox, not the cell it stands in
+            // for, so that route reaches here with a finished cell - unless skipFinishedGuard says the
+            // caller already settled this question for a cell ending its span on the current row.
+            if (!skipFinishedGuard && cursor.FinishedOnAnEarlierPass(cell)) return;
 
             var previousBottom = _isVertical ? cell.ActualRight : cell.ActualBottom;
             var bottom = rowMaxBottom;

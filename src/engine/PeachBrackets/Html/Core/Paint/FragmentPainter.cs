@@ -1357,6 +1357,10 @@ namespace PeachBrackets.Html.Paint
                 _deferredClips = Without(entryDeferred, alreadyPushed);
             }
 
+            var linesOfTheEnclosingGroups = _linesOfRowGroups;
+            var isTable = box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable;
+            if (isTable) _linesOfRowGroups = box.BorderCollapse.Value is BorderCollapseMode.Collapse ? [] : null;
+
             foreach (var layerBoxes in layers)
             {
                 if (StackingOrder.LayerOf(layerBoxes[0]) > 0)
@@ -1372,15 +1376,25 @@ namespace PeachBrackets.Html.Paint
             // table-internal background and content has painted - which is the whole fix (issue #735):
             // boxes paint in tree order, so a later row's opaque cell background would otherwise erase
             // the border the row above it shares with it. Before the outline pass, because an outline is
-            // always on top (CSS UI 4 §3.1).
-            if (!_textOnly && !_stopped && box.CollapsedBorderSegments is { Count: > 0 })
+            // always on top (CSS UI 4 §3.1). The lines of a repeated header or footer are the group's own; they wait for
+            // the end of the table too, or the background of the row beside them covers the half that lies in it.
+            var linesOfTheRowGroups = isTable ? _linesOfRowGroups : null;
+            _linesOfRowGroups = linesOfTheEnclosingGroups;
+
+            if (_linesOfRowGroups is not null && box.IsTableRowGroupBox && !DomUtils.IsStackingContextBox(box))
+            {
+                if (!_textOnly && !_stopped && box.CollapsedBorderSegments is { Count: > 0 }) _linesOfRowGroups.Add((fragment, clip));
+            }
+            else if (!_textOnly && !_stopped && (box.CollapsedBorderSegments is { Count: > 0 } || linesOfTheRowGroups is { Count: > 0 }))
             {
                 // The grid lines are drawn, not content: an artifact in a tagged document.
                 var borderBuilder = _taggingSuppressed ? null : box.HtmlContainer?.StructureTagBuilder;
                 using (borderBuilder is { IsInMarkedContent: false } ? borderBuilder.OpenArtifact(g) : null)
                 {
-                    PaintCollapsedTableBorders(g, box, fragment.OriginY, clip, container.SnapBoxDecorationsToCssPixels,
-                        fragment.Lines.Count > 0 ? fragment.Lines[0].Slice.CutAt : null);
+                    PaintCollapsedTableBorders(g, fragment, clip, container.SnapBoxDecorationsToCssPixels);
+
+                    foreach (var (group, groupClip) in linesOfTheRowGroups ?? [])
+                        PaintCollapsedTableBorders(g, group, groupClip, container.SnapBoxDecorationsToCssPixels);
                 }
             }
 
@@ -1411,6 +1425,9 @@ namespace PeachBrackets.Html.Paint
 
             if (raisedLayers is null || _stopped) return;
 
+            // A group raised over the table is painted after the lines of the table: with its own.
+            _linesOfRowGroups = null;
+
             // The scope this box opened draws its outlines here, under its raised layers - an overlay
             // covers a ring - and over the rest of its content (see FragmentPainter.Outlines.cs).
             if (OwnsOutlineScope(fragment))
@@ -1430,11 +1447,17 @@ namespace PeachBrackets.Html.Paint
             foreach (var layerBoxes in raisedLayers)
                 PaintLayer(g, layerBoxes);
 
+            _linesOfRowGroups = linesOfTheEnclosingGroups;
             _deferredClips = entryDeferred;
 
             for (var i = 0; i < raisedClipsPushed; i++)
                 g.PopClip();
         }
+
+        /// <summary>
+        /// The row groups of the table being painted whose collapsed borders wait until all of the table is painted, or null outside such a table.
+        /// </summary>
+        private List<(BoxFragment Group, Rect Clip)>? _linesOfRowGroups;
 
         /// <summary>
         /// Paints one z-index layer of a stacking context's participants, in CSS 2.1 Appendix E's

@@ -2045,7 +2045,23 @@ namespace PeachBrackets.Html.Dom
         private static BreakToken RestatedInTheNextColumn(
             BreakToken token, double bandTop, int startSlot, bool outermost)
         {
-            if (token is not BlockBreakToken block) return token with { ResumeSlotIndex = startSlot };
+            if (token is not BlockBreakToken block)
+            {
+                // What goes on beside each other - the cells of a row, the items of a row or a grid - was worked out against the page grid as well: a picture
+                // or a paragraph that found no room in its cell went past the next column to the page after it.
+                return token switch
+                {
+                    TableBreakToken table => table with { ResumeSlotIndex = startSlot, UnfinishedCells = [.. table.UnfinishedCells.Select(cell => cell with { Token = Inside(cell.Token) })] },
+                    FlexBreakToken row => row with { ResumeSlotIndex = startSlot, UnfinishedItems = [.. row.UnfinishedItems.Select(item => item with { Token = Inside(item.Token) })] },
+                    GridBreakToken grid => grid with { ResumeSlotIndex = startSlot, UnfinishedItems = [.. grid.UnfinishedItems.Select(item => item with { Token = Inside(item.Token) })] },
+                    FlexColumnBreakToken column => column with
+                    {
+                        ResumeSlotIndex = startSlot,
+                        UnfinishedLines = [.. column.UnfinishedLines.Select(line => line with { ItemToken = line.ItemToken is null ? null : Inside(line.ItemToken) })]
+                    },
+                    _ => token with { ResumeSlotIndex = startSlot }
+                };
+            }
 
             return block with
             {
@@ -2053,9 +2069,11 @@ namespace PeachBrackets.Html.Dom
                 ResumeTopOverride = block.IsBreakBefore && outermost ? bandTop : null,
                 ChildToken = block.ChildToken is null
                     ? null
-                    : RestatedInTheNextColumn(block.ChildToken, bandTop, startSlot, outermost: false),
-                Floats = block.Floats?.Restated(from => RestatedInTheNextColumn(from, bandTop, startSlot, outermost: false))
+                    : Inside(block.ChildToken),
+                Floats = block.Floats?.Restated(Inside)
             };
+
+            BreakToken Inside(BreakToken inner) => RestatedInTheNextColumn(inner, bandTop, startSlot, outermost: false);
         }
 
         /// <summary>

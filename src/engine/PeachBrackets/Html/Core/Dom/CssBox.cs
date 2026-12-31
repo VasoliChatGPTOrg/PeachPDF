@@ -4367,14 +4367,19 @@ namespace PeachBrackets.Html.Dom
             if (token is FlexBreakToken { ResumeLineIndex: 0, UnfinishedItems.Count: 0 } or GridBreakToken { ResumeRowIndex: 0, UnfinishedItems.Count: 0 }) return true;
             if (token is not BlockBreakToken { OwesOnlyDeferredFloats: false } block) return false;
 
+            return !HasContentBeforeTheBreak(block) && (block.IsBreakBefore || block.ChildToken is { } inner && BreaksBeforeAnyContent(inner));
+        }
+
+        private static bool HasContentBeforeTheBreak(BlockBreakToken block)
+        {
             for (var i = 0; i < block.ResumeChildIndex; i++)
             {
                 var earlier = block.Box.Boxes[i];
                 if (earlier.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(earlier)
-                    && (earlier.IsFloated || earlier.ActualBottom > earlier.Location.Y)) return false;
+                    && (earlier.IsFloated || earlier.ActualBottom > earlier.Location.Y)) return true;
             }
 
-            return block.IsBreakBefore || block.ChildToken is { } inner && BreaksBeforeAnyContent(inner);
+            return false;
         }
 
         /// <summary>
@@ -5787,6 +5792,23 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private static bool KeepsFewerLinesThanOrphans(BreakToken token, CssBox box) =>
             token is InlineBreakToken inline && inline.LinesKeptHere < OrphansOf(box);
+
+        /// <summary>Whether a box that stopped at <paramref name="token"/> had no room for what it begins with: it has nothing here, or fewer lines than <c>orphans</c> asks for.</summary>
+        internal static bool HasNoRoomForItsBeginning(BreakToken token) =>
+            BreaksBeforeAnyContent(token) || BeginsWithAParagraphThatGoesOnWhole(token);
+
+        /// <summary>
+        /// Whether what stopped begins with a paragraph that keeps fewer lines than <c>orphans</c> asks for, or that has one line left where <c>widows</c> asks for more and
+        /// the lines before the break have none to give: it is going to the next page whole.
+        /// </summary>
+        private static bool BeginsWithAParagraphThatGoesOnWhole(BreakToken token)
+        {
+            while (token is BlockBreakToken { IsBreakBefore: false, ChildToken: { } inner } block && !HasContentBeforeTheBreak(block)) token = inner;
+
+            return token is InlineBreakToken lines && lines.LinesKeptHere == lines.CompletedLineCount
+                && (KeepsFewerLinesThanOrphans(lines, lines.Box)
+                    || (int.TryParse(lines.Box.Widows, out var widows) && lines.LinesKeptHere + 1 - widows < OrphansOf(lines.Box) && CssLayoutEngine.HasOneLineLeft(lines)));
+        }
 
         /// <summary>
         /// <paramref name="box"/>'s <c>orphans</c> minimum, never below 1 — a block that keeps no line at

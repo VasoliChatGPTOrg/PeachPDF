@@ -1893,12 +1893,16 @@ namespace PeachBrackets.Html.Paint
         /// <see cref="CssBox.CollapsedBorderSegments"/> and the call site's own remarks for why this runs
         /// where it does.
         /// </summary>
-        private static void PaintCollapsedTableBorders(Canvas g, CssBox box, double originY, Rect clip, bool snap, double? cutAt)
+        private static void PaintCollapsedTableBorders(Canvas g, BoxFragment fragment, Rect clip, bool snap)
         {
+            if (fragment.Box.CollapsedBorderSegments is not { } segments) return;
+
+            double? cutAt = fragment.Lines.Count > 0 ? fragment.Lines[0].Slice.CutAt : null;
+
             // Segments are recorded in document space, same as ColumnRuleSegments - see PaintColumnRules.
-            foreach (var segment in box.CollapsedBorderSegments!)
+            foreach (var segment in segments)
             {
-                var visualRect = new Rect(segment.Rect.X, segment.Rect.Y - originY, segment.Rect.Width, segment.Rect.Height);
+                var visualRect = new Rect(segment.Rect.X, segment.Rect.Y - fragment.OriginY, segment.Rect.Width, segment.Rect.Height);
 
                 if (!IsRectVisible(visualRect, clip)) continue;
 
