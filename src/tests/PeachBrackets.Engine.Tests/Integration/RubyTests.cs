@@ -208,5 +208,21 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.True(Word(root, "い").Left < Word(root, "あ").Left);
             Assert.True(Word(root, "」").Bottom <= FindById(root, "p")!.ActualBottom);
         }
+
+        // css-break-3 section 4.4: only what is higher than a page is cut. The letters of a ruby may reach a little below a tight line with a picture in it, and where that was the last of a page both pages drew the ruby.
+        [Fact]
+        public async Task ARubyAtTheFootOfAPageIsDrawnOnce()
+        {
+            for (var height = 90d; height < 150; height += 0.125)
+            {
+                var (_, container) = await LayoutAsync(
+                    Wrap(System.FormattableString.Invariant($"<div style='height:{height}pt'></div><p style='margin:0;font:12px/1.3 serif;orphans:1;widows:1'>a<br>b<br><span style='display:inline-block;width:20px;height:40px'></span><ruby>base<rt>r</rt></ruby> c<br>d<br>e</p>")),
+                    pageHeight: 200, margin: 10);
+
+                Assert.Equal(1, container.FragmentTree!.Fragmentainers.Sum(page => page.Root is null ? 0 : CountOf(page.Root)));
+            }
+
+            static int CountOf(PeachBrackets.Html.Fragments.BoxFragment box) => box.Words.Count(word => word.Word.Text == "base") + box.Children.Sum(CountOf);
+        }
     }
 }

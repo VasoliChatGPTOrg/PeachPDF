@@ -4263,7 +4263,8 @@ namespace PeachBrackets.Html.Fragmentation
             for (var ancestor = box; ancestor is not null; ancestor = ancestor.ParentBox)
             {
                 if ((MonolithicContent.IsMonolithic(ancestor)
-                        || ancestor.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable)
+                        // The letters of a ruby may reach a little below its line, which is not cut for it.
+                        || !ancestor.IsRubyColumn && ancestor.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable)
                     // Only a box that itself runs past the foot is sliced. Ink that overflows a box lying wholly
                     // above the foot (an inline-block with `line-height: 0` and large type) is not part of any
                     // box that crosses it, and a second page drew its last points of ink: the word counted twice.
