@@ -969,6 +969,7 @@ namespace PeachBrackets.Html.Dom
 
             //Actually layout cells!
             await LayoutCells(g);
+            if (_tableBox.StartsAgain) return;
 
             // Issue #735's actual fix: every collapse participant's own border paint is suppressed here,
             // and CollapsedBorderSegments - built from this pass's real row/cell geometry, after it is
@@ -1083,6 +1084,25 @@ namespace PeachBrackets.Html.Dom
 
             _tableBox.RelativeOffsetX = relativeX;
             _tableBox.RelativeOffsetY = relativeY;
+        }
+
+        /// <summary>
+        /// Whether the table, moved to another page, has other floats beside it than those its place and its columns were settled for: ones that went to that
+        /// page before it, or none where it stood beside some.
+        /// </summary>
+        private bool StandsElsewhereBesideTheFloatsHere()
+        {
+            if (_tableBox.PositionAssignedByEngine || !_tableBox.PlacesItselfAsBlockBox) return false;
+
+            var (relativeX, relativeY) = (_tableBox.RelativeOffsetX, _tableBox.RelativeOffsetY);
+            var (left, top, width) = (_tableBox.Location.X - relativeX, _tableBox.Location.Y - relativeY, GetWidthSum());
+
+            _tableBox.RelativeOffsetX = _tableBox.RelativeOffsetY = 0;
+            var room = CssLayoutEngine.FindRoomBesideFloats(_tableBox, top, width);
+            _tableBox.RelativeOffsetX = relativeX;
+            _tableBox.RelativeOffsetY = relativeY;
+
+            return room is { } here ? here.Top > top + 0.01 || left < here.Left - 0.01 || left + width > here.Right + 0.01 : _tableBox.RoomBesideFloats is not null;
         }
 
         /// <summary>
@@ -3881,6 +3901,22 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
+        /// <summary>Undoes <see cref="RemoveHeaderFooterFromTree"/> for a table that is laid out again before it has placed a copy of either.</summary>
+        private void PutHeaderFooterBackInTree()
+        {
+            PutBack(_footerBox, _footerIndex);
+            PutBack(_headerBox, _headerIndex);
+
+            void PutBack(CssBox? group, int index)
+            {
+                if (group is null || group.ParentBox == _tableBox) return;
+
+                group.ParentBox = _tableBox;
+                _tableBox.Boxes.Remove(group);
+                _tableBox.Boxes.Insert(Math.Clamp(index, 0, _tableBox.Boxes.Count), group);
+            }
+        }
+
         /// <summary>
         /// Takes out the copies of the repeated groups that stand from <paramref name="resumedAt"/> on, where this pass goes on: it puts its own there. They are
         /// of a pass over the same page that was given up, as when its notes turned out to need more room, and their lines would be drawn where they stood.
@@ -5082,6 +5118,13 @@ namespace PeachBrackets.Html.Dom
             _tableBox.OffsetTop(offset);
             _headerBox?.OffsetTop(offset);
 
+            if (MayStandBesideFloats && StandsElsewhereBesideTheFloatsHere())
+            {
+                PutHeaderFooterBackInTree();
+                _tableBox.StartAgainAt(_tableBox.StaticTop);
+                return startY;
+            }
+
             startY = Math.Max(_tableBox.ClientTop + _topCaptionsHeight + StartYSpacing(), 0);
             cursor.RestartAt(startY, pages.SlotStartingAt(startY), PassCursorOwner(container));
             return startY;
@@ -5096,6 +5139,7 @@ namespace PeachBrackets.Html.Dom
             HtmlContainerInt? container, double pageHeight)
         {
             startY = MoveTheTableOffAFootWithoutRoomForItsFirstRow(container, cursor, startY, pageHeight);
+            if (_tableBox.StartsAgain) return;
 
             // Create the header proxy that references the already-laid-out header, now that its
             // final (possibly page-break-adjusted) position is settled. CreateHeaderProxy's
@@ -6889,6 +6933,8 @@ namespace PeachBrackets.Html.Dom
         private async ValueTask<int> TakeBreakBeforeRow(
             Canvas g, HtmlContainerInt container, TableRowCursor cursor, int slot)
         {
+            EndThePageBelowTheOpenSpans(container, cursor, slot);
+
             // Start with the last body-row bottom; may be extended by the footer below.
             var pageBreakBottomY = cursor.MaxBottom;
 
@@ -7042,9 +7088,32 @@ namespace PeachBrackets.Html.Dom
             if (head >= 0) TakeBackTheRowsFrom(head, i, container, cursor, placements[head]);
             else head = i;
 
+            EndThePageBelowTheOpenSpans(container, cursor, slot);
             (_tableBox.PageBreakBottoms ??= [])[slot] = cursor.MaxBottom;
             cursor.StopBefore(head, slot + 1);
             return head;
+        }
+
+        /// <summary>
+        /// Moves the end of the rows on a page that is broken before one below the content of the cells that go on with it: a cell over several rows reaches lower than
+        /// the rows it began in, and the footer repeated under them would lie on its text.
+        /// </summary>
+        private void EndThePageBelowTheOpenSpans(HtmlContainerInt container, TableRowCursor cursor, int slot)
+        {
+            var foot = Grid(container).PageBottomOf(slot) - RepeatedFooterHeight;
+            var top = Grid(container).PageTopOf(slot);
+            var spacing = cursor.CurrentY - cursor.MaxBottom;
+
+            foreach (var (lastRow, cells) in cursor.RowSpannedBoxes)
+            {
+                if (lastRow < cursor.RowIndex) continue;
+
+                foreach (var cell in cells)
+                {
+                    var bottom = Math.Min(Math.Max(cell.ActualBottom, CssBox.GetMaximumBottom(cell, 0d) + cell.ActualPaddingBottom + cell.ActualBorderBottomWidth), foot);
+                    if (bottom > top && bottom > cursor.MaxBottom) (cursor.MaxBottom, cursor.CurrentY) = (bottom, bottom + spacing);
+                }
+            }
         }
 
         /// <summary>The column of a multi-column box that is being filled, or null where the table is on the pages themselves or in a measurement.</summary>

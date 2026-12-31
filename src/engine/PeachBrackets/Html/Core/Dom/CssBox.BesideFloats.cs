@@ -50,6 +50,15 @@ namespace PeachBrackets.Html.Dom
             return placedAt;
         }
 
+        /// <summary>Whether the layout of this box has found that it has to be laid out again elsewhere: nothing it measured holds.</summary>
+        internal bool StartsAgain => _earlyBreakRetryTop is not null;
+
+        /// <summary>
+        /// Asks for this box to be laid out again from <paramref name="top"/>, from inside its own layout: a table that goes to the next page finds other floats
+        /// beside it there. What asks for it moves the box further down every time.
+        /// </summary>
+        internal void StartAgainAt(double top) => _earlyBreakRetryTop = top;
+
         /// <summary>
         /// Asks for a break before this box where a float that goes on over the foot of the page, or clearance past one, has taken it to a later page than the
         /// one being filled: the box is laid out by the pass of that page, in its place there.

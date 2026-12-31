@@ -37,6 +37,20 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(["H@20 r1@40 a1@60 a2@80 a3@100 a4@120 a5@140 F@160", "H@20 a6@40 a7@60 a8@80 F@100"], pages);
         }
 
+        /// <summary>
+        /// The next row is forced to another page while a cell over several rows still has text: the footer is under that text, which reaches lower than the rows
+        /// that are here. It was printed over it.
+        /// </summary>
+        [Fact]
+        public async Task Footer_IsUnderTheTextOfACellOverSeveralRows_WhereTheNextRowIsForcedToAnotherPage()
+        {
+            var text = string.Join("<br>", Enumerable.Range(1, 8).Select(i => "a" + i));
+            var pages = await PagesAsync(
+                $"<div style='height: 20pt'></div><table>{Head}{Foot}<tr><td rowspan='2'>{text}</td><td>r1</td></tr><tr style='break-before: page'><td>r9</td></tr></table>");
+
+            Assert.Equal(["H@40 a1@60 r1@60 a2@80 a3@100 a4@120 a5@140 F@160", "H@20 a6@40 a7@60 a8@80 F@100", "H@20 r9@40 F@60"], pages);
+        }
+
         /// <summary>The lines are 4pt thick and centred on the edges of the rows: the sixth row of 24pt would end 1pt above the foot, which is no room for the half of the line under it.</summary>
         [Theory]
         [InlineData("", "r1 r2 r3 r4 r5")]

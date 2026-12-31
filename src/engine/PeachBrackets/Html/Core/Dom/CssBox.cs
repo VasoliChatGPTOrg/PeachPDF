@@ -4606,7 +4606,7 @@ namespace PeachBrackets.Html.Dom
                 return null;
             }
 
-            await PerformLayoutEpilogue(g);
+            if (!StartsAgain) await PerformLayoutEpilogue(g);
 
             if (_earlyBreakRetryTop is not { } retryTop) return null;
 

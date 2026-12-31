@@ -73,6 +73,27 @@ namespace PeachBrackets.Engine.Tests.Integration
             }
         }
 
+        /// <summary>
+        /// The float and the table after it both go to the next page, where the table stands beside the float or, too wide for that, below it. It kept the place it had
+        /// beside nothing at the foot and lay over the float, which a picture and a table at the end of a page easily make.
+        /// </summary>
+        [Theory]
+        [InlineData("", "", "h@80,0 r@80,1 f@80,3 z@0,4")]
+        [InlineData("border-collapse:collapse", "", "h@80,0 r@80,1 f@80,3 z@0,4")]
+        [InlineData("width:300px", "", "h@0,3 r@0,4 f@0,6 z@0,7")]
+        [InlineData("width:100px;margin-left:auto", "", "h@247,0 r@247,1 f@247,3 z@0,4")]
+        [InlineData("", "<p>p</p>", "h@80,0 r@80,1 f@80,3 z@0,4")]
+        public async Task ATableThatGoesToThePageOfTheFloat(string style, string between, string expected)
+        {
+            var body = $"<div style='height:170px'>a</div><div style='float:left;width:80px'>g0<br>g1<br>g2</div>{between}"
+                + $"<table style='{style}'><thead><tr><td>h</td></tr></thead><tr><td>r</td></tr><tr><td>s</td></tr><tfoot><tr><td>f</td></tr></tfoot></table><p>z</p>";
+            var pages = await AssertNoWordsOverEachOtherAsync(body);
+
+            Assert.Equal(2, pages.Count);
+            Assert.Equal(expected, string.Join(' ', All(pages[1].Root).SelectMany(static fragment => fragment.Words).Where(static word => word.Word.Text is "h" or "r" or "f" or "z")
+                .Select(static word => $"{word.Word.Text}@{System.Math.Round((word.Rect.X - 20) / 0.75)},{System.Math.Floor((word.Rect.Y - 20) / 15)}")));
+        }
+
         private static async Task<IReadOnlyList<FragmentainerFragment>> AssertNoWordsOverEachOtherAsync(string body)
         {
             var (_, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(Style + body), pageWidth: 300, pageHeight: 200, margin: 20);
