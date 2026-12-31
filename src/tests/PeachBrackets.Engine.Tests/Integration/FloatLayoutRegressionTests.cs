@@ -877,11 +877,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(floatBox.Location.X, xx.Rectangle.Left, 1);
         }
 
+        // It used to expect the line moved left over its own indent, beside the float. The indent is part of the line (css-text-3 section 7.1), so the float does not fit
+        // beside it and goes below (CSS 2.1 section 9.5.1 rule 6); Chromium draws the word at 20px and the float under its line.
         [Fact]
-        public async Task RightFloatAfterTextThatOverlapsIt_MovesThatTextLeftBesideIt()
+        public async Task RightFloatThatFitsOnlyWithoutTheIndentOfTheLine_GoesBelowIt()
         {
             var html = Wrap(@"
-                <div style='width:100px; font:16px monospace; text-indent:20px;'>aaaaaa <span id='float'
+                <div id='block' style='width:100px; font:16px monospace; text-indent:20px;'>aaaaaa <span id='float'
                     style='float:right; width:30px; height:20px;'></span> tail</div>");
 
             var (root, _) = await BuildAndLayout(html);
@@ -889,11 +891,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             var words = CollectAllWords(root);
             var first = words.First(w => w.Text is { } t && t.StartsWith("aaaaaa"));
 
-            var floatLeft = floatBox.Location.X - floatBox.ActualMarginLeft;
-            Assert.True(first.Rectangle.Right <= floatLeft + 0.5,
-                $"aaaaaa ends at {first.Rectangle.Right}, over the float that starts at {floatLeft}");
-            Assert.True(first.Rectangle.Left < floatLeft - 1,
-                $"aaaaaa starts at {first.Rectangle.Left}, so it did not move");
+            Assert.Equal(FindById(root, "block")!.Location.X + 15, first.Rectangle.Left, 1);
+            Assert.True(floatBox.Location.Y >= first.Rectangle.Bottom - 1,
+                $"the float starts at {floatBox.Location.Y}, on the line of aaaaaa (bottom {first.Rectangle.Bottom})");
         }
 
         [Fact]

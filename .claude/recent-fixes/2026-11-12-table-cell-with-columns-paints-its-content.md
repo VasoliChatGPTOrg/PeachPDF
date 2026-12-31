@@ -4,4 +4,4 @@
 
 Found by running it: the two blocks of the repro landed 10pt apart (the gap, with a zero-width column). Pinned by `MulticolTableCellTests`.
 
-Not done: the float-in-a-cell gap (`a-multicol-container-with-a-float-in-a-table-cell-is-not-columnized.md`) is unchanged.
+A container with a float in it was left out here; it is divided into columns since ([entry](2026-12-31-floats-over-columns.md)).

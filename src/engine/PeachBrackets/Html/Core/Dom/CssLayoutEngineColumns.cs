@@ -792,7 +792,11 @@ namespace PeachBrackets.Html.Dom
             // Floats that reach past the text beside them go on from column to column as it does.
             if (balances && resume is null)
             {
-                target = Math.Min(pageBudget, Math.Max(target, (FurthestFloatIn(ChildrenAndTheFloatsBeside(columnsBox, children)) - boxTop) / columnCount));
+                var withFloats = ChildrenAndTheFloatsBeside(columnsBox, children);
+                target = Math.Max(target, (FurthestFloatIn(withFloats) - boxTop) / columnCount);
+
+                // A picture that is lower than the columns would stay where it is and reach over their foot. One no column has room for makes none of them higher.
+                target = Math.Min(pageBudget, Math.Max(target, TallestUnbreakableFloatIn(withFloats, pageBudget)));
             }
 
             // Margins between the lines make a difference of less than a line worth looking for, but not every point of it.
@@ -916,7 +920,7 @@ namespace PeachBrackets.Html.Dom
                     tooLow = target;
                     target = Math.Min(pageBudget, contentBottom - boxTop);
                 }
-                else if (balances && tooLow > 0 && target < pageBudget && contentBottom - boxTop - tooLow > heightTolerance && refinements++ < MaxHeightRefinements && !HoldsAFloat())
+                else if (balances && tooLow > 0 && target < pageBudget && contentBottom - boxTop - tooLow > heightTolerance && refinements++ < MaxHeightRefinements)
                 {
                     enough = target;
                     target = (tooLow + contentBottom - boxTop) / 2;
@@ -1006,7 +1010,7 @@ namespace PeachBrackets.Html.Dom
 
                     onThePageBefore = filled.TooFewLines.Column < 0 ? filled.TooFewLines.Paragraphs : [];
 
-                    if (height < pageBudget || filled.TooFewLines is not { Column: >= 0, Paragraphs: { Count: > 0 } few }
+                    if (filled.TooFewLines is not { Column: >= 0, Paragraphs: { Count: > 0 } few }
                         || !mostLines.TryAdd(filled.TooFewLines.Column, few.ToDictionary(static at => at.Paragraph, static at => at.Lines)))
                         return (filled.Carry, filled.ContentBottom, filled.FilledColumns, filled.HeightForLines);
 
@@ -1411,7 +1415,7 @@ namespace PeachBrackets.Html.Dom
                 // The first lines are in the last column of the page before where this is the first one here, and no height of these columns brings them together.
                 if (col > 0 && ended.Count > 0) heightForLines = Math.Max(heightForLines, target + ended.Max(HeightOfItsLastLines));
 
-                if (tooFewLines.Paragraphs.Count == 0)
+                if (ended.Count > 0 && tooFewLines.Paragraphs.Count == 0)
                 {
                     var alone = InnermostOf(carry);
                     tooFewLines = (col - 1, [.. ended.Select(at => LinesToLeaveInTheColumnBefore(at, ReferenceEquals(at, alone) ? columnBefore : null, boxTop)).OfType<(CssBox, int)>()]);
@@ -1462,7 +1466,10 @@ namespace PeachBrackets.Html.Dom
         private static (CssBox Paragraph, int Count)? LinesToLeaveInTheColumnBefore(InlineBreakToken stopped, BoxGeometrySnapshot? columnBefore, double boxTop)
         {
             var paragraph = stopped.Box;
-            if (paragraph.WritingMode.Value.IsVertical() || !int.TryParse(paragraph.Widows, out var widows) || paragraph.Boxes.Exists(HoldsAFloat)) return null;
+            if (paragraph.WritingMode.Value.IsVertical() || !int.TryParse(paragraph.Widows, out var widows)) return null;
+
+            // The lines of the page before are taken out of it as it stands, and a float on them is not.
+            if (columnBefore is null && paragraph.Boxes.Exists(HoldsAFloat)) return null;
 
             var completedEarlier = stopped.CompletedLineCount - stopped.LinesKeptHere;
             var lines = paragraph.LineBoxes.Count - widows;
@@ -1622,6 +1629,30 @@ namespace PeachBrackets.Html.Dom
             }
 
             return furthest;
+        }
+
+        /// <summary>The height, margins included, of the highest float among <paramref name="boxes"/> and inside them that goes from column to column whole and is not higher than <paramref name="room"/>.</summary>
+        private static double TallestUnbreakableFloatIn(List<CssBox> boxes, double room)
+        {
+            var tallest = 0.0;
+
+            foreach (var box in boxes)
+            {
+                if (box.DerivedStyle.ActualDisplay == Keywords.None) continue;
+
+                if (!box.IsFloated)
+                {
+                    if (!box.IsExcludedFromFlow) tallest = Math.Max(tallest, TallestUnbreakableFloatIn(box.Boxes, room));
+                    continue;
+                }
+
+                if (!MonolithicContent.IsMonolithicForFragmentation(box)) continue;
+
+                var height = box.ActualMarginTop + box.ActualBottom - box.Location.Y + box.ActualMarginBottom;
+                if (height <= room) tallest = Math.Max(tallest, height);
+            }
+
+            return tallest;
         }
 
         /// <summary>
@@ -1797,8 +1828,20 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private static void AddBoxesNotReached(CssBox flowBox, int resumeOrdinal, BoxesBeyondColumn beyond)
         {
+            foreach (var (box, ordinal) in FloatsAndBoxesOfTheFlow(flowBox))
+            {
+                if (box.IsFloated ? ordinal > resumeOrdinal : ordinal >= resumeOrdinal) beyond.Add(box);
+            }
+        }
+
+        /// <summary>The floats and the boxes with lines of their own in the inline flow of <paramref name="flowBox"/>, each with its ordinal among the words.</summary>
+        internal static List<(CssBox Box, int Ordinal)> FloatsAndBoxesOfTheFlow(CssBox flowBox)
+        {
+            List<(CssBox, int)> found = [];
             var ordinal = 0;
             Walk(flowBox);
+
+            return found;
 
             void Walk(CssBox box)
             {
@@ -1806,7 +1849,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (child.IsFloated)
                     {
-                        if (ordinal > resumeOrdinal) beyond.Add(child);
+                        found.Add((child, ordinal));
                         continue;
                     }
 
@@ -1815,8 +1858,7 @@ namespace PeachBrackets.Html.Dom
 
                     if (CssLayoutEngine.IsPlacedAsOneWord(child))
                     {
-                        if (ordinal >= resumeOrdinal) beyond.Add(child);
-                        ordinal++;
+                        found.Add((child, ordinal++));
                         continue;
                     }
 
@@ -1824,11 +1866,7 @@ namespace PeachBrackets.Html.Dom
                     ordinal += child.Words.Count;
                     Walk(child);
 
-                    if (CssLayoutEngine.TakesAPlaceWithoutWords(child, before, ordinal))
-                    {
-                        if (ordinal >= resumeOrdinal) beyond.Add(child);
-                        ordinal++;
-                    }
+                    if (CssLayoutEngine.TakesAPlaceWithoutWords(child, before, ordinal)) found.Add((child, ordinal++));
                 }
             }
         }

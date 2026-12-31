@@ -150,8 +150,13 @@ namespace PeachBrackets.Html.Fragmentation
 
             // The run has to start on the page being left. Otherwise "pull it along" names content in
             // a fragmentainer this decision has no business touching — expressed, as it has been since
-            // this guard was written, as the run's top lying below that page's own content top.
-            var ownPageTop = container.PageTopOf(container.PageIndexOf(subject.Location.Y));
+            // this guard was written, as the run's top lying below that page's own content top. Below text
+            // whose leading reaches over the foot the box begins a little into the next page, which is not
+            // the one being left.
+            var ownSlot = container.PageIndexOf(subject.Location.Y);
+            if (container.CurrentFragmentainer is { IsFragmenting: true, HasOwnBand: false } filling) ownSlot = Math.Min(ownSlot, filling.SlotIndex);
+
+            var ownPageTop = container.PageTopOf(ownSlot);
 
             // "Fits on one page" is asked of the destination band, which per-page @page margins can
             // size differently from the one being left. The extent measured is from the subject's own top

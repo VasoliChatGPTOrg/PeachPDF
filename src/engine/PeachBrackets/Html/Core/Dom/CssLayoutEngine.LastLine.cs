@@ -52,8 +52,22 @@ namespace PeachBrackets.Html.Dom
             if (context?.MostLines?.TryGetValue(blockBox, out var most) is not true || most < completedLines || blockBox.LineBoxes.Count <= most
                 || !HtmlContainerInt.TryRebuildForBudget(stopped with { CompletedLineCount = blockBox.LineBoxes.Count }, blockBox, most, out var shorter)) return stopped;
 
+            var goesOn = (InlineBreakToken)shorter;
+
+            // The floats on those lines are placed again with them. One at the very place of the break was put on the line before it, unless that line had been ended by a line break.
+            var lastLineIsEnded = most > 0 && blockBox.LineBoxes[most - 1].Words is [.., { IsLineBreak: true }];
+            blockBox.FloatsKeptAtTheStop = [];
+            blockBox.FloatsOfTheDiscardedLine ??= [];
+
+            foreach (var (box, ordinal) in CssLayoutEngineColumns.FloatsAndBoxesOfTheFlow(blockBox))
+            {
+                if (!box.IsFloated || ordinal < goesOn.ResumeWordIndex) continue;
+                if (ordinal == goesOn.ResumeWordIndex && !lastLineIsEnded && most > 0) blockBox.FloatsKeptAtTheStop.Add(box);
+                else if (!blockBox.FloatsOfTheDiscardedLine.Contains(box)) blockBox.FloatsOfTheDiscardedLine.Add(box);
+            }
+
             blockBox.DiscardLineBoxesFrom(most);
-            return (InlineBreakToken)shorter;
+            return goesOn;
         }
 
         /// <summary>

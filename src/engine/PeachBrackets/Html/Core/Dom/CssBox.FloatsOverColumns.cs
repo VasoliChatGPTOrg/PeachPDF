@@ -71,8 +71,8 @@ namespace PeachBrackets.Html.Dom
 
             if (from is not null || HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: true } column) return;
 
-            // What comes after it in this column is not beside it.
-            floated.Location = floated.Location with { Y = column.BandBottom + floated.ActualMarginTop };
+            // What comes after it in this column is not beside it, nor is its last line, whose leading may reach over the foot.
+            floated.Location = floated.Location with { Y = column.BandBottom + column.BandHeight + floated.ActualMarginTop };
             floated.ActualBottom = floated.Location.Y;
         }
 

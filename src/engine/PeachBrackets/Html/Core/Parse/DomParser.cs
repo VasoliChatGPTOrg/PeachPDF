@@ -4892,16 +4892,12 @@ namespace PeachBrackets.Html.Parse
             // text in the same inline flow. A box holding only floats is not wrapped: it already reaches the engine
             // (see CssBox's float disjunct). Nor is a scroll container whose height is bounded: the columns engine
             // skips words when it fills columns of a bounded height, so such a box keeps the inline flow it had.
-            // Nor does one holding a float inside a table cell: a float that spans the page, or is wider than a column,
-            // leaves the lines after it past the page foot or past the cell, and the words there are lost. That keeps the
-            // inline flow it had until the columns engine places them (see the accepted gap).
             // The columns of a vertical box are cut from its blocks too (CssBox.TryLayoutVerticalColumnsAsync), and state what each of them holds by those blocks.
             var wrapsInlineRunForColumns =
                 box.EstablishesMultiColumnContext
                 && box.Boxes.Count > 0
                 && DomUtils.ContainsInlinesOnly(box)
-                && box.Boxes.Any(b => !b.IsFloated && !b.IsAbsolutelyPositioned && JoinsTheInlineRun(b))
-                && !(box.Boxes.Any(b => b.IsFloated) && IsInsideTableCell(box));
+                && box.Boxes.Any(b => !b.IsFloated && !b.IsAbsolutelyPositioned && JoinsTheInlineRun(b));
 
             // A flex or grid container establishes no inline formatting context, so CSS 2.1 §9.2.1.1's
             // anonymous block box — a *block container* rule — must not be created inside one. Each child
@@ -5080,17 +5076,6 @@ namespace PeachBrackets.Html.Parse
         /// </remarks>
         private static bool JoinsTheInlineRun(CssBox box) =>
             (box.IsInline || box.IsFloated || JoinsAsOutOfFlow(box)) && !CssBox.IsOutsideMarker(box);
-
-
-        private static bool IsInsideTableCell(CssBox box)
-        {
-            for (var ancestor = box.ParentBox; ancestor is not null; ancestor = ancestor.ParentBox)
-            {
-                if (ancestor.IsTableCell) return true;
-            }
-
-            return false;
-        }
 
         /// <summary>
         /// Whether <paramref name="box"/> clips its content (<c>overflow</c> other than <c>visible</c>) and has a

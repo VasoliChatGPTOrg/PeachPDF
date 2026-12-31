@@ -1488,6 +1488,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// the boxes that carry on from the fragmentainer before, for a caller whose fragmentainers are on
         /// pages of their own; those of the one recorded before it in the slot if it states none.
         /// </param>
+        /// <param name="floats">the floats this fragmentainer shares with another one, which may be in a box that is not in it.</param>
         internal void RecordCapturedInstance(
             CssBox contextRoot,
             int slot,

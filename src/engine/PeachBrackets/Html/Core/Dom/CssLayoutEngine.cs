@@ -627,7 +627,7 @@ namespace PeachBrackets.Html.Dom
 
             // Resumed content starts at the new fragmentainer's own content edge, below any border and padding
             // a `box-decoration-break: clone` box re-opens with there (css-break-3 §6.2). `text-indent`
-            // applies to the first formatted line only (CSS Text §5), so it is not re-applied here.
+            // applies to the first formatted line only (CSS Text §5), so it is not re-applied where an earlier fragmentainer kept a line.
             //
             // Below the room a page float pinned to this fragmentainer's head (css-page-floats `float: top`)
             // has claimed, too. A block-level box is kept off that strip by ResolveBlockChildOffset's floor,
@@ -677,7 +677,7 @@ namespace PeachBrackets.Html.Dom
             {
                 Line = seedLine,
                 CurrentX = startX + (!isRtl
-                    ? GetLineTextIndent(blockBox, isFirstLine: resume is null, seedLine.FollowsForcedBreak)
+                    ? GetLineTextIndent(blockBox, isFirstLine: ReferenceEquals(blockBox.LineBoxes[0], seedLine), seedLine.FollowsForcedBreak)
                     : 0),
                 CurrentY = startY,
                 MaxRight = startX,
@@ -6435,6 +6435,7 @@ namespace PeachBrackets.Html.Dom
             var width = 0d;
             var lineWidth = coordinates.Line.ContentRight - coordinates.Line.ContentLeft;
             var floats = new List<CssBox>();
+            var aFloatGoesBelow = false;
 
             while (width <= lineWidth && !last.HasSpaceAfter && !last.IsLineBreak && last is CssRectWord)
             {
@@ -6459,8 +6460,12 @@ namespace PeachBrackets.Html.Dom
 
                 foreach (var floated in floats)
                 {
+                    if (aFloatGoesBelow) break;
+
                     var floatWidth = await GetBoxWidth(g, floated, coordinates.CurrentY) + floated.ActualBoxSizeIncludedWidth + floated.ActualMarginLeft + floated.ActualMarginRight;
-                    if (floatWidth > 0 && width + floatWidth <= room + DomUtils.FloatFitTolerance) width += floatWidth;
+                    // One without room goes below the line, and no later one stands higher than it (CSS 2.1 section 9.5.1, rule 5).
+                    if (width + floatWidth > room + DomUtils.FloatFitTolerance) aFloatGoesBelow = true;
+                    else width += Math.Max(0, floatWidth);
                 }
 
                 width += spacing + next.ActualMarginLeft + next.ActualBorderLeftWidth + next.ActualPaddingLeft;
@@ -6919,9 +6924,10 @@ namespace PeachBrackets.Html.Dom
             var shiftedLine = 0.0;
 
             if (!IsAtLineStart(coordinates) && floatIsBesideTheLine
-                && (FloatOverlapsLineWords(b, coordinates.Line, LineStartIndent(blockBox, b, coordinates.Line)) || FloatOverlapsMovableAtomics(b, coordinates.Line)))
+                && (LowerThanTheTopOfTheLine(b, coordinates) || FloatOverlapsLineWords(b, coordinates.Line, LineStartIndent(blockBox, b, coordinates.Line))
+                    || FloatOverlapsMovableAtomics(b, coordinates.Line)))
             {
-                if (ShiftLineBesideFloat(blockBox, b, coordinates) is { } shift)
+                if (!LowerThanTheTopOfTheLine(b, coordinates) && ShiftLineBesideFloat(g, blockBox, b, coordinates) is { } shift)
                 {
                     ShiftLine(coordinates, shift);
                     shiftedLine = shift;
@@ -7110,6 +7116,13 @@ namespace PeachBrackets.Html.Dom
             return found;
         }
 
+        /// <summary>
+        /// Whether an earlier float left no room for <paramref name="floated"/> at the top of the line it was placed on, so it stands beside a lower part of it. Such a
+        /// float goes below the line, which already has words (CSS 2.1 section 9.5.1 rule 6), and does not take room from the words that follow on it.
+        /// </summary>
+        private static bool LowerThanTheTopOfTheLine(CssBox floated, CssLineBoxCoordinates coordinates) =>
+            floated.Location.Y - floated.ActualMarginTop > (coordinates.Line.FlowTop ?? coordinates.CurrentY) + DomUtils.FloatFitTolerance;
+
         private static bool FloatOverlapsMovableAtomics(CssBox floated, CssLineBox line)
         {
             var left = floated.FlowLeftEdge - floated.ActualMarginLeft;
@@ -7142,7 +7155,7 @@ namespace PeachBrackets.Html.Dom
 
         // The horizontal move that clears the words on the line from a float placed at its top, or null when the
         // moved words would leave the line's space.
-        private static double? ShiftLineBesideFloat(CssBox blockBox, CssBox floated, CssLineBoxCoordinates coordinates)
+        private static double? ShiftLineBesideFloat(Canvas g, CssBox blockBox, CssBox floated, CssLineBoxCoordinates coordinates)
         {
             var line = coordinates.Line;
             var firstLeft = double.PositiveInfinity;
@@ -7166,8 +7179,11 @@ namespace PeachBrackets.Html.Dom
             if (floated.EffectiveFloatSide == Floating.Right)
             {
                 var move = floated.FlowLeftEdge - floated.ActualMarginLeft - LineStartIndent(blockBox, floated, line) - lastRight;
-                var leftFloat = LeftFloatAt(coordinates, blockBox);
+                var leftFloat = LeftFloatAtTheLineStart(g, blockBox, coordinates);
                 var leftLimit = leftFloat is null ? line.ContentLeft : leftFloat.FlowRightEdgeIn(blockBox) + leftFloat.ActualMarginRight;
+
+                // The line keeps its indent at the side it begins at.
+                if (blockBox.Direction.Value != DirectionMode.Rtl) leftLimit += GetLineTextIndent(blockBox, line.Equals(blockBox.LineBoxes[0]), line.FollowsForcedBreak);
 
                 return firstLeft + move >= leftLimit - LineFitTolerance ? move : null;
             }
@@ -7175,6 +7191,7 @@ namespace PeachBrackets.Html.Dom
             var shift = floated.FlowRightEdge + floated.ActualMarginRight + LineStartIndent(blockBox, floated, line) - firstLeft;
             var rightFloat = RightFloatAt(coordinates, blockBox);
             var rightLimit = rightFloat is null ? line.ContentRight : rightFloat.FlowLeftEdgeIn(blockBox) - rightFloat.ActualMarginLeft;
+            if (blockBox.Direction.Value == DirectionMode.Rtl) rightLimit -= GetLineTextIndent(blockBox, line.Equals(blockBox.LineBoxes[0]), line.FollowsForcedBreak);
 
             return lastRight + shift <= rightLimit + LineFitTolerance ? shift : null;
         }
@@ -7596,6 +7613,17 @@ namespace PeachBrackets.Html.Dom
         {
             var found = LeftFloatAtCore(coordinates, reference);
 
+            if (HoldsFloats(coordinates, reference))
+            {
+                var top = coordinates.CurrentY;
+                coordinates.CurrentY = FootOfTheLine(coordinates);
+                var atTheFoot = LeftFloatAtCore(coordinates, reference);
+                coordinates.CurrentY = top;
+
+                if (BeginsBesideTheLine(atTheFoot, coordinates)
+                    && (found is null || atTheFoot!.FlowRightEdgeIn(reference) + atTheFoot.ActualMarginRight > found.FlowRightEdgeIn(reference) + found.ActualMarginRight)) found = atTheFoot;
+            }
+
             // A float of another column does not narrow a line of this one (css-multicol-1 section 2: a float belongs to the column box it appears in):
             // a float in the next column of an earlier page, still ending below a line's top where a later page starts, found a line of the first column
             // by its Y alone, and the line was started at the float's far edge, past the container.
@@ -7613,6 +7641,20 @@ namespace PeachBrackets.Html.Dom
                 ? null
                 : found;
         }
+
+        private static bool HoldsFloats(CssLineBoxCoordinates coordinates, CssBox reference) =>
+            coordinates.InlineFloats is { Count: > 0 } || reference.HtmlContainer is { HasFloatedBoxes: true };
+
+        /// <summary>
+        /// Just above the foot of a line of the block's own <c>line-height</c> at the cursor. A line is shortened by every float beside any part of it (CSS 2.1 section 9.5), and one
+        /// may begin below its top: a picture under another one whose foot is between two lines.
+        /// </summary>
+        private static double FootOfTheLine(CssLineBoxCoordinates coordinates) =>
+            coordinates.CurrentY + Math.Max(0, coordinates.Line.OwnerBox.ActualLineHeight - DomUtils.FloatFitTolerance);
+
+        /// <summary>Whether <paramref name="floated"/> begins below the top of the line in progress and is not one that was put below that line.</summary>
+        private static bool BeginsBesideTheLine(CssBox? floated, CssLineBoxCoordinates coordinates) =>
+            floated is not null && floated.FlowOuterTopEdge > coordinates.CurrentY && coordinates.FloatsDeferredBelowTheLine?.Contains(floated) != true;
 
         private static CssBox? LeftFloatAtCore(CssLineBoxCoordinates coordinates, CssBox reference)
         {
@@ -7670,6 +7712,20 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="DomUtils.GetLastRightIntersectingFloatBox"/>'s own lookahead convention).
         /// </summary>
         private static CssBox? RightFloatAt(CssLineBoxCoordinates coordinates, CssBox reference)
+        {
+            var found = RightFloatAtCore(coordinates, reference);
+            if (!HoldsFloats(coordinates, reference)) return found;
+
+            var top = coordinates.CurrentY;
+            coordinates.CurrentY = FootOfTheLine(coordinates);
+            var atTheFoot = RightFloatAtCore(coordinates, reference);
+            coordinates.CurrentY = top;
+
+            return BeginsBesideTheLine(atTheFoot, coordinates)
+                   && (found is null || atTheFoot!.FlowLeftEdgeIn(reference) - atTheFoot.ActualMarginLeft < found.FlowLeftEdgeIn(reference) - found.ActualMarginLeft) ? atTheFoot : found;
+        }
+
+        private static CssBox? RightFloatAtCore(CssLineBoxCoordinates coordinates, CssBox reference)
         {
             var ancestorFloat = NotPastTheLine(DomUtils.GetLastRightIntersectingFloatBox(reference, coordinates));
             var inlineFloat = NotPastTheLine(GetIntersectingInlineFloat(coordinates, Floating.Right));

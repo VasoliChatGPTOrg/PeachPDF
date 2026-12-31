@@ -130,7 +130,6 @@ namespace PeachBrackets.Html.Dom
         internal List<CssBox>? FloatsKeptAtTheStop;
         internal bool HasClearance;
         internal BreakToken? PendingBreakToken;
-        internal bool _widowsRewindTaken;
         internal double? RequestedBreakBeforeTop;
         internal int RequestedBreakBeforeSlot;
         internal bool RequestedBreakEscapesNestedFragmentainer;

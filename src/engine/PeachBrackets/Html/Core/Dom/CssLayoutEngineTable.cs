@@ -969,7 +969,7 @@ namespace PeachBrackets.Html.Dom
 
             //Actually layout cells!
             await LayoutCells(g);
-            if (_tableBox.StartsAgain) return;
+            if (_tableBox.StartsAgain || _tableBox.RequestedBreakBeforeTop is not null) return;
 
             // Issue #735's actual fix: every collapse participant's own border paint is suppressed here,
             // and CollapsedBorderSegments - built from this pass's real row/cell geometry, after it is
@@ -5119,6 +5119,15 @@ namespace PeachBrackets.Html.Dom
                 return startY;
             }
 
+            // The next pass lays out a heading above it again, which may have stood beside a float here.
+            if (_enclosingGrid is null && _tableBox.IsLaidOutAgainWithTheRunAboveIt
+                && EarlyBreak.TravellingRun(_tableBox, tableTop, pages.PageTopOf(slot), height, pages.PageBandHeightOf(slot) - RepeatedFooterHeight).Run.Count > 0)
+            {
+                PutHeaderFooterBackInTree();
+                _tableBox.RequestBreakBefore(pages.PageTopOf(slot + 1));
+                return startY;
+            }
+
             var offset = PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot,
                 pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
 
@@ -5148,7 +5157,7 @@ namespace PeachBrackets.Html.Dom
             HtmlContainerInt? container, double pageHeight)
         {
             startY = MoveTheTableOffAFootWithoutRoomForItsFirstRow(container, cursor, startY, pageHeight);
-            if (_tableBox.StartsAgain) return;
+            if (_tableBox.StartsAgain || _tableBox.RequestedBreakBeforeTop is not null) return;
 
             // Create the header proxy that references the already-laid-out header, now that its
             // final (possibly page-break-adjusted) position is settled. CreateHeaderProxy's

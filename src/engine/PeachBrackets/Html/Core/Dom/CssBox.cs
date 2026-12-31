@@ -3503,12 +3503,11 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// One <c>widows</c> rewind per box per layout — not per pass. The rewound pass reaches this
-        /// epilogue again, and asking a second time either finds the constraint satisfied or finds it
-        /// unsatisfiable at a different line count; either way, re-deciding is how a box walks backwards
-        /// through the document.
+        /// How many lines the last <c>widows</c> rewind of this layout left before the break, or null where there was none. The rewound pass reaches this
+        /// epilogue again, and it may have made fewer lines of the ones it was given: they stood beside a float, and have the whole width of the next page.
+        /// It may ask again, but only for fewer lines than before, or a box would walk backwards through the document.
         /// </summary>
-        private bool _widowsRewindTaken;
+        private int? _linesLeftForWidows;
 
         /// <summary>
         /// Tries to satisfy <see href="https://www.w3.org/TR/css-break-3/#widows-orphans">§5.4</see>'s
@@ -3536,8 +3535,7 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private bool TryKeepFewerLinesForWidows(int linesBefore, int widows, int orphans)
         {
-            if (_widowsRewindTaken || !OrphansAndWidowsMayMoveABreak
-                || HtmlContainer is not { IsFragmenting: true })
+            if (!OrphansAndWidowsMayMoveABreak || HtmlContainer is not { IsFragmenting: true })
             {
                 return false;
             }
@@ -3545,7 +3543,7 @@ namespace PeachBrackets.Html.Dom
             // What the fragment before the break may keep so the one after it reaches `widows`.
             var budget = LineBoxes.Count - widows;
 
-            if (budget < 1 || budget >= linesBefore) return false;
+            if (budget < 1 || budget >= linesBefore || budget >= _linesLeftForWidows) return false;
 
             var slotBefore = HtmlContainer.PageIndexOf(LineBoxes[linesBefore - 1].LineTop);
             var completedEarlier = 0;
@@ -3563,7 +3561,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!HtmlContainer.RequestWidowsRewind(this, budget, onlyWhereItStopped: PositionAssignedByEngine)) return false;
 
-            _widowsRewindTaken = true;
+            _linesLeftForWidows = budget;
             return true;
         }
 
@@ -3573,11 +3571,11 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal void LeaveLinesForThisPage(int lines)
         {
-            if (_widowsRewindTaken || !OrphansAndWidowsMayMoveABreak || Boxes.Exists(DomUtils.IsAtomicInline)
+            if (lines >= _linesLeftForWidows || !OrphansAndWidowsMayMoveABreak || Boxes.Exists(DomUtils.IsAtomicInline)
                 || HtmlContainer is not { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, SlotIndex: > 0 and var slot } }
                 || !HtmlContainer.MeasureIsSharedBetween(slot - 1, slot)) return;
 
-            _widowsRewindTaken = HtmlContainer.RequestWidowsRewind(this, lines, onlyWhereItStopped: true);
+            if (HtmlContainer.RequestWidowsRewind(this, lines, onlyWhereItStopped: true)) _linesLeftForWidows = lines;
         }
 
         /// <summary>
@@ -4317,7 +4315,11 @@ namespace PeachBrackets.Html.Dom
                             slot = next.ResumeSlotIndex;
                         }
 
-                        if (child.IsFloated) floatContainer.RecordFloatOverPages(child);
+                        if (child.IsFloated)
+                        {
+                            child.EndFloatAtThePageFootWhereOnlyMarginsGoOver();
+                            floatContainer.RecordFloatOverPages(child);
+                        }
                     }
                     finally
                     {
@@ -4865,7 +4867,7 @@ namespace PeachBrackets.Html.Dom
         {
             _orphansBreakTaken = false;
             _avoidRelaxed = false;
-            _widowsRewindTaken = false;
+            _linesLeftForWidows = null;
 
             foreach (var child in Boxes)
                 child.RearmBreakDecisions();
@@ -4892,7 +4894,7 @@ namespace PeachBrackets.Html.Dom
                 _escapedForcedBreakBlankSlot = null;
                 _orphansBreakTaken = false;
                 _avoidRelaxed = false;
-                _widowsRewindTaken = false;
+                _linesLeftForWidows = null;
 
                 // A box can end one layout generation sitting in "reset, not yet re-entered" state (e.g.
                 // the last child a container's own RollBackTo touched, never revisited before the
@@ -4948,7 +4950,7 @@ namespace PeachBrackets.Html.Dom
         /// is leaving, and resumes at <paramref name="top"/> in the next one
         /// (<see href="https://www.w3.org/TR/css-break-3/#break-between">css-break-3 §4.4</see>).
         /// </summary>
-        private void RequestBreakBefore(double top, bool escapesNestedFragmentainer = false)
+        internal void RequestBreakBefore(double top, bool escapesNestedFragmentainer = false)
         {
             RequestedBreakBeforeTop = top;
             RequestedBreakBeforeSlot = HtmlContainer!.SlotStartingAt(top);
@@ -6434,7 +6436,7 @@ namespace PeachBrackets.Html.Dom
                         // asked, and this is where the ask becomes a link in the chain. The slot travels up
                         // unchanged: every link in a chain resumes in the same fragmentainer.
                         // A heading above it goes along; elsewhere than in such a row it was moved when the child asked.
-                        var head = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } row
+                        var head = childBox.IsLaidOutAgainWithTheRunAboveIt && HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false } row
                                    && !childBox._escapedForcedBreakPending
                                    && RunHeadAfter(childBox, start, FragmentationContext.Page) is { } above && Boxes[above].Location.Y > row.BandTop
                             ? above
@@ -7306,6 +7308,14 @@ namespace PeachBrackets.Html.Dom
 
             return null;
         }
+
+        /// <summary>
+        /// Whether the boxes that <c>avoid</c> keeps with this one are laid out again on the next page when it goes there, by the pass that fills that page, and not moved:
+        /// in a row of a table that repeats its header or footer, and in a document with floats.
+        /// </summary>
+        internal bool IsLaidOutAgainWithTheRunAboveIt =>
+            HtmlContainer is { CurrentFragmentainer: { HeaderRoomOnTheNextPage: not null } }
+                or { HasFloatedBoxes: true, IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } };
 
         /// <summary>
         /// The index of the earliest member of the keep-with-next run chained to <paramref name="childBox"/> that
@@ -8325,8 +8335,9 @@ namespace PeachBrackets.Html.Dom
                                 // (mirrors CssBox.TryKeepFewerLinesForWidows's identical §5.4 decline).
                                 // In a row of a table that repeats its header the run is laid out again on the next page, under
                                 // the header: this child states the break, and the loop that placed the run puts it before the run.
+                                // So it is where there are floats, for the lines of the run may stand beside one that stays on this page.
                                 if (extraAbove > 0 && runStartsOnSamePage
-                                    && child.HtmlContainer.CurrentFragmentainer?.HeaderRoomOnTheNextPage is null
+                                    && !child.IsLaidOutAgainWithTheRunAboveIt
                                     && extraAbove <= boundary.AtNextSlot().NextBandHeight
                                     && child.HtmlContainer.MeasureIsSharedBetween(
                                         boundary.Fragmentainer.SlotIndex, boundary.Fragmentainer.SlotIndex + 1))

@@ -137,6 +137,21 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Contains(words, word => word.Value.Y >= 80);
         }
 
+        /// <summary>
+        /// A multi-column container in a table cell is divided into columns when it holds a float, too (#1884). Its text and the float ran across the whole cell as one column.
+        /// </summary>
+        [Fact]
+        public async Task ColumnsWithAFloatInATableCell_AreFilledAsOutsideOne()
+        {
+            var body = $"<p>{Lines("s", 4)}</p>{Float(7)}{Lines("t", 10)}";
+            var (_, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
+                "<style>body { margin: 0; font: 10pt/20pt serif } p { margin: 0 } table { border-spacing: 0; width: 100% } td { padding: 0 }</style>"
+                + $"<table><tr><td><div style='columns: 2; column-gap: 20pt; column-fill: auto'>{Lines("s", 4)}<br>{Float(7)}{Lines("t", 10)}</div></td></tr></table>"),
+                pageWidth: 300, pageHeight: 200, margin: 20);
+
+            Assert.Equal(await ColumnsAsync(body), ColumnsOf(container));
+        }
+
         private static string Lines(string name, int count) => string.Join("<br>", Enumerable.Range(1, count).Select(line => name + line));
 
         private static string Float(int lines, string side = "left", string name = "f", int width = 40) => $"<div style='float: {side}; width: {width}pt'>{Lines(name, lines)}</div>";
@@ -145,11 +160,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             "<style>body { margin: 0; font: 10pt/20pt serif } p, blockquote { margin: 0 }</style>"
             + $"<div style='columns: 2; column-gap: 20pt; column-fill: {fill}'>{body}</div>"), pageWidth: 300, pageHeight: 200, margin: 20)).Container;
 
-        private static async Task<List<string>> ColumnsAsync(string body, string fill = "auto")
+        private static async Task<List<string>> ColumnsAsync(string body, string fill = "auto") => ColumnsOf(await LayAsync(body, fill));
+
+        private static List<string> ColumnsOf(PeachBrackets.Html.HtmlContainerInt container)
         {
             var columns = new List<string>();
 
-            foreach (var page in (await LayAsync(body, fill)).FragmentTree!.Fragmentainers)
+            foreach (var page in container.FragmentTree!.Fragmentainers)
             {
                 columns.AddRange(All(page.Root).SelectMany(fragment => fragment.Words).Where(word => word.Word.Text?.Trim() is { Length: > 0 })
                     .GroupBy(word => word.Rect.X < 150).OrderByDescending(column => column.Key)

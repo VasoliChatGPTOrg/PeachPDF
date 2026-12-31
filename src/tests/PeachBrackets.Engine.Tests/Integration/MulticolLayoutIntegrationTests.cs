@@ -2297,13 +2297,13 @@ namespace PeachBrackets.Engine.Tests.Integration
             }
         }
 
-        // A multi-column container that holds a float inside a table cell keeps the inline flow it had: wrapped, a float
-        // that spans the page leaves the lines after it past the page foot or the cell, and those words are lost.
-        // Without a float the same container is wrapped like any other.
+        // A multi-column container inside a table cell is divided into columns with a float in it as well as without one (css-multicol-1 section 3). With one it kept
+        // a single inline flow, because the lines after a float that spans the page or is wider than a column were lost (#1884). They are placed since a float
+        // goes on from column to column and a line without room beside it goes below it, so this no longer asks for the single flow.
         [Theory]
-        [InlineData("<div style='float:left;width:361px;height:1027px'>F</div>", false)]
-        [InlineData("", true)]
-        public async Task MulticolContainerInATableCell_IsWrappedForColumnsOnlyWithoutAFloat(string floatHtml, bool wrapped)
+        [InlineData("<div style='float:left;width:361px;height:1027px'>F</div>")]
+        [InlineData("")]
+        public async Task MulticolContainerInATableCell_IsWrappedForColumns(string floatHtml)
         {
             var words = string.Join(" ", Enumerable.Range(1, 40).Select(i => $"w{i:D5}"));
             var html = Wrap("<table style='width:600px'><tr><td style='width:50%'>x</td><td>" +
@@ -2311,7 +2311,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var (root, _) = await BuildAndLayout(html, pageHeight: 800);
 
             var mc = FindById(root, "mc")!;
-            Assert.Equal(wrapped, mc.Boxes.Any(b => b.IsInlineRunWrapper));
+            Assert.Contains(mc.Boxes, b => b.IsInlineRunWrapper);
             Assert.Equal(41, LayoutHarness.Descendants(mc).SelectMany(b => b.Words)
                 .Count(w => w.Text is { } t && t.StartsWith('w')));
         }
