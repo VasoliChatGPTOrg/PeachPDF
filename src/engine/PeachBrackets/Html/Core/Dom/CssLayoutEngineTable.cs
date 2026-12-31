@@ -3090,9 +3090,15 @@ namespace PeachBrackets.Html.Dom
 
             if (totalNatural > 0)
             {
+                // The rows that state a height keep it while another one is there to take the surplus.
+                var fixedRows = targetRows.ConvertAll(row => !_isVertical && StatesItsHeight(row));
+                var open = naturalHeights.Where((_, i) => !fixedRows[i]).Sum();
+                if (open <= 0) open = totalNatural;
+
                 for (var i = 0; i < targetRows.Count; i++)
                 {
-                    computed[targetRows[i]] = naturalHeights[i] + surplus * (naturalHeights[i] / totalNatural);
+                    var takes = !fixedRows[i] || open == totalNatural;
+                    computed[targetRows[i]] = naturalHeights[i] + (takes ? surplus * (naturalHeights[i] / open) : 0);
                 }
             }
             else
@@ -4744,8 +4750,9 @@ namespace PeachBrackets.Html.Dom
                             g, rowIndex, headerSpanningCellsEndingOnRow,
                             _isVertical ? row.ActualRight : row.ActualBottom, _isVertical);
 
-                        rowIndex++;
                         headerRows.Add(row);
+                        if (headerSpanningCellsEndingOnRow.TryGetValue(rowIndex, out var spansEndingHere)) ShareTheHeightOfSpanningCells(headerRows, 0, rowIndex, spansEndingHere);
+                        rowIndex++;
                     }
 
                     cursor.MaxRight = headerCursor.MaxRight;
@@ -4814,6 +4821,7 @@ namespace PeachBrackets.Html.Dom
                             _isVertical ? row.ActualRight : row.ActualBottom, _isVertical);
 
                         footerRows.Add(row);
+                        if (footerSpanningCellsEndingOnRow.TryGetValue(footerLocalRowIndex, out var spansEndingHere)) ShareTheHeightOfSpanningCells(footerRows, 0, footerLocalRowIndex, spansEndingHere);
                     }
 
                     cursor.MaxRight = footerCursor.MaxRight;
@@ -5437,6 +5445,17 @@ namespace PeachBrackets.Html.Dom
 
                 row.Location = RowOriginFromCells(row);
                 AssignRowActualBounds(row, cursor.MaxBottom, slicedRowBottom);
+
+                if (slicedRowBottom is null && !cursor.Stopped && cursor.RowSpannedBoxes.TryGetValue(i, out var spansEndingHere))
+                {
+                    var from = _carried is { UnfinishedCells.Count: > 0 } ? ResumeRowIndex + 1 : ResumeRowIndex;
+                    while (from < i && rowSlots[from] != slot) from++;
+
+                    if (ShareTheHeightOfSpanningCells(_bodyRows, from, i, spansEndingHere) is var (first, shifts))
+                    {
+                        for (var moved = first + 1; moved <= i; moved++) rowTops[moved] += shifts[moved - first - 1];
+                    }
+                }
 
                 // A cell of this row ran out of fragmentainer before it ran out of content, so the rows
                 // after it belong to the fragmentainer this table resumes in - laying them out here would
@@ -7985,6 +8004,7 @@ namespace PeachBrackets.Html.Dom
 
             var currentX = startX;
             var rowMaxBottom = cursor.MaxBottom;
+            var ownBottom = currentY;
             var rowMaxRight = cursor.MaxRight;
 
             // The next grid column this row's own Boxes list is expected to reach, absent any gap - see
@@ -8236,9 +8256,12 @@ namespace PeachBrackets.Html.Dom
                             // vertical table, since rows run along physical X) - ActualRight, not
                             // ActualBottom, is that extent there.
                             rowMaxBottom = Math.Max(rowMaxBottom, _isVertical ? cell.ActualRight : cell.ActualBottom);
+                            ownBottom = Math.Max(ownBottom, cell.ActualBottom);
                             break;
                         case > 1:
                             {
+                                _heightsOfSpanningCells[cell] = cell.ActualBottom - cell.Location.Y;
+
                                 // Same mapping InsertEmptyBoxes' placeholders use (GetEffectiveEndRowIndex),
                                 // so a span crossing a collapsed row closes on the same row here as the
                                 // CssSpacingBox that stands in for it there (issue #665).
@@ -8280,6 +8303,7 @@ namespace PeachBrackets.Html.Dom
             if (rowHeightFloor > 0)
             {
                 rowMaxBottom = Math.Max(rowMaxBottom, currentY + rowHeightFloor);
+                ownBottom = Math.Max(ownBottom, currentY + rowHeightFloor);
             }
 
             // Row baselines (CSS 2.1 §17.5.3 / css-tables-3 §7.8): a `vertical-align: baseline` cell
@@ -8336,9 +8360,12 @@ namespace PeachBrackets.Html.Dom
                     {
                         var shift = maxAscent - ascent;
                         if (shift > 0d) rowMaxBottom = Math.Max(rowMaxBottom, cell.ActualBottom + shift);
+                        ownBottom = Math.Max(ownBottom, cell.ActualBottom + Math.Max(shift, 0));
                     }
                 }
             }
+
+            _ownBottomOfTheRow = ownBottom;
 
             // Vertical alignment
             IEnumerable<CssBox> boxesToVerticallyAlign = row.Boxes;
