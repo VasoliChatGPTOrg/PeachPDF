@@ -4416,7 +4416,7 @@ namespace PeachBrackets.Html.Dom
             // own box is separately made monolithic (MonolithicContent) so the *whole* table still moves
             // to a later page as a unit if it doesn't fit; real per-cell pagination of a vertical table's
             // content is tracked as a follow-up (#762).
-            var pageHeight = _isVertical ? double.MaxValue : container?.PageSize.Height ?? double.MaxValue;
+            var pageHeight = _isVertical || container is not { HasRealPageGrid: true } ? double.MaxValue : container.PageSize.Height;
 
             // Which fragmentainer the table begins in is a question about the table's own top edge, not
             // about startY: startY is a row cursor, and VerticalSpacingAt(0) is negative (half the
@@ -9665,7 +9665,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private double CalculateFooterPositionAtPageBottom(HtmlContainerInt container, double currentY, int currentPageNumber)
         {
-            if (container.PageSize.Height >= double.MaxValue - 1)
+            if (!container.HasRealPageGrid)
                 return currentY;
 
             // PageBottomOf is already the margin-free content band's bottom (the band height
@@ -9711,7 +9711,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private double CalculatePageBreakOffset(HtmlContainerInt container, double currentY, int currentPageNumber)
         {
-            if (container.PageSize.Height >= double.MaxValue - 1)
+            if (!container.HasRealPageGrid)
                 return 0;
 
             return Grid(container).PageTopOf(currentPageNumber + 1) - currentY;

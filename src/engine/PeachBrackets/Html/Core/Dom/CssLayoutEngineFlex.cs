@@ -515,6 +515,8 @@ namespace PeachBrackets.Html.Dom
                 _flexBox.ActualBottom = initialBottom;
             }
 
+            if (_flexBox.GoesToTheNextPageWithItsItems([.. lines.SelectMany(line => line.Items.Select(item => item.Box))])) return;
+
             // Phase 9c: fragment each item's own content for real, now that every item sits at the
             // position it will finally hold. A main-axis-physical-X container's lines are parallel flows
             // (their items share one physical-Y band, exactly like a table row's cells - the page always
@@ -1979,15 +1981,23 @@ namespace PeachBrackets.Html.Dom
                     : [];
                 var unfinished = new List<UnfinishedFlexItem>();
 
+                var filling = container.CurrentFragmentainer!;
+                var from = isResumedLine ? filling.SlotIndex : LineRelocation.StepToTheLine(container, lines[lineIndex]);
+                var reached = from;
+
                 foreach (var (box, itemResume) in pending)
                 {
+                    filling.StepBackTo(from);
                     await ItemContentCommit.CommitLayout(g, box, itemResume);
 
+                    reached = Math.Max(reached, filling.SlotIndex);
                     if (box.PendingBreakToken is { } token)
                         unfinished.Add(new UnfinishedFlexItem(box, token));
                     else
                         finished.Add(box);
                 }
+
+                filling.StepOverTo(reached);
 
                 var lineRefit = isResumedLine && refitLine;
 
@@ -2012,7 +2022,7 @@ namespace PeachBrackets.Html.Dom
                 }
                 else if (lineRefit && bottoms is not null)
                     GrowRefitLine(lines, lineIndex, bottoms);
-                else if (isResumedLine)
+                else if (isResumedLine || lines[lineIndex].Any(ItemContentCommit.GrewOverAPage))
                     GrowCutLine(lines, lineIndex, bottoms ??= [.. lines.Select(boxes => boxes.Max(box => box.ActualBottom))]);
             }
 
@@ -2700,7 +2710,7 @@ namespace PeachBrackets.Html.Dom
                     {
                         if (seed is not null) inColumns.End(itemIndex, [], static _ => false);
                     }
-                    else if (itemResume is not null) GrowCutItem(lines, lineIndex, itemIndex);
+                    else if (itemResume is not null || ItemContentCommit.GrewOverAPage(box)) GrowCutItem(lines, lineIndex, itemIndex);
                 }
 
                 if (stillUnfinished is null && seed is not null && inColumns?.Bottom() is { } bottom) _flexBox.ActualBottom = Math.Max(_flexBox.ActualBottom, bottom);
@@ -3078,7 +3088,7 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="HtmlContainerInt.SuppressWordPageBreaks"/> for why a page-break decision made
         /// against this provisional position must never be allowed to stick.
         /// </summary>
-        private static async ValueTask PerformLayoutBlockified(Canvas g, CssBox box)
+        private async ValueTask PerformLayoutBlockified(Canvas g, CssBox box)
         {
             CssProperty<DisplayMode>? savedDisplay = null;
             if (box.IsInline)
@@ -3096,6 +3106,8 @@ namespace PeachBrackets.Html.Dom
             // from, so this scope suppresses breaking as well as the legacy word relocation above. The two
             // used to be one flag, which meant breaking could never be enabled for a placed item without
             // also re-enabling the relocation - see FragmentainerContext.IsFragmenting.
+            var measuresWithoutPages = container?.MeasuresWithoutPages ?? false;
+            if (container is { HasRealPageGrid: true, IsFragmenting: true } && _flexBox.DerivedStyle.ActualDisplay != Keywords.InlineFlex) container.MeasuresWithoutPages = true;
             var fragmentainer = container?.DetachFragmentainer();
 
             try
@@ -3107,7 +3119,10 @@ namespace PeachBrackets.Html.Dom
                 container?.RestoreFragmentainer(fragmentainer);
 
                 if (container is not null)
+                {
                     container.SuppressWordPageBreaks = previousSuppress;
+                    container.MeasuresWithoutPages = measuresWithoutPages;
+                }
             }
 
             if (savedDisplay is not null)

@@ -5074,6 +5074,12 @@ namespace PeachBrackets.Html.Dom
         internal bool ShrunkByFlexBelowContent { get => _rare is not null && _rare.ShrunkByFlexBelowContent; set { if (_rare is null) { if (!value) return; _rare = new BoxRareState(); } _rare.ShrunkByFlexBelowContent = value; } }
 
         /// <summary>
+        /// Whether this item of a flex or grid container was already lower than its content when the container placed it, before a page boundary could make the
+        /// content longer: a container with a <c>max-height</c> holds its line to it. Null until the item is laid out in its place.
+        /// </summary>
+        internal bool? MeasuredLowerThanItsContent { get => _rare?.MeasuredLowerThanItsContent; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.MeasuredLowerThanItsContent = value; } }
+
+        /// <summary>
         /// What <see cref="StyleCarrier.Width"/>/<see cref="StyleCarrier.Height"/> held before
         /// <see cref="Fragmentation.ItemContentCommit.CommitLayout"/> first pinned them, saved so a later
         /// layout generation can measure this item against what the author wrote rather than against the
@@ -5802,12 +5808,15 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Where the content <paramref name="box"/> begins with, and may not be left without, ends: its first <c>orphans</c> lines, what is kept whole, and what a
-        /// <c>break-after: avoid</c> keeps with either. Null where that is not known before the content is laid out for real (a table, a container with items of its own).
+        /// <c>break-after: avoid</c> keeps with either. A table begins with its first row, which its caption and its header stay with. Null where that is not known before
+        /// the content is laid out for real (a container with items of its own).
         /// </summary>
         internal static double? BottomOfTheFirstContent(CssBox box)
         {
             if (BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page) || MonolithicContent.IsMonolithicForFragmentation(box))
                 return box.ActualBottom;
+
+            if (box.DerivedStyle.ActualDisplay is Keywords.Table && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstRow(box);
 
             if (box.WritingMode.Value.IsVertical() || box.EstablishesMultiColumnContext
                 || box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot or Keywords.TableCell or Keywords.Inline or Keywords.InlineBlock)) return null;
@@ -5835,6 +5844,33 @@ namespace PeachBrackets.Html.Dom
                 kept = BottomOfTheFirstContent(child) ?? kept;
 
                 if (!BreakValues.AvoidsBreak(child.BreakAfter.Value, FragmentationContext.Page)) return kept;
+            }
+
+            return kept;
+        }
+
+        /// <summary>
+        /// Where what <paramref name="table"/> begins with ends: its caption, or without one the first content of its first body row (all of it where the row is not to be broken), which
+        /// its header does not stay without. Below a caption that fits the table goes on alone, with the caption, and what stands beside it keeps its place.
+        /// </summary>
+        private static double? BottomOfTheFirstRow(CssBox table)
+        {
+            if (table.Boxes.Find(child => child.DerivedStyle.ActualDisplay is Keywords.TableCaption && child.CaptionSide.Value != CaptionSideMode.Bottom) is { } caption) return caption.ActualBottom;
+
+            var first = table.Boxes.Find(child => child.DerivedStyle.ActualDisplay is Keywords.TableRowGroup or Keywords.TableRow);
+            var row = first?.DerivedStyle.ActualDisplay is Keywords.TableRowGroup ? first.Boxes.Find(child => child.DerivedStyle.ActualDisplay is Keywords.TableRow) : first;
+            if (row is null) return null;
+
+            var staysWhole = BreakValues.AvoidsBreak(row.BreakInside.Value, FragmentationContext.Page)
+                             || row.Boxes.Exists(cell => BreakValues.AvoidsBreak(cell.BreakInside.Value, FragmentationContext.Page));
+
+            double? kept = null;
+            foreach (var cell in row.Boxes)
+            {
+                if (cell.DerivedStyle.ActualDisplay is not Keywords.TableCell) continue;
+
+                var bottom = staysWhole ? cell.ActualBottom : BottomOfTheFirstContent(cell);
+                if (bottom > (kept ?? double.MinValue)) kept = bottom;
             }
 
             return kept;
@@ -8142,7 +8178,12 @@ namespace PeachBrackets.Html.Dom
                         // places it there. Re-deriving the decision instead would reach the same
                         // "does not fit" conclusion and break again, forever.
                         child._resumeTopOverride = null;
-                        top = resumedTop;
+
+                        // The box it begins stands at the head of this page itself: the break was before that box, and the margin in it is not beside the break.
+                        if (prevSibling is not null || !BeginsThePageBeingFilled(this, baseTop) || Math.Abs(resumedTop - baseTop) > HtmlContainerInt.PageBoundaryEpsilon)
+                        {
+                            top = resumedTop;
+                        }
 
                         // An escaping forced break is placed *here*, one pass after the arm below decided
                         // it, and that arm is not re-entered - so the two things it settles beyond the
@@ -10446,6 +10487,26 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether no line may end between two words because the innermost box that holds both does not wrap (css-text-3 section 5): the text of a <c>pre</c> or a
+        /// <c>nowrap</c> block is as wide at its narrowest as its longest line, whatever holds the block.
+        /// </summary>
+        private static bool AreInOneNoWrapRun(CssRect previous, CssRect word)
+        {
+            if (previous.OwnerBox.WhiteSpacePermitsWrapping || word.OwnerBox.WhiteSpacePermitsWrapping) return false;
+            if (ReferenceEquals(previous.OwnerBox, word.OwnerBox)) return true;
+
+            for (var holder = word.OwnerBox; holder is not null; holder = holder.ParentBox)
+            {
+                for (var other = previous.OwnerBox; other is not null; other = other.ParentBox)
+                {
+                    if (ReferenceEquals(holder, other)) return !holder.WhiteSpacePermitsWrapping;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// The table cell width calculation quirk (Quirks Mode Standard 3.8): in quirks mode, finding the min-content width of the content of a table
         /// cell whose <c>width</c> is <c>auto</c>, an inline-level <c>img</c> has no soft wrap opportunity before or after it - so the least width of
         /// a cell of images set side by side is all of them, as it is in a browser.
@@ -11349,12 +11410,18 @@ namespace PeachBrackets.Html.Dom
                             previousWord, word,
                             precedingRegionalIndicatorCount: trailingRegionalIndicatorCount,
                             precedingGraphemeContext: trailingGraphemeContext)
-                            && !HasNoWrapOpportunityAroundQuirkyImage(previousWord, word)))
+                            && !HasNoWrapOpportunityAroundQuirkyImage(previousWord, word)
+                            && !AreInOneNoWrapRun(previousWord!, word)))
                     {
                         // The run ends here, so the space separator that ends it hangs (css-text-3 section 4.1.3) and is not counted.
                         UpdateMinWidth(ref min, ref minDecoration,
                             unbreakableRunWidth - (previousWord is null ? 0d : CssLayoutEngine.MeasureLineEndOverhang(g, previousWord)), paddingSum);
                         unbreakableRunWidth = 0;
+                    }
+                    else if (previousWord is not null)
+                    {
+                        // The space between two words that stay on one line is part of the run.
+                        unbreakableRunWidth += previousWord.FullWidth - previousWord.Width + (word.HasSpaceBefore ? word.OwnerBox.ActualWordSpacing : 0);
                     }
 
                     unbreakableRunWidth += wordMinWidth;
@@ -12605,7 +12672,7 @@ namespace PeachBrackets.Html.Dom
             // child's visual offset must not grow this box's own content-driven height (CSS 2.1 §9.4.3) -
             // Acid2's ".smile div { position: relative; bottom: -1em }" otherwise inflates ".smile" by
             // 1em and pushes ".chin" that much too far down.
-            var containedChildMargin = 0d;
+            var childBottom = lastNonFloatingBox.StaticBottom;
 
             if (!CollapsesBlockEndMarginWithLastChild())
             {
@@ -12613,13 +12680,25 @@ namespace PeachBrackets.Html.Dom
                 // this box's height: the declared height IS the height, and content - the margin
                 // included - overflows it rather than growing it. Not for a table cell, whose height is
                 // only a minimum (CSS 2.1 §17.5.3): it grows to hold its content, margins included.
-                containedChildMargin = HasAutoBlockEndHeight() || DerivedStyle.ActualDisplay == Keywords.TableCell
-                    ? lastNonFloatingBox.GetEffectiveBottomMargin()
-                    : 0;
+                if (HasAutoBlockEndHeight() || DerivedStyle.ActualDisplay == Keywords.TableCell)
+                    childBottom = lastNonFloatingBox.BottomWithItsMargin();
             }
 
-            return Math.Max(ActualBottom,
-                lastNonFloatingBox.StaticBottom + containedChildMargin + ActualPaddingBottom + ActualBorderBottomWidth);
+            return Math.Max(ActualBottom, childBottom + ActualPaddingBottom + ActualBorderBottomWidth);
+        }
+
+        /// <summary>
+        /// Where this box ends with its bottom margin, for the box around it that holds the margin. What of the margin reaches over the foot of the page is
+        /// left out (<see href="https://www.w3.org/TR/css-break-3/#break-margins">css-break-3 5.2</see>), so what comes next begins at the top of the next page.
+        /// </summary>
+        internal double BottomWithItsMargin()
+        {
+            var bottom = StaticBottom;
+            var margin = GetEffectiveBottomMargin();
+            if (margin <= 0 || HtmlContainer is not { HasRealPageGrid: true } container) return bottom + margin;
+
+            var foot = container.PageBottomOf(container.SlotEndingAt(bottom));
+            return Math.Min(bottom + margin, Math.Max(bottom, foot));
         }
 
         /// <summary>
@@ -12848,6 +12927,14 @@ namespace PeachBrackets.Html.Dom
                 && PlacesItselfAsBlockBox && HtmlContainer is { IsFragmenting: true })
             {
                 _avoidRelaxed = true;
+
+                // Completed pages after the one it began on, it is laid out from the pass that placed it: this pass fills a page far below its new top.
+                if (_layoutWasResumed && HtmlContainer.RequestPassRewind(this, decision.Top))
+                {
+                    _earlyBreakTaken = true;
+                    return true;
+                }
+
                 _earlyBreakRetryTop = decision.Top;
                 _earlyBreakTaken = true;
                 return true;

@@ -73,6 +73,8 @@ namespace PeachBrackets.Html.Fragmentation
         {
             if (resume is null)
             {
+                box.MeasuredLowerThanItsContent ??= ContentBottomOf(box) > box.ActualBottom + 0.5;
+
                 // box.Width/Height must hold whatever CssBox.ActualBoxSizeIncludedWidth/Height's own
                 // box-sizing contract expects: content-space for content-box (subtract its own
                 // padding/border back out of the outer size), or the outer size directly for
@@ -144,6 +146,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// </remarks>
         internal static void UnpinIfPinned(CssBox box)
         {
+            box.MeasuredLowerThanItsContent = null;
             if (!box.ItemContentSizeEverPinned) return;
 
             box.Width = box.WidthBeforeItemPin ?? Keywords.Auto;
@@ -191,6 +194,16 @@ namespace PeachBrackets.Html.Fragmentation
             return Math.Max(bottom, ContentBottomOf(box));
         }
 
+        /// <summary>Whether <paramref name="box"/> goes on over the foot of a page and its content ends below the height it was measured at.</summary>
+        internal static bool GrewOverAPage(CssBox box)
+        {
+            if (box.MeasuredLowerThanItsContent is true) return false;
+
+            var bottom = BottomWithBreaks(box);
+            return bottom > box.ActualBottom + 0.01
+                && box.HtmlContainer is { } container && container.SlotStartingAt(box.Location.Y) < container.SlotEndingAt(bottom);
+        }
+
         /// <summary>Lets <paramref name="box"/> end at <paramref name="bottom"/>, also when a later pass applies its pinned height again.</summary>
         internal static void EndAt(CssBox box, double bottom)
         {
@@ -213,7 +226,7 @@ namespace PeachBrackets.Html.Fragmentation
             foreach (var child in box.Boxes)
             {
                 if (child.IsOutOfFlow || child.IsInline || child.DerivedStyle.ActualDisplay == Keywords.None) continue;
-                bottom = Math.Max(bottom, child.StaticBottom + child.GetEffectiveBottomMargin());
+                bottom = Math.Max(bottom, child.BottomWithItsMargin());
             }
 
             // An item holds the floats in it (css 2.1 10.6.7), and one that went on over a page boundary ends further down than it was measured.

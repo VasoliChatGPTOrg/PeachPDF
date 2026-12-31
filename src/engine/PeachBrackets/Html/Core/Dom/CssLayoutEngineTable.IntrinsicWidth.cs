@@ -101,7 +101,8 @@ namespace PeachBrackets.Html.Dom
                         captions.Add(part);
                         break;
                     default:
-                        if (part.IsAbsolutelyPositioned) break;
+                        // What an earlier layout of a table with a caption draws its frame with is no part of it either.
+                        if (part.IsAbsolutelyPositioned || part.IsTableGridDecorationBox) break;
                         return false;
                 }
             }

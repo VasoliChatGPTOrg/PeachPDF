@@ -157,6 +157,7 @@ namespace PeachBrackets.Html.Dom
         internal bool PositionAssignedByEngine;
         internal bool ItemContentSizeEverPinned;
         internal bool ShrunkByFlexBelowContent;
+        internal bool? MeasuredLowerThanItsContent;
         internal string? WidthBeforeItemPin;
         internal string? HeightBeforeItemPin;
         internal bool _resumingIntoTheNextFragmentainer;

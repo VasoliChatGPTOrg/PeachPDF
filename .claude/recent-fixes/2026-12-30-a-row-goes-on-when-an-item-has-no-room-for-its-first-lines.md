@@ -7,4 +7,4 @@ The break point is the one above the row (css-break-3 section 3.1), so `LineRelo
 the bottom of its first content (`CssBox.BottomOfTheFirstContent`) and moves the row when the page does not hold it and the next one does. It reads the lines the measuring
 layout made: `FlowTop` and the extent of a line, not `LineBottom`, since the rectangles of a moved item's own box may have been moved twice.
 
-A table, a multi-column block and a nested grid or flex container answer null: what they begin with is not known before they are laid out for real.
+A table answers with its caption or its first body row. A multi-column block and a nested grid or flex container answer null: what they begin with is not known before they are laid out for real.

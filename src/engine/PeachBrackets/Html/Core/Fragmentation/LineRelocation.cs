@@ -103,8 +103,14 @@ namespace PeachBrackets.Html.Fragmentation
             var below = lines.Skip(finished + 1).ToList();
             var earlier = DisplacementOf(below[^1]) - above;
 
+            // With what they hold: where the first of it ends decides whether the line stays (LeavesAnItemWithoutItsFirstContent).
             foreach (var line in below)
-                ItemContentCommit.RepositionForResume(line.Boxes, new PaintPoint(0, delta - (DisplacementOf(line) - above)));
+            {
+                var step = delta - (DisplacementOf(line) - above);
+                if (step == 0) continue;
+
+                foreach (var box in line.Boxes) box.OffsetTop(step);
+            }
 
             return delta - earlier + Relocate(container, below);
         }
@@ -349,6 +355,18 @@ namespace PeachBrackets.Html.Fragmentation
         internal static int? PageOfItsOwn(HtmlContainerInt container, IReadOnlyList<CssBox> boxes) =>
             PageUnderRepeatedGroups(container) is { } filling
             && container.SlotStartingAt(boxes.Min(box => box.Location.Y)) is var page && page > filling.SlotIndex ? page : null;
+
+        /// <summary>
+        /// The page the items of the line of <paramref name="boxes"/> are laid out from, once this pass has got as far. An item that is laid out over several pages
+        /// in one pass, as a table is, leaves the pass on the last of them, and the item beside it and the line below begin elsewhere.
+        /// </summary>
+        internal static int StepToTheLine(HtmlContainerInt container, IReadOnlyList<CssBox> boxes)
+        {
+            var filling = container.CurrentFragmentainer!;
+            if (PageUnderRepeatedGroups(container) is null) filling.StepOverTo(container.SlotStartingAt(boxes.Min(box => box.Location.Y)));
+
+            return filling.SlotIndex;
+        }
 
         /// <summary>
         /// One pass down a container's lines, carrying the running displacement and where each line has

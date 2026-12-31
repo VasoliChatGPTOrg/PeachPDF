@@ -745,6 +745,8 @@ namespace PeachBrackets.Html.Dom
                 _gridBox.ActualBottom = firstPassBottom;
             }
 
+            if (!_vertical && _gridBox.GoesToTheNextPageWithItsItems([.. placements.Select(placement => placement.Box)])) return;
+
             // ── Item content commit pass: once every item sits at its truly final position (after
             // relocation, not merely after cell placement), lay each row's items' content out for real,
             // attached to a live fragmentainer, so it can genuinely continue into a later page/column
@@ -1041,8 +1043,13 @@ namespace PeachBrackets.Html.Dom
                     : [];
                 var unfinished = new List<UnfinishedGridItem>();
 
+                var filling = container.CurrentFragmentainer!;
+                var from = isResumedRow ? filling.SlotIndex : LineRelocation.StepToTheLine(container, rowGroups[rowIndex]);
+                var reached = from;
+
                 foreach (var (box, itemResume) in pending)
                 {
+                    filling.StepBackTo(from);
                     var hasContext = subgridContexts.TryGetValue(box, out var context);
                     if (hasContext) box.SubgridContext = context;
                     try
@@ -1054,11 +1061,14 @@ namespace PeachBrackets.Html.Dom
                         if (hasContext) box.SubgridContext = null;
                     }
 
+                    reached = Math.Max(reached, filling.SlotIndex);
                     if (box.PendingBreakToken is { } token)
                         unfinished.Add(new UnfinishedGridItem(box, token));
                     else
                         finished.Add(box);
                 }
+
+                filling.StepOverTo(reached);
 
                 if (unfinished.Count > 0)
                 {
@@ -1078,7 +1088,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (seedUnfinished is not null) inColumns.End(rowIndex, isResumedRow ? seedFinished ?? [] : [], StretchesToItsRow);
                 }
-                else if (isResumedRow) GrowCutRow(rowGroups[rowIndex]);
+                else if (isResumedRow || rowGroups[rowIndex].Any(ItemContentCommit.GrewOverAPage)) GrowCutRow(rowGroups[rowIndex]);
             }
 
             if (settle is null && seedUnfinished is not null && inColumns?.Bottom() is { } bottom) _gridBox.ActualBottom = bottom;
@@ -3697,7 +3707,7 @@ namespace PeachBrackets.Html.Dom
 
         // Mirrors the flex engine's twin: the cascade (DomParser.NormalizeFlexOrGridItem) blockifies every
         // element item, so this temporary display swap now only fires for an anonymous text run.
-        private static async ValueTask PerformLayoutBlockified(Canvas g, CssBox box)
+        private async ValueTask PerformLayoutBlockified(Canvas g, CssBox box)
         {
             CssProperty<DisplayMode>? savedDisplay = null;
             if (box.IsInline)
@@ -3713,6 +3723,8 @@ namespace PeachBrackets.Html.Dom
 
             // Same reasoning as the flex engine's twin of this method: a break recorded here would name a
             // provisional position, so the scope suppresses breaking as well as the word relocation.
+            var measuresWithoutPages = container?.MeasuresWithoutPages ?? false;
+            if (container is { HasRealPageGrid: true, IsFragmenting: true } && _gridBox.DerivedStyle.ActualDisplay != Keywords.InlineGrid) container.MeasuresWithoutPages = true;
             var fragmentainer = container?.DetachFragmentainer();
 
             try
@@ -3724,7 +3736,10 @@ namespace PeachBrackets.Html.Dom
                 container?.RestoreFragmentainer(fragmentainer);
 
                 if (container is not null)
+                {
                     container.SuppressWordPageBreaks = previousSuppress;
+                    container.MeasuresWithoutPages = measuresWithoutPages;
+                }
             }
 
             if (savedDisplay is not null)

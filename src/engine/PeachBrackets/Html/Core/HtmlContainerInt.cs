@@ -6736,7 +6736,13 @@ namespace PeachBrackets.Html
         /// has to ask this first: under the sentinel every Y maps to slot 0, so
         /// <see cref="PageTopOf"/><c>(1)</c> is not a coordinate any box can be placed at.
         /// </remarks>
-        internal bool HasRealPageGrid => PageSize.Height is > 0 and < double.MaxValue - 1;
+        internal bool HasRealPageGrid => PageSize.Height is > 0 and < double.MaxValue - 1 && !MeasuresWithoutPages;
+
+        /// <summary>
+        /// Whether what is laid out is only measured, at a place it does not keep, and is laid out once more where it stands: a page boundary that happens to run
+        /// through it here says nothing about it, and the room a table would leave there would stay in its height.
+        /// </summary>
+        internal bool MeasuresWithoutPages { get; set; }
 
         /// <summary>
         /// The content-band height of pagination slot <paramref name="pageIndex"/>. On the uniform
