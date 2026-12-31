@@ -11231,6 +11231,14 @@ namespace PeachBrackets.Html.Dom
                 // white-space: nowrap (which inherits, so the row need not declare it).
                 trailingSpace = 0;
             }
+            else if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
+                     && CssLayoutEngineTable.TryMeasureIntrinsicWidth(g, box, out var tableMinimum, out var tableMaximum))
+            {
+                // A table is its columns side by side, each as wide as the widest cell in it: its widest row can be narrower than the table.
+                maxSum += tableMaximum;
+                UpdateMinWidth(ref min, ref minDecoration, tableMinimum, paddingSum);
+                trailingSpace = 0;
+            }
             else if (box.DerivedStyle.ActualDisplay == Keywords.TableRow && RowHoldsBlockLevelCellContent(box))
             {
                 // The cells of a row sit side by side, so the row's intrinsic width is the SUM of theirs. The flat walk below adds a cell's words to the
