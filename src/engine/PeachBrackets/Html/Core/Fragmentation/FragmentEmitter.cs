@@ -3809,7 +3809,7 @@ namespace PeachBrackets.Html.Fragmentation
                             var aggregateRect = Displaced(Shifted(AggregateLineRect(line, snapshot, lineRect)), shift);
                             var lineTop = ownRect.Top + InkRiseAboveLineTop(box, line, lineRect, snapshot);
                             claims = ClaimsLine(ownRect, aggregateRect, slot.Index, region, isFixed, lineTop,
-                                    snapshot is null && capture is null ? box : null)
+                                    snapshot is null && capture is null ? box : null, snapshot is null ? InkDropBelowLineBottom(line, lineRect) : 0)
                                 && ReachesIntoItsStrip(ownRect, displacement);
                             (lineClaims ??= [])[line] = claims;
                         }
@@ -4174,7 +4174,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// </remarks>
         private bool ClaimsLine(
             Rect rect, Rect aggregateRect, int slotIndex, FragmentRegion region, bool isFixed, double lineTop,
-            CssBox? slicedContentOwner = null)
+            CssBox? slicedContentOwner = null, double drop = 0)
         {
             // Fixed content repeats at unshifted document coordinates in every slot, so the one slot its
             // own Y falls in would name a single page instead of all of them - exempt from every test below,
@@ -4229,7 +4229,7 @@ namespace PeachBrackets.Html.Fragmentation
             return (_currentPassFromSlot is not { } fromSlot || nominalSlot < fromSlot)
                 // The line's bottom, not that of its letters, which reach over it as far as they do over its top: at the foot of a page the
                 // letters of a line that fits it end in the margin.
-                && HtmlContainerInt.FallsPast(claimTop > rect.Top ? rect.Bottom - (claimTop - rect.Top) : rect.Bottom, container.BandStartingAt(claimTop))
+                && HtmlContainerInt.FallsPast(rect.Bottom - Math.Max(drop, claimTop - rect.Top), container.BandStartingAt(claimTop))
                 && !MonolithicContent.FitsNoFragmentainer(rect.Height, 0, 0, container);
         }
 
@@ -4303,6 +4303,13 @@ namespace PeachBrackets.Html.Fragmentation
             // point above the foot was drawn on no page.
             return box.Rectangles.TryGetValue(line, out var live) ? Math.Max(0, flowTop - live.Top) : 0;
         }
+
+        /// <summary>
+        /// How far <paramref name="lineRect"/> ends below the line box, or zero when it does not: a <c>sub</c> lowered in a line that fits its page. The line was moved to
+        /// the next page if its own bottom did not fit, so the rest of these letters is in the margin.
+        /// </summary>
+        private static double InkDropBelowLineBottom(CssLineBox line, Rect lineRect) =>
+            line is { FlowTop: { } flowTop, BaselineExtent: { } extent } ? Math.Max(0, lineRect.Bottom - flowTop - extent.Height) : 0;
 
         /// <summary>
         /// Whether the fragmentainer of pagination slot <paramref name="slotIndex"/> claims the word at

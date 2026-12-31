@@ -5256,7 +5256,7 @@ namespace PeachBrackets.Html.Dom
                 //
                 // The spacing after a row that ends on its page does not take the next one to the page below: that is a break, with the groups the table repeats.
                 var slot = container is not null && pageHeight < double.MaxValue - 1
-                    && !(i > ResumeRowIndex && column is null && RepeatsAGroup && !HtmlContainerInt.FallsPast(cursor.MaxBottom, Grid(container).BandOfSlot(cursor.SlotIndex)))
+                    && !(i > ResumeRowIndex && column is null && !HtmlContainerInt.FallsPast(cursor.MaxBottom, Grid(container).BandOfSlot(cursor.SlotIndex)))
                     ? cursor.BandReached(container, Grid(container))
                     : cursor.SlotIndex;
                 var estimatedRowHeight = EstimateRowHeight(row);
@@ -5290,7 +5290,7 @@ namespace PeachBrackets.Html.Dom
                     && i > ResumeRowIndex && container != null
                     && column is null
                     && (ForcedBreakFallsBeforeRow(i)
-                        || WillCrossPageBoundary(container, cursor.CurrentY + estimatedRowHeight, availableHeight, slot, pageHeight)))
+                        || WillCrossPageBoundary(container, cursor.CurrentY + estimatedRowHeight - VerticalSpacingAt(1), availableHeight, slot, pageHeight)))
                 {
                     if (cursor.HasOpenSpans || EndsThePassAtTheFootOfAPage(container, out _))
                     {
@@ -5356,6 +5356,14 @@ namespace PeachBrackets.Html.Dom
                     placedRows = StopTheColumnBefore(i, column, cursor, rowPlacements, rowTops, height);
                     bandTheStopLeaves = slot;
                     break;
+                }
+
+                if (i == 0 && TakesTheTableToTheNextPage(row, container, cursor, slot, pageHeight))
+                {
+                    cursor.Retract(placement);
+                    PassRewind.RollBackTo(null, row.Boxes);
+                    StartTheTableAgainOnTheNextPage(container!, slot, cursor.MaxBottom - _tableBox.Location.Y);
+                    return;
                 }
 
                 // The question the estimate could only guess at, now that the row has been placed and its
@@ -5611,7 +5619,7 @@ namespace PeachBrackets.Html.Dom
             // cursor.MaxBottom/startY are already row-axis (physical X for a vertical table, per their
             // own tracking above) - only the final assignment target and the border-width term below need
             // the axis swap.
-            var contentBottom = Math.Max(cursor.MaxBottom, startY) + VerticalSpacingAt(_grid?.RowCount ?? 0);
+            var contentBottom = Math.Max(cursor.MaxBottom, startY) + SpacingBelowTheRows(container, cursor, pageHeight);
 
             // CSS 2.1 §17.4: the row grid's own border-box bottom - where FinalizeGridDecorationBoxGeometry
             // sizes the grid's own paint rect to (issue #721) - sits here, before any bottom caption is
@@ -7150,7 +7158,7 @@ namespace PeachBrackets.Html.Dom
         private bool ReachesOutOf(FragmentainerContext column, int row, double bottom)
         {
             // The lines are thin, so the tolerance is that of the arithmetic and not of a page edge.
-            return bottom + RoomBelowRow(row) > column.BandBottom + 0.01;
+            return bottom + Math.Max(RoomBelowRow(row), EdgeBelowTheRows(row, bottom)) > column.BandBottom + 0.01;
         }
 
         /// <summary>What has to have room below a body row that ends a page or a column: the footer the table repeats there, or the half of a collapsed line under the row.</summary>
@@ -7273,13 +7281,46 @@ namespace PeachBrackets.Html.Dom
             if (container is null || pageHeight >= double.MaxValue - 1) return false;
             if (container.CurrentFragmentainer is { HasOwnBand: true }) return false;
 
-            if (!HtmlContainerInt.FallsPast(cursor.MaxBottom + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))) return false;
+            var bottom = cursor.MaxBottom + EdgeBelowTheRows(rowIndex, cursor.MaxBottom);
+            if (!HtmlContainerInt.FallsPast(bottom + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))) return false;
 
             if (rowTop - HtmlContainerInt.PageBoundaryEpsilon <= Grid(container).PageTopOf(slot)) return false;
 
             if (RowHoldsAnInternalForcedBreak(_bodyRows[rowIndex])) return false;
 
-            return cursor.MaxBottom - rowTop <= RoomForARowIn(container, slot + 1);
+            return bottom - rowTop <= RoomForARowIn(container, slot + 1);
+        }
+
+        /// <summary>
+        /// What stands below body row <paramref name="row"/> with no place for a break between the two, where it is the last: the padding and the border of the table, and the
+        /// border or background of the boxes it is the last content of (css-break-3 section 4.1, class C), with a repeated footer, which closes the table under the row. The foot of a
+        /// page may cut the spacing under the last row down to the border of the table, but nothing outside of the table comes nearer to the row for it.
+        /// </summary>
+        private double EdgeBelowTheRows(int row, double bottom)
+        {
+            if (row != _bodyRows.Count - 1 || _isVertical || _bottomCaptions.Count > 0 || (FooterIsDetached && !_footerRepeats)) return 0;
+
+            // Where borders collapse the spacing is what the row takes of the line around the table: it is negative.
+            var spacing = VerticalSpacingAt(_grid?.RowCount ?? 0);
+            var own = TableRowAxisPaddingEnd + TableRowAxisBorderEnd;
+            var visible = CssLayoutEngine.VisibleEdgeBelow(_tableBox, bottom);
+            var edge = visible > own ? visible + spacing : own + Math.Min(spacing, 0);
+
+            return _footerRepeats ? edge + _footerHeight + VerticalSpacingAt(HeaderRowCountInGrid + row + 1) : edge;
+        }
+
+        /// <summary>
+        /// The spacing under the last row, less what would reach over the foot of the page or column the row ends on: the table ends there, as it does where it breaks between two rows.
+        /// </summary>
+        private double SpacingBelowTheRows(HtmlContainerInt? container, TableRowCursor cursor, double pageHeight)
+        {
+            var spacing = VerticalSpacingAt(_grid?.RowCount ?? 0);
+            if (spacing <= 0 || _isVertical || cursor.Stopped || container is null || pageHeight >= double.MaxValue - 1) return spacing;
+
+            var slot = Grid(container).SlotEndingAt(cursor.MaxBottom);
+            var foot = (ColumnOf(container)?.BandBottom ?? Grid(container).PageBottomOf(slot) - RoomTheFootKeepsIn(container, slot)) - TableRowAxisPaddingEnd - TableRowAxisBorderEnd;
+
+            return cursor.MaxBottom <= foot + HtmlContainerInt.PageBoundaryEpsilon ? Math.Min(spacing, Math.Max(0, foot - cursor.MaxBottom)) : spacing;
         }
 
         /// <summary>
@@ -7291,8 +7332,8 @@ namespace PeachBrackets.Html.Dom
         /// <see cref="StraddleCorrectionAppliesTo"/> declines every stopped row, so without this a row whose
         /// cells fragment between their lines is cut there whatever it declares. Moved at most once, like the
         /// straddle correction: a row no fresh band holds stops again where it lands, which is §4.4's relaxation
-        /// of the avoid rather than a loop. The first body row in its band is never moved: above it is only the
-        /// band's top, a repeated header or the table's own head, and moving it would leave those behind alone.
+        /// of the avoid rather than a loop. The first body row in its band is not moved by itself: above it is only the
+        /// band's top, a repeated header or the table's own head, which would be left behind alone. It takes the table with it (<see cref="TakesTheTableToTheNextPage"/>).
         /// That includes the row a continuation re-enters, which begins its band by construction. The column
         /// decline is the straddle correction's. A table inside another table's cell is moved like any other:
         /// inside a row the enclosing table slices, its rows are laid out in that row's own coordinates
@@ -7310,6 +7351,42 @@ namespace PeachBrackets.Html.Dom
             if (RowHoldsAnInternalForcedBreak(row)) return false;
 
             return RowAvoidsBreakInside(row);
+        }
+
+        /// <summary>
+        /// Whether the first row avoids a break inside it and had a cell stop at the foot of the page, or reaches over the foot with no more than the end of its box, below
+        /// what stands above the table there: the table goes to the next page whole, as its captions and its header would be left alone. At the top of a page the row
+        /// is divided whatever it asks (css-break-3 section 4.4).
+        /// </summary>
+        private bool TakesTheTableToTheNextPage(CssBox row, HtmlContainerInt? container, TableRowCursor cursor, int slot, double pageHeight) =>
+            !_continuesAPreviousPass && !_isVertical && _enclosingGrid is null && pageHeight < double.MaxValue - 1
+            && container is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } page }
+            && page.SlotIndex == slot && _tableBox.Location.Y - HtmlContainerInt.PageBoundaryEpsilon > Grid(container).PageTopOf(slot)
+            && !RowHoldsAnInternalForcedBreak(row)
+            && (cursor.Stopped
+                ? RowAvoidsBreakInside(row)
+                : HtmlContainerInt.FallsPast(cursor.MaxBottom + EdgeBelowTheRows(0, cursor.MaxBottom) + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))
+                  && cursor.MaxBottom - _tableBox.Location.Y + Math.Max(RoomBelowRow(0), EdgeBelowTheRows(0, cursor.MaxBottom)) <= Grid(container).PageBandHeightOf(slot + 1));
+
+        /// <summary>Asks for the table to be laid out again at the top of the page after <paramref name="slot"/>, with the boxes above it that stay with it.</summary>
+        /// <param name="container">the container that holds the pages</param>
+        /// <param name="slot">the page it leaves</param>
+        /// <param name="height">the height of its first piece, for what can stand above it on the next page</param>
+        private void StartTheTableAgainOnTheNextPage(HtmlContainerInt container, int slot, double height)
+        {
+            var pages = Grid(container);
+            var tableTop = _tableBox.Location.Y;
+            var room = pages.PageBandHeightOf(slot) - RepeatedFooterHeight;
+
+            PutHeaderFooterBackInTree();
+
+            if (_tableBox.IsLaidOutAgainWithTheRunAboveIt && EarlyBreak.TravellingRun(_tableBox, tableTop, pages.PageTopOf(slot), height, room).Run.Count > 0)
+            {
+                _tableBox.RequestBreakBefore(pages.PageTopOf(slot + 1));
+                return;
+            }
+
+            _tableBox.StartAgainAt(tableTop + PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot, room, height));
         }
 
         private static bool RowAvoidsBreakInside(CssBox row)
@@ -7782,17 +7859,36 @@ namespace PeachBrackets.Html.Dom
         /// The content of such a cell begins at its top whatever <c>vertical-align</c> says, as browsers print it: the height it would be aligned in is that of the pieces of
         /// the row and not of anything the reader sees, and the middle of it can be the edge of a page. <c>baseline</c> still holds, being about the first lines alone.
         /// </remarks>
+        /// <param name="row">the row</param>
         /// <param name="rowMaxBottom">the row's settled bottom</param>
         /// <param name="isStopped">whether a cell of the row has more content than the page has room for</param>
         /// <param name="cursor">this pass's row cursor, naming the band being filled</param>
-        private (bool GoesOn, double Bottom) RowAtTheFoot(double rowMaxBottom, bool isStopped, TableRowCursor cursor)
+        private (bool GoesOn, double Bottom) RowAtTheFoot(CssBox row, double rowMaxBottom, bool isStopped, TableRowCursor cursor)
         {
             if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false } container) return (false, rowMaxBottom);
 
             // While a row is laid out the page keeps the room of the repeated footer too; inside a row the enclosing table cuts, only that of the notes counts here.
             var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RoomTheFootKeepsIn(container, cursor.SlotIndex) - (EnclosingGrid is null ? 0 : RepeatedFooterHeight);
-            return (isStopped || rowMaxBottom > foot, isStopped ? Math.Max(rowMaxBottom, foot) : rowMaxBottom);
+            if (isStopped) return (true, Math.Max(rowMaxBottom, foot));
+
+            // The header and the footer are laid out once, wherever the table begins, and are put in their place whole.
+            if (IsMovedWithItsGroup(row)) return (false, rowMaxBottom);
+
+            if (rowMaxBottom - HtmlContainerInt.PageBoundaryEpsilon >= foot) return (true, rowMaxBottom);
+
+            // It ends at the foot. Half of a collapsed line below it would be on the next page, where nothing draws it.
+            var over = rowMaxBottom + (_collapsedBorders is null || RepeatedFooterHeight > 0 ? 0 : HalfOfTheLineBelow(row)) - foot;
+            return (false, rowMaxBottom - Math.Clamp(over, 0, MaxRoomTakenFromARowAtTheFoot));
+
+            static double HalfOfTheLineBelow(CssBox row) => row.Boxes.Max(cell => cell is CssSpacingBox ? 0 : cell.ActualBorderBottomWidth);
         }
+
+        /// <summary>Whether <paramref name="row"/> is one of the header or the footer, which are laid out before their place on a page is known.</summary>
+        private bool IsMovedWithItsGroup(CssBox row) =>
+            (HeaderIsDetached && ReferenceEquals(row.ParentBox, _headerBox)) || (FooterIsDetached && ReferenceEquals(row.ParentBox, _footerBox));
+
+        /// <summary>By how much a row is made lower, at most, to end at the foot of the page with the line below it: less than a reader sees.</summary>
+        private const double MaxRoomTakenFromARowAtTheFoot = 1;
 
         /// <summary>
         /// Discards the continuation geometry an earlier run of this table's row loop stated, from
@@ -8264,7 +8360,8 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var (rowGoesOn, bottomHere) = RowAtTheFoot(rowMaxBottom, cursor.HasOpenSpanEndingOn(rowIndex) || stoppedCells.Exists(cell => !GoesOnBeside(cell, cursor)), cursor);
+            var (rowGoesOn, bottomHere) = RowAtTheFoot(row, rowMaxBottom, cursor.HasOpenSpanEndingOn(rowIndex) || stoppedCells.Exists(cell => !GoesOnBeside(cell, cursor)), cursor);
+            if (!rowGoesOn) rowMaxBottom = bottomHere;
 
             foreach (var cell in boxesToVerticallyAlign)
             {
@@ -8336,7 +8433,7 @@ namespace PeachBrackets.Html.Dom
                     else cell.ActualBottom = bottomHere;
 
                     if (!rowGoesOn || cell.VerticalAlign.Value.Keyword is VerticalAlignment.Baseline)
-                        CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, rowBaselineAscent);
+                        CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, rowBaselineAscent, IsMovedWithItsGroup(row));
                 }
             }
 
@@ -8647,7 +8744,7 @@ namespace PeachBrackets.Html.Dom
 
             // The rows it spans are on more pages than one: its content stays at its top (see RowAtTheFoot).
             var staysAtTheTop = rowGoesOn && cell.VerticalAlign.Value.Keyword is not VerticalAlignment.Baseline;
-            var applied = staysAtTheTop || _spansCutByAColumn.Contains(cell) ? 0d : CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical);
+            var applied = staysAtTheTop || _spansCutByAColumn.Contains(cell) ? 0d : CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, staysWhole: cell.ParentBox is { } row && IsMovedWithItsGroup(row));
 
             cursor.RecordForeignWrite(cell, previousBottom, applied);
 

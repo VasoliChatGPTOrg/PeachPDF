@@ -75,9 +75,9 @@ namespace PeachBrackets.Html.Dom
         /// boxes it is the last content of. Zero where nothing is drawn there. Paddings alone may be cut by the foot of a page, as a margin is.
         /// </summary>
         /// <remarks>The edges of a table cell are those of its row, which the table's own engine ends, and the ones that <c>box-decoration-break: clone</c> repeats have their room on every page.</remarks>
-        /// <param name="block">the block the line is in</param>
-        /// <param name="lineBottom">where the line ends</param>
-        private static double VisibleEdgeBelow(CssBox block, double lineBottom)
+        /// <param name="block">the block the line is in, or the table a last row is in</param>
+        /// <param name="lineBottom">where the line or the row ends</param>
+        internal static double VisibleEdgeBelow(CssBox block, double lineBottom)
         {
             var (visible, edge, margin) = (0d, 0d, 0d);
 

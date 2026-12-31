@@ -542,7 +542,8 @@ namespace PeachBrackets.Html.Dom
         /// The bottom that says whether this word fits its page: that of its inline box, which is as high as its <c>line-height</c> and is what the line is made
         /// of (CSS 2.1 §10.8.1). Letters taller than that reach over it by half the difference at each end, and at the foot of a page they reach into the
         /// margin; the line is not moved for them, just as the first line of a page is not for those that reach over its top. The line itself has to fit: beside
-        /// letters of another size it reaches further down than the box of any one of them.
+        /// letters of another size it reaches further down than the box of any one of them. The flow has the word on the baseline still, so what a <c>sub</c> is
+        /// lowered by is added.
         /// </summary>
         private double BottomWithinLine
         {
@@ -550,9 +551,10 @@ namespace PeachBrackets.Html.Dom
             {
                 if (IsImage || OwnerBox.WritingMode.Value.IsVertical()) return Bottom;
 
-                var ownBottom = Bottom - System.Math.Max(0, (Height - (FirstLineStyle ?? OwnerBox).ActualLineHeight) / 2);
+                var bottom = Bottom + (Line is { } line ? CssLayoutEngine.LoweringOf(OwnerBox, line.OwnerBox) : 0);
+                var ownBottom = bottom - System.Math.Max(0, (Height - (FirstLineStyle ?? OwnerBox).ActualLineHeight) / 2);
                 var lineBottom = Line is { FlowTop: { } top, BaselineExtent: { } extent } ? top + extent.Height : ownBottom;
-                return System.Math.Min(Bottom, System.Math.Max(ownBottom, lineBottom));
+                return System.Math.Min(bottom, System.Math.Max(ownBottom, lineBottom));
             }
         }
 

@@ -5618,6 +5618,18 @@ namespace PeachBrackets.Html.Dom
                    && TopOfTheContentIn(this) is var top && top < double.MaxValue && top >= constraint.AbsoluteBandBottom - HtmlContainerInt.PageBoundaryEpsilon;
         }
 
+        /// <summary>
+        /// Whether this box is the first content of its page, or where it asks not to be broken, whether what has to stay with it is: moved, they would leave the page empty.
+        /// A heading alone on a page is no better than a box broken below it, so the box is broken here; one that cannot be broken leaves the heading.
+        /// </summary>
+        private bool LeavesNothingOnItsPage(bool canBeBroken)
+        {
+            var container = HtmlContainer!;
+            var first = canBeBroken ? EarlyBreak.HeadOfWhatTravelsWith(this) : BreakPropagation.AnchorForBreakBefore(this);
+
+            return EarlyBreak.BeginsThePage(first, container.PageTopOf(container.PageIndexOf(first.Location.Y)));
+        }
+
         /// <summary>The top of the first text or picture in <paramref name="box"/>.</summary>
         private static double TopOfTheContentIn(CssBox box)
         {
@@ -9409,6 +9421,7 @@ namespace PeachBrackets.Html.Dom
                     && (FitsInFragmentainer(constraint.AtNextSlot())
                         || avoidsBreak && !HtmlContainer.FootnotesTakeRoomBeforeThePassFrom(constraint.Fragmentainer!.SlotIndex + 1))
                     && !(avoidsBreak && MovingItDoesNotHelp(constraint))
+                    && !LeavesNothingOnItsPage(avoidsBreak)
                     && TakeEarlyBreak(EarlyBreak.Discover(
                         this,
                         constraint.AbsoluteBandBottom,

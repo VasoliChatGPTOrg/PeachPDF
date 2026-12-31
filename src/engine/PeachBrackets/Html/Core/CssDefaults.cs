@@ -222,10 +222,10 @@ namespace PeachBrackets.Html
             }
             :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul)
                             { margin-top: 0; margin-bottom: 0 }
-            ol ul, ul ul    { list-style-type: circle }
-            ul ul ul, 
-            ol ul ul, 
-            ul ol ul        { list-style-type: square }
+            :is(dir, menu, ol, ul) :is(dir, menu, ul)
+                            { list-style-type: circle }
+            :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul)
+                            { list-style-type: square }
             u, ins          { text-decoration: underline }
             abbr[title],
             acronym[title]  { text-decoration: dotted underline }

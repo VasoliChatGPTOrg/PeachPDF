@@ -7,8 +7,8 @@ multi-line rows) against Chrome.
 straddle correction, and `StraddleCorrectionAppliesTo` declines a stopped row — one with a cell whose lines ran out of band —
 which is exactly the row `break-inside: avoid` is about. `AvoidedBreakCorrectionAppliesTo` takes that row through the same
 retract-and-move arm when the row or one of its cells avoids breaks. Once per row, like the straddle correction: a row no fresh
-band holds stops again where it lands, which is §4.4's relaxation, not a loop. The first body row in its band is never moved —
-above it is only the band's top, a repeated header or the table's own head, and moving it would leave those alone on the page.
+band holds stops again where it lands, which is §4.4's relaxation, not a loop. The first body row in its band is not moved by itself —
+above it is only the band's top, a repeated header or the table's own head, which would be left alone; it takes the table with it.
 It also covers the row a continuation re-enters, which begins its band by construction, so the `ResumeRowIndex` check is gone.
 The column decline is the straddle correction's: inside a column the row is left to the columns engine, and moved against the
 page grid it was laid out in more than one column. A table inside a table cell is declined too; see

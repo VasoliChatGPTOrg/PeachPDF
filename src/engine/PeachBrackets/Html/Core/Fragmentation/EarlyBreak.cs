@@ -225,6 +225,9 @@ namespace PeachBrackets.Html.Fragmentation
                 tops[member] = run[member].Location.Y;
             }
 
+            // One with only its margin above it begins the page as well, and would leave it empty.
+            if (run.Count > 0 && BeginsThePage(run[0], ownPageTop)) ownPageTop = Math.Max(ownPageTop, tops[0]);
+
             var head = TravellingRunHead(tops, subjectTop, ownPageTop, subjectExtent, destinationBand);
 
             // A table cell is a parallel flow, not a sibling in one: content that is first in its cell has no
@@ -296,6 +299,35 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             return memberTops.Length;
+        }
+
+        /// <summary>
+        /// Whether nothing stands above <paramref name="box"/> on the page that begins at <paramref name="pageTop"/> but margins: a break before it would leave
+        /// that page empty (css-break-3 section 4.4).
+        /// </summary>
+        internal static bool BeginsThePage(CssBox box, double pageTop)
+        {
+            for (var inner = box; inner.ParentBox is { } parent; inner = parent)
+            {
+                foreach (var sibling in parent.Boxes)
+                {
+                    if (ReferenceEquals(sibling, inner)) break;
+                    if (sibling.DerivedStyle.ActualDisplay is Keywords.None || (sibling.IsOutOfFlow && !sibling.IsFloated)) continue;
+                    if (sibling.ActualBottom > pageTop + HtmlContainerInt.PageBoundaryEpsilon) return false;
+                }
+
+                if (parent.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem)) return false;
+                if (parent.Location.Y >= pageTop && (parent.ActualBorderTopWidth > 0 || (parent.ActualPaddingTop > 0 && parent.HasOwnBackground))) return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>The first box of what travels with <paramref name="box"/> to the next page, with nothing trimmed off: the first of the run that stays with it, or the box itself.</summary>
+        internal static CssBox HeadOfWhatTravelsWith(CssBox box)
+        {
+            var subject = BreakPropagation.AnchorForBreakBefore(box);
+            return DomUtils.GetPrecedingKeepWithNextRun(subject, FragmentationContext.Page) is [var first, ..] ? first : subject;
         }
 
         /// <summary>

@@ -2953,8 +2953,9 @@ namespace PeachBrackets.Html.Dom
         /// either way <paramref name="cell"/>'s own <c>baseline</c> keyword then falls back to a top-like
         /// no-op, the same as before this parameter existed.
         /// </param>
+        /// <param name="staysWhole">whether the row is not where it will be yet and is put there whole, so that the foot of the page it is on now says nothing</param>
         /// <returns>the distance every child of <paramref name="cell"/> was offset by, zero where none was</returns>
-        public static double ApplyCellVerticalAlignment(Canvas g, CssBox cell, bool isVertical = false, double? rowBaselineOffset = null)
+        public static double ApplyCellVerticalAlignment(Canvas g, CssBox cell, bool isVertical = false, double? rowBaselineOffset = null, bool staysWhole = false)
         {
             ArgumentNullException.ThrowIfNull(g);
             ArgumentNullException.ThrowIfNull(cell);
@@ -2992,7 +2993,7 @@ namespace PeachBrackets.Html.Dom
                 // The same page-foot clamp bottom/middle get below: a baseline shift that would carry a
                 // line across the band this cell's content was laid out in is capped at the room left
                 // above that foot, rather than dragging the line onto no page.
-                if (cell.HtmlContainer is { HasRealPageGrid: true } baselineHtml)
+                if (!staysWhole && cell.HtmlContainer is { HasRealPageGrid: true } baselineHtml)
                 {
                     baselineDist = Math.Min(baselineDist, RoomAboveTheNextFoot(cell, baselineHtml));
                     if (baselineDist <= 0d) return 0d;
@@ -3042,7 +3043,7 @@ namespace PeachBrackets.Html.Dom
             // footer group takes on each page, which is not the cell's. Browsers do not centre or bottom-align a split cell either (Gecko forces
             // top alignment for one, `nsTableRowFrame::ReflowCellFrame`). Measured against that extent the content was moved down by room that
             // is not there, and the lines pushed past the strip they were laid out in were drawn on no page.
-            if (cell.HtmlContainer is { HasRealPageGrid: true } grid
+            if (!staysWhole && cell.HtmlContainer is { HasRealPageGrid: true } grid
                 && farEdge > grid.PageBottomOf(grid.SlotStartingAt(cell.ClientTop)) + 0.01)
             {
                 return 0d;
@@ -3060,7 +3061,7 @@ namespace PeachBrackets.Html.Dom
             // it, so a line the alignment pushes across the foot is cut by the page and its words are drawn on
             // none (a heading's last line in a cell of a row taller than a page). The content stays closer to
             // the top by what the nearest foot leaves.
-            if (dist > 0d && cell.HtmlContainer is { HasRealPageGrid: true } html)
+            if (!staysWhole && dist > 0d && cell.HtmlContainer is { HasRealPageGrid: true } html)
             {
                 dist = Math.Min(dist, RoomAboveTheNextFoot(cell, html));
             }
@@ -8223,6 +8224,9 @@ namespace PeachBrackets.Html.Dom
             return 0;
         }
 
+        /// <summary>By how much <c>vertical-align</c> puts the text of <paramref name="box"/> below the baseline of a line of <paramref name="lineOwner"/>, or 0.</summary>
+        internal static double LoweringOf(CssBox box, CssBox lineOwner) => ReferenceEquals(box, lineOwner) ? 0 : Math.Max(0, -CumulativeRaiseOf(box, lineOwner));
+
         /// <summary>
         /// The raise <paramref name="box"/> inherits from the inlines enclosing it on a line owned by
         /// <paramref name="lineOwner"/>: nothing for the owner itself or for a box outside it, which the
@@ -8373,6 +8377,24 @@ namespace PeachBrackets.Html.Dom
                     _ => word.Top + shift
                 };
             }
+        }
+
+        /// <summary>
+        /// Takes a break before <paramref name="blockBox"/> where its first line is ended by <paramref name="lineBreak"/> before anything stood on it, and has no room in the page or
+        /// column being filled. The break belongs to the line it opens, so no word asks for the blank one, which was left at the foot with the heading above it.
+        /// </summary>
+        private static bool BreakBeforeABlankFirstLine(CssBox blockBox, CssLineBoxCoordinates coordinates, CssRect lineBreak, int ordinal)
+        {
+            if (coordinates is not { Fragmentainer: not null, Line: { Words.Count: 0, FlowTop: { } lineTop } line } || blockBox.LineBoxes.Count != 1 || LineHoldsOnlyAnAtomicInline(line)
+                || blockBox.IsFixed || blockBox.HtmlContainer is not { SuppressWordPageBreaks: false }
+                || Fragmentation.CappedScrollContainer.IsPastCap(blockBox, lineTop)) return false;
+
+            lineBreak.Top = lineTop + HalfLeadingOffsetOf(lineBreak, line);
+            if (!lineBreak.WouldStraddleFragmentainer() || lineBreak.LineFitsNoFragmentainer(lineTop)) return false;
+
+            coordinates.Break = new InlineBreakToken(blockBox, lineBreak.ResumeSlotForBreakBefore(), [], ordinal, CompletedLineCount: 0, FollowsForcedBreak: line.FollowsForcedBreak,
+                ConsecutiveHyphenatedLines: coordinates.ConsecutiveHyphenatedLines);
+            return true;
         }
 
         /// <summary>
@@ -9199,6 +9221,8 @@ namespace PeachBrackets.Html.Dom
                                 b.RemeasureWordsTail(g, wordIndex);
                                 word = b.Words[wordIndex];
                             }
+
+                            if (word.IsLineBreak && BreakBeforeABlankFirstLine(blockBox, coordinates, word, wordOrdinal)) return;
 
                             wrapNoWrapBox = false;
                             OpenNextLine(blockBox, coordinates, lineSpacing, lineStartX, wordOrdinal,
