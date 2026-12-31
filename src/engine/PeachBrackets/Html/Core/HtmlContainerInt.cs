@@ -4895,7 +4895,7 @@ namespace PeachBrackets.Html
         /// <param name="slot">the slot layout believed it was filling, for the sweep below</param>
         /// <param name="rect">the box's border box there, in document space</param>
         internal void RecordContinuationShell(CssBox box, int slot, Rect rect) =>
-            _emitter?.RecordContinuationShell(box, slot, rect);
+            _emitter?.RecordContinuationShell(box, slot, rect, CurrentFragmentainer is { HasOwnBand: true } column ? column : null);
 
         /// <summary>
         /// Discards what <paramref name="box"/> stated from <paramref name="fromSlot"/> on — or, with no

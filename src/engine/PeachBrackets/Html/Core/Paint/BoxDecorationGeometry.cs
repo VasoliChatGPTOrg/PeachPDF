@@ -92,10 +92,12 @@ namespace PeachBrackets.Html.Paint
                     HasTopEdge: true, HasBottomEdge: true, NeedsClip: false);
             }
 
-            // The notes at the foot of the page are not a place for a box that goes on behind them, and no page clip cuts it there.
-            if (slice.CutAt is { } foot)
+            // The notes at the foot of the page, and the header and footer of a table that are repeated on it, are not a place for a box that goes on behind
+            // them, and no page clip cuts it there.
+            if (slice.CutAt is not null || slice.BeginsAt is not null)
             {
-                var kept = new Rect(line.Rect.X, line.Rect.Y, line.Rect.Width, Math.Max(0, Math.Min(line.Rect.Bottom, foot) - line.Rect.Y));
+                var top = Math.Max(line.Rect.Y, slice.BeginsAt ?? line.Rect.Y);
+                var kept = new Rect(line.Rect.X, top, line.Rect.Width, Math.Max(0, Math.Min(line.Rect.Bottom, slice.CutAt ?? line.Rect.Bottom) - top));
                 return new BoxDecorationGeometry(NeedsUnbrokenGeometry(box) ? slice.UnbrokenStrip : line.Rect, kept,
                     slice.HasLeftEdge, slice.HasRightEdge,
                     slice.HasTopEdge, slice.HasBottomEdge, NeedsClip: true, SnapsEveryEdge: slice.SnapsEveryEdge);

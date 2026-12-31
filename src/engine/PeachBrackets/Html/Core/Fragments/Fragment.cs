@@ -75,7 +75,10 @@ namespace PeachBrackets.Html.Fragments
     /// <param name="HasBottomEdge">whether this rectangle's bottom edge is the box's own, not a break</param>
     /// <param name="CutAt">
     /// where the box is cut on a page whose foot holds notes or page floats, for a box that goes on past that page: its background and borders end above them, not at
-    /// the edge of the page. Null when the page clip makes the cut.
+    /// the edge of the page. The same above a table's repeated footer, for what is in its rows. Null when the page clip makes the cut.
+    /// </param>
+    /// <param name="BeginsAt">
+    /// where a box in a row that comes from an earlier page begins below the header that is repeated on this one. Null when it begins at the head of the page.
     /// </param>
     /// <param name="SnapsEveryEdge">whether the pixel snapping moves the open edges too: true where a rectangle ends at other content (a piece of a box split by bidi reordering), not at a break the next fragment continues from</param>
     internal sealed record SliceGeometry(
@@ -86,7 +89,8 @@ namespace PeachBrackets.Html.Fragments
         bool HasTopEdge = true,
         bool HasBottomEdge = true,
         bool SnapsEveryEdge = false,
-        double? CutAt = null);
+        double? CutAt = null,
+        double? BeginsAt = null);
 
     /// <summary>
     /// One line's worth of a box's own decoration area — the fragmentainer-local equivalent of a

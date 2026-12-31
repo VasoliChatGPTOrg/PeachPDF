@@ -719,6 +719,9 @@ namespace PeachBrackets.Html.Fragmentation
             }
         }
 
+        /// <summary>The place of a box without content in one fragmentainer: the slot, the column where the slot is filled by several, and the border box.</summary>
+        private readonly record struct ContinuationShell(int Slot, FragmentainerContext? Column, Rect Rect);
+
         /// <summary>
         /// Where a box's <i>content-free</i> continuation sits — the geometry of a fragment holding none of
         /// the box's own content, in document space, stated by layout because nothing can read it off the
@@ -736,7 +739,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// geometry here. Staleness in the key is harmless in the direction it errs — a low counter clears
         /// more than it had to, and the pass doing the clearing re-records.
         /// </remarks>
-        private readonly Dictionary<CssBox, SortedDictionary<int, Rect>> _continuationShells =
+        private readonly Dictionary<CssBox, List<ContinuationShell>> _continuationShells =
             [with(ReferenceEqualityComparer.Instance)];
 
         /// <summary>
@@ -1746,14 +1749,16 @@ namespace PeachBrackets.Html.Fragmentation
         /// membership is never decided from it.
         /// </param>
         /// <param name="rect">the box's border box in that fragmentainer, in document space</param>
-        internal void RecordContinuationShell(CssBox box, int slot, Rect rect)
+        /// <param name="column">the column being filled, or null where the slot is filled as one</param>
+        internal void RecordContinuationShell(CssBox box, int slot, Rect rect, FragmentainerContext? column = null)
         {
             if (!_continuationShells.TryGetValue(box, out var shells))
             {
                 _continuationShells[box] = shells = [];
             }
 
-            shells[slot] = rect;
+            shells.RemoveAll(shell => shell.Slot == slot && ReferenceEquals(shell.Column, column));
+            shells.Add(new ContinuationShell(slot, column, rect));
 
             // A shell is content this box has in a fragmentainer it holds nothing else in, and it is
             // stated by the pass that fills that fragmentainer - which runs AFTER the slot before it was
@@ -1783,16 +1788,25 @@ namespace PeachBrackets.Html.Fragmentation
 
             if (!_continuationShells.TryGetValue(box, out var shells)) return;
 
-            var removedAny = false;
-
-            foreach (var slot in new List<int>(shells.Keys))
-            {
-                if (slot >= from && shells.Remove(slot)) removedAny = true;
-            }
+            // What an earlier column of the same page states stays: it is filled, and only a run that empties it decides it again.
+            var removed = shells.RemoveAll(shell => shell.Slot > from || (shell.Slot == from && !IsFilledColumn(box, from, shell.Column)));
 
             if (shells.Count == 0) _continuationShells.Remove(box);
 
-            if (removedAny) box.DiscardEmittedNothing();
+            if (removed > 0) box.DiscardEmittedNothing();
+        }
+
+        /// <summary>Whether <paramref name="column"/> is one of the columns recorded in <paramref name="slot"/> for a box around <paramref name="box"/>.</summary>
+        private bool IsFilledColumn(CssBox box, int slot, FragmentainerContext? column)
+        {
+            if (column is null) return false;
+
+            for (var root = box.ParentBox; root is not null; root = root.ParentBox)
+            {
+                if (_capturedInstances.TryGetValue((root, slot), out var instances) && instances.Exists(instance => ReferenceEquals(instance.Self, column))) return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -3297,11 +3311,12 @@ namespace PeachBrackets.Html.Fragmentation
                         new LineFragment(local, null,
                             new SliceGeometry(
                                 Localize(UnbrokenBlockStripOf(draft, bounds), draft.OriginY),
-                                Localize(BandCut(bounds, draft.Box, draft.Region, draft.Shift), draft.OriginY),
+                                Localize(BandCut(bounds, draft.Box, BetweenTheRepeatedGroups(draft, bounds), draft.Shift), draft.OriginY),
                                 HasLeftEdge: true, HasRightEdge: true,
                                 HasTopEdge: !ResumesAnEarlierFragment(draft),
                                 HasBottomEdge: !ContinuesIntoALaterFragment(draft),
-                                CutAt: CutAboveTheFootOf(draft, bounds)))
+                                CutAt: CutAboveTheFootOf(draft, bounds),
+                                BeginsAt: BeginsBelowTheHeadOf(draft, bounds)))
                     ];
                 }
 
@@ -3419,9 +3434,9 @@ namespace PeachBrackets.Html.Fragmentation
         {
             if (!_continuationShells.TryGetValue(box, out var shells)) return null;
 
-            foreach (var rect in shells.Values)
+            foreach (var shell in shells)
             {
-                if (region.Contains(rect)) return rect;
+                if (region.Contains(shell.Rect)) return shell.Rect;
             }
 
             return null;
@@ -3443,9 +3458,12 @@ namespace PeachBrackets.Html.Fragmentation
         {
             if (!_continuationShells.TryGetValue(draft.Key.Box, out var shells)) return false;
 
-            foreach (var rect in shells.Values)
+            foreach (var shell in shells)
             {
-                if (rect.Top >= draft.Region.Bottom - BandOverlapEpsilon) return true;
+                if (shell.Rect.Top >= draft.Region.Bottom - BandOverlapEpsilon) return true;
+
+                // The next column of the same page begins beside this one.
+                if (shell.Column is not null && draft.Region.Right is { } right && shell.Slot == draft.Slot.Index && shell.Rect.Left >= right - BandOverlapEpsilon) return true;
             }
 
             return false;
@@ -4888,8 +4906,53 @@ namespace PeachBrackets.Html.Fragmentation
                 FootRoom: container.TotalBandEndReservationFor(slot.Index));
         }
 
-        private static double? CutAboveTheFootOf(Draft draft, Rect bounds) =>
-            draft.Region.CutAboveTheFoot(draft.Box, Displaced(bounds, draft.Shift)) is { } cut ? cut - draft.Shift - draft.OriginY : null;
+        private double? CutAboveTheFootOf(Draft draft, Rect bounds) =>
+            BetweenTheRepeatedGroups(draft, bounds).CutAboveTheFoot(draft.Box, Displaced(bounds, draft.Shift)) is { } cut ? cut - draft.Shift - draft.OriginY : null;
+
+        private double? BeginsBelowTheHeadOf(Draft draft, Rect bounds) =>
+            BetweenTheRepeatedGroups(draft, bounds) is var region && region.Top > draft.Region.Top ? region.Top - draft.Shift - draft.OriginY : null;
+
+        /// <summary>
+        /// The region of <paramref name="draft"/> without the header and the footer that the table it is in repeats there, for a box in the rows that comes from the
+        /// page before or goes on to the next (css-tables-3 section 6.2: they take their room from the page). Of tables in one another it is the innermost that repeats one.
+        /// </summary>
+        private FragmentRegion BetweenTheRepeatedGroups(Draft draft, Rect bounds)
+        {
+            var region = draft.Region;
+            var landed = Displaced(bounds, draft.Shift);
+            var comes = landed.Top < region.Top - EdgeEpsilon;
+            var goesOn = landed.Bottom > region.Bottom + EdgeEpsilon;
+
+            for (var part = draft.Box; (comes || goesOn) && !part.IsAbsolutelyPositioned && part.ParentBox is { } parent; part = parent)
+            {
+                if (!(part.IsTableRowGroupBox || part.DerivedStyle.ActualDisplay == Keywords.TableRow)
+                    || !_capturedInstances.TryGetValue((parent, draft.Slot.Index), out var instances)) continue;
+
+                foreach (var instance in instances)
+                {
+                    if (instance.DetachedSourceRoot is not { } group || ReferenceEquals(group, part)) continue;
+
+                    // In columns each has its own.
+                    var place = ClipSourceBoundsOf(group, instance.Geometry);
+                    if (place.Left < region.Left - EdgeEpsilon || place.Left > region.Right + EdgeEpsilon) continue;
+
+                    var spacing = parent.BorderCollapse.Value == BorderCollapseMode.Collapse ? 0 : parent.ActualBorderSpacingVertical;
+                    if (group.DerivedStyle.ActualDisplay == Keywords.TableFooterGroup)
+                    {
+                        if (!goesOn) continue;
+                        goesOn = false;
+                        region = region with { FootRoom = Math.Max(region.FootRoom, region.Bottom - place.Top + spacing) };
+                    }
+                    else if (comes)
+                    {
+                        comes = false;
+                        region = region with { Top = Math.Max(region.Top, place.Bottom + spacing) };
+                    }
+                }
+            }
+
+            return region;
+        }
 
         /// <summary>
         /// A document-space rectangle cut to <paramref name="region"/>'s content band — the box fragment

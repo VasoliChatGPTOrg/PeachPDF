@@ -1448,8 +1448,8 @@ namespace PeachBrackets.Html.Dom
             token is BlockBreakToken { IsColumnSpanHandoff: true };
 
         /// <summary>
-        /// The boxes <paramref name="token"/> says continue past this column — the chain from the container
-        /// down to the box that stopped, minus the container itself, which is not a fragment of this column.
+        /// The boxes <paramref name="token"/> says continue past this column — the chains from the container
+        /// down to the boxes that stopped, minus the container itself, which is not a fragment of this column.
         /// </summary>
         /// <remarks>
         /// Read off the break record rather than inferred from geometry, because that is what the record is:
@@ -1462,14 +1462,18 @@ namespace PeachBrackets.Html.Dom
             if (token is not BlockBreakToken { ChildToken: not null } block) return NoBoxes;
 
             var continuing = new HashSet<CssBox>();
-
-            for (var link = block.ChildToken; link is not null;)
-            {
-                continuing.Add(link.Box);
-                link = link is BlockBreakToken { ChildToken: { } child } ? child : null;
-            }
+            Add(block.ChildToken);
 
             return continuing;
+
+            // The cells of a table row and the items of a flexbox or grid are parallel flows, each with a record of its own.
+            void Add(BreakToken link)
+            {
+                continuing.Add(link.Box);
+                if (link is BlockBreakToken { ChildToken: { } child }) Add(child);
+
+                foreach (var flow in link.FanOutContinuations) Add(flow);
+            }
         }
 
         /// <summary>

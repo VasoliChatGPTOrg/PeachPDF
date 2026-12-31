@@ -2214,6 +2214,10 @@ namespace PeachBrackets.Html.Dom
             if (_gridLineSource is { Snapshot: null } && first < end && (line == 0 || line == grid.ColumnCount))
                 return line == 0 == _columnsRunFromTheRight ? _rowsRight : _rowsLeft;
 
+            // A repeated header or footer with fewer cells than the table has columns: the lines after its last cell are where the columns are.
+            if (_gridLineSource is { Snapshot: not null } && line > 0 && GetGridLineX(grid, line - 1) is { } before)
+                return _columnsRunFromTheRight ? before - _columnWidths![line - 1] : before + _columnWidths![line - 1];
+
             return null;
         }
 
@@ -7776,7 +7780,7 @@ namespace PeachBrackets.Html.Dom
         {
             if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false } container) return (false, rowMaxBottom);
 
-            var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RepeatedFooterHeight;
+            var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RepeatedFooterHeight - RoomTheFootKeepsIn(container, cursor.SlotIndex);
             return (isStopped || rowMaxBottom > foot, isStopped ? Math.Max(rowMaxBottom, foot) : rowMaxBottom);
         }
 
