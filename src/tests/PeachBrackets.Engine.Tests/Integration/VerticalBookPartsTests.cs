@@ -182,21 +182,22 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public void TheTextOfAPageHeader_IsSplitWhereItsFontHasNoLetters()
+        public async Task TheTextOfAPageHeader_IsSplitWhereItsFontHasNoLetters()
         {
             // As the text of the page is (css-fonts-4 section 5.3): the letters its font lacks came out as empty boxes.
             var context = new HtmlRenderContext();
-            BundledFonts.RegisterFont(context, BundledFonts.Ttf, "Source Sans 3").GetAwaiter().GetResult();
-            BundledFonts.RegisterFont(context, BundledFonts.Cjk, "Noto Sans JP").GetAwaiter().GetResult();
+            await BundledFonts.RegisterFont(context, BundledFonts.Ttf, "Source Sans 3");
+            await BundledFonts.RegisterFont(context, BundledFonts.Cjk, "Noto Sans JP");
 
             var sheet = new StylesheetParser().Parse("p{font-family:'Source Sans 3','Noto Sans JP';font-size:10pt}");
             var style = sheet.StyleRules.Cast<StyleRule>().Single().Style;
-            var font = MarginBoxRenderer.BuildFont(style, null, context);
-            var runs = MarginBoxRenderer.FontRunsOf("Chapter 漢字, 1", font, style, null, context);
+            var font = MarginBoxTextHarness.FontOf(style, null, context);
+            var runs = await MarginBoxTextHarness.DrawnAsync("Chapter 漢字, 1", style, null, context);
 
-            Assert.Equal(["Chapter ", "漢字", ", 1"], runs.Select(run => "Chapter 漢字, 1".Substring(run.Start, run.Length)));
+            Assert.Equal(["Chapter", "漢", "字", ",", "1"], runs.Select(run => run.Text));
             Assert.True(runs[1].Font.HasGlyph(new System.Text.Rune('漢')) && !font.HasGlyph(new System.Text.Rune('漢')));
-            Assert.Equal(runs[0].Font.FaceKey, runs[2].Font.FaceKey);
+            Assert.Equal(runs[1].Font.FaceKey, runs[2].Font.FaceKey);
+            Assert.All([runs[0], runs[3], runs[4]], run => Assert.Equal(font.FaceKey, run.Font.FaceKey));
         }
 
         [Fact]

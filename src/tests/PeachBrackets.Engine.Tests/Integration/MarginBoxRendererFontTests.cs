@@ -2,15 +2,14 @@ using PeachPDF.Rendering;
 using PeachDrawing.PDF;
 using PeachBrackets.Css;
 using PeachDrawing.Core;
-using PeachBrackets.Html.Dom;
+using PeachBrackets.Engine.Tests.TestSupport;
 using PeachBrackets.Html.Utils;
 using System.Linq;
 
 namespace PeachBrackets.Engine.Tests.Integration
 {
     /// <summary>
-    /// Direct unit tests for <see cref="MarginBoxRenderer.BuildFont"/> — the font-resolution step for
-    /// @page margin-box text (<c>@top-left</c>, <c>@bottom-right</c>, etc.). Exercised directly (rather
+    /// Direct unit tests for the font of @page margin-box text (<c>@top-left</c>, <c>@bottom-right</c>, etc.), which is a box that inherits from the page context. Exercised directly (rather
     /// than through full HTML→PDF generation + rendered-text extraction) per this repo's testing
     /// conventions: PeachPDF embeds subsetted fonts, so decoded PDF content-stream <c>Tj</c> operands are
     /// glyph indices, not literal ASCII text. These are the direct regression tests for the bug where
@@ -28,7 +27,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var pageStyle = ParseDeclarations("font-family: serif;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, pageStyle, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, pageStyle, renderContext);
             var expected = renderContext.GetFont("monospace", DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
             Assert.Equal(expected!.Typeface!.FamilyName, font.Typeface!.FamilyName);
@@ -43,7 +42,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var pageStyle = ParseDeclarations("font-family: monospace;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, pageStyle, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, pageStyle, renderContext);
             var expected = renderContext.GetFont("monospace", DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
             Assert.Equal(expected!.Typeface!.FamilyName, font.Typeface!.FamilyName);
@@ -55,7 +54,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("content: \"x\";");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
             var expected = renderContext.GetFont(DefaultFontResolver.DefaultFont, DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
             Assert.Equal(expected!.Typeface!.FamilyName, font.Typeface!.FamilyName);
@@ -68,7 +67,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("font-family: \"NonexistentFontXYZ\", monospace;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
             var expected = renderContext.GetFont("monospace", DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
             Assert.Equal(expected!.Typeface!.FamilyName, font.Typeface!.FamilyName);
@@ -80,7 +79,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("font-weight: bold;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
 
             Assert.True(font.Typeface!.IsBold);
         }
@@ -91,7 +90,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("font-weight: 700;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
 
             Assert.True(font.Typeface!.IsBold);
         }
@@ -102,7 +101,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("font-style: italic;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
 
             Assert.True(font.Typeface!.IsItalic);
         }
@@ -113,7 +112,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var marginStyle = ParseDeclarations("font-size: large;");
             var renderContext = NewRenderContext();
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
 
             Assert.Equal(DefaultFontResolver.FontSize + 2, font.Size, 3);
         }
@@ -125,7 +124,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var renderContext = NewRenderContext();
             renderContext.PixelsPerPoint = 1.5;
 
-            var font = MarginBoxRenderer.BuildFont(marginStyle, null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(marginStyle, null, renderContext);
 
             Assert.Equal(20.0, font.Size, 3);
         }
@@ -135,7 +134,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             // Locks in the numeric-convention assumption FontSizeResolver's fallback path relies on:
             // CssValueParser.ParseLength and DomParser.ParseLengthToPdfPoints must agree for a bare `pt`
-            // value, since BuildFont tries the latter first and only falls back to the former for
+            // value, since the renderer tries the latter first and only falls back to the former for
             // keywords/relative units it can't handle.
             var direct = PeachBrackets.Html.Parse.DomParser.ParseLengthToPdfPoints("14pt");
             var viaSharedTable = FontSizeResolver.Resolve("14pt", DefaultFontResolver.FontSize, DefaultFontResolver.FontSize);
@@ -152,10 +151,10 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task QuotedOrEscapedFamilyName_SelectsTheSameFaceAsTheUnquotedName(string familyValue)
         {
             var renderContext = await NewRenderContextWithFontAsync("Peach Sans");
-            var unquoted = MarginBoxRenderer.BuildFont(ParseDeclarations("font-family: Peach Sans;"), null, renderContext);
+            var unquoted = MarginBoxTextHarness.FontOf(ParseDeclarations("font-family: Peach Sans;"), null, renderContext);
             var defaultFont = renderContext.GetFont(DefaultFontResolver.DefaultFont, DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
-            var font = MarginBoxRenderer.BuildFont(ParseDeclarations($"font-family: {familyValue};"), null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(ParseDeclarations($"font-family: {familyValue};"), null, renderContext);
 
             Assert.NotEqual(defaultFont!.Typeface!.FamilyName, unquoted.Typeface!.FamilyName);
             Assert.Equal(unquoted.Typeface!.FamilyName, font.Typeface!.FamilyName);
@@ -170,8 +169,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.NotEqual(generic!.Typeface!.FamilyName, peach!.Typeface!.FamilyName);
 
             // No family is registered under the name "serif", so the quoted spelling is skipped and the next family wins.
-            var quoted = MarginBoxRenderer.BuildFont(ParseDeclarations("font-family: \"serif\", \"Peach Sans\";"), null, renderContext);
-            var unquoted = MarginBoxRenderer.BuildFont(ParseDeclarations("font-family: serif, \"Peach Sans\";"), null, renderContext);
+            var quoted = MarginBoxTextHarness.FontOf(ParseDeclarations("font-family: \"serif\", \"Peach Sans\";"), null, renderContext);
+            var unquoted = MarginBoxTextHarness.FontOf(ParseDeclarations("font-family: serif, \"Peach Sans\";"), null, renderContext);
 
             Assert.Equal(peach.Typeface!.FamilyName, quoted.Typeface!.FamilyName);
             Assert.Equal(generic.Typeface!.FamilyName, unquoted.Typeface!.FamilyName);
@@ -183,7 +182,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var renderContext = await NewRenderContextWithFontAsync("serif");
             var registered = renderContext.GetFont("serif", DefaultFontResolver.FontSize, PaintFontStyle.Regular);
 
-            var font = MarginBoxRenderer.BuildFont(ParseDeclarations("font-family: \"serif\";"), null, renderContext);
+            var font = MarginBoxTextHarness.FontOf(ParseDeclarations("font-family: \"serif\";"), null, renderContext);
 
             Assert.True(renderContext.IsRegisteredFontFamily("serif"));
             Assert.Equal(registered!.Typeface!.FamilyName, font.Typeface!.FamilyName);

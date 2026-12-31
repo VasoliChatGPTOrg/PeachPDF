@@ -309,26 +309,20 @@ namespace PeachBrackets.Html.Pages
             // Restore to pre-content state so margin boxes render in absolute page coordinates
             contentShift?.Dispose();
 
+            var marginBoxPage = new MarginBoxPage(
+                new Size(geom.SheetWidthPt, geom.SheetHeightPt), mL, mT, mR, mB, _container.PageCounterFor(pageNumber - 1), _container.TotalPagesOverride ?? totalPages, pageY);
+            MarginBoxContents? marginBoxContents = null;
+
             if (applicableMargins.Count > 0)
             {
+                using (var measuring = Lease())
+                {
+                    marginBoxContents = await MarginBoxContents.For(measuring, _container, _renderContext, marginBoxPage, applicableMargins, applicablePageStyle, marginBoxImageCache,
+                        (rule, _) => new ValueTask<MarginBoxExtent?>(fragmentainer.MarginBoxes.FirstOrDefault(box => box.BoxName == MarginBoxRenderer.NameOf(rule))?.Extent));
+                }
+
                 using var marginBoxCanvas = Lease();
-                await MarginBoxRenderer.Render(
-                    marginBoxCanvas,
-                    new Size(geom.SheetWidthPt, geom.SheetHeightPt),
-                    mL,
-                    mT,
-                    mR,
-                    mB,
-                    applicableMargins,
-                    _container.PageCounterFor(pageNumber - 1),
-                    _container.TotalPagesOverride ?? totalPages,
-                    pageY,
-                    _container.NamedStrings,
-                    _renderContext,
-                    applicablePageStyle,
-                    _container,
-                    marginBoxImageCache,
-                    marginBoxBackgroundImageCache);
+                await MarginBoxRenderer.Render(marginBoxCanvas, marginBoxPage, applicableMargins, marginBoxContents!, _renderContext, _container, marginBoxBackgroundImageCache);
             }
 
             // A rule can be content:element(...) with no matching position:running(...) anywhere (yet)
@@ -340,8 +334,7 @@ namespace PeachBrackets.Html.Pages
             if (hasElementMarginBoxes)
             {
                 await PaintElementMarginBoxes(Lease(), _renderContext, _container, fragmentainer.MarginBoxes,
-                    new Size(geom.SheetWidthPt, geom.SheetHeightPt), mL, mT, mR, mB, applicableMargins, applicablePageStyle,
-                    marginBoxBackgroundImageCache);
+                    marginBoxPage, applicableMargins, marginBoxContents!, marginBoxBackgroundImageCache);
             }
 
             if (extras.Marks != PageMarkKinds.None)
@@ -476,8 +469,7 @@ namespace PeachBrackets.Html.Pages
         /// </remarks>
         private static async ValueTask PaintElementMarginBoxes(
             CanvasLease lease, RenderContext renderContext, HtmlContainerInt htmlContainer, IReadOnlyList<MarginBoxFragment> marginBoxes,
-            Size pageSize, double marginLeft, double marginTop, double marginRight, double marginBottom,
-            IReadOnlyList<MarginStyleRule> margins, StyleDeclaration? pageStyle,
+            MarginBoxPage page, IReadOnlyList<MarginStyleRule> margins, MarginBoxContents contents,
             Dictionary<string, IReadOnlyList<CssImage?>?> backgroundImageCache)
         {
             var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
@@ -489,21 +481,21 @@ namespace PeachBrackets.Html.Pages
                 ? new HashSet<string>(marginBoxes.Select(m => m.BoxName), StringComparer.OrdinalIgnoreCase)
                 : [];
 
-            async ValueTask PaintRuleOwnBackgroundAndBorder(string boxName, MarginStyleRule rule)
+            async ValueTask PaintRuleOwnBackgroundAndBorder(string boxName, MarginStyleRule rule, Rect? laidOutRect)
             {
-                var outerRect = MarginBoxRenderer.GetMarginBoxRect(boxName, pageSize,
-                    marginLeft, marginTop, marginRight, marginBottom, margins, pageStyle, remPt);
-                var cbWidth = MarginBoxRenderer.MarginAreaWidth(boxName, pageSize, marginLeft, marginRight);
-                var cbHeight = MarginBoxRenderer.MarginAreaHeight(boxName, pageSize, marginTop, marginBottom);
+                var outerRect = laidOutRect ?? MarginBoxRenderer.GetMarginBoxRect(boxName, page.Sheet,
+                    page.Left, page.Top, page.Right, page.Bottom, margins, contents.PageStyle, remPt, contents.Extents);
+                var cbWidth = MarginBoxRenderer.MarginAreaWidth(boxName, page.Sheet, page.Left, page.Right);
+                var cbHeight = MarginBoxRenderer.MarginAreaHeight(boxName, page.Sheet, page.Top, page.Bottom);
 
-                await MarginBoxRenderer.PaintBackgroundAndBorder(pdfCanvas, outerRect, pageSize, rule, pageStyle, remPt,
+                await MarginBoxRenderer.PaintBackgroundAndBorder(pdfCanvas, outerRect, page.Sheet, rule, contents.PageStyle, remPt,
                     cbWidth, cbHeight, renderContext, htmlContainer, backgroundImageCache);
             }
 
             foreach (var marginBox in marginBoxes)
             {
                 if (MarginBoxRenderer.FindMargin(margins, marginBox.BoxName) is { } rule)
-                    await PaintRuleOwnBackgroundAndBorder(marginBox.BoxName, rule);
+                    await PaintRuleOwnBackgroundAndBorder(marginBox.BoxName, rule, marginBox.OuterRect);
 
                 painter.PaintDetached(pdfCanvas, marginBox.Content);
             }
@@ -518,7 +510,7 @@ namespace PeachBrackets.Html.Pages
                 if (string.IsNullOrEmpty(contentValue) || !MarginBoxRenderer.TryParseElementFunction(contentValue, out _, out _))
                     continue;
 
-                await PaintRuleOwnBackgroundAndBorder(boxName, rule);
+                await PaintRuleOwnBackgroundAndBorder(boxName, rule, null);
             }
         }
 

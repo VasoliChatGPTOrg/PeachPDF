@@ -3498,6 +3498,7 @@ namespace PeachBrackets.Html
             var totalPages = tree.Fragmentainers.Count;
             var remPt = PageLengthContext?.RemPt ?? DefaultFontResolver.FontSize;
             var hasRunningElements = _runningElements.Count > 0;
+            var marginBoxImages = new Dictionary<string, CssImage?>();
 
             var updated = new List<FragmentainerFragment>(totalPages);
             var pageNumber = 0;
@@ -3524,6 +3525,42 @@ namespace PeachBrackets.Html
                     var applicableMargins = MarginRulesOf(pageNumber, activeName, isBlankPage);
                     var applicablePageStyle = PageStyleOf(pageNumber, activeName, isBlankPage);
 
+                    var marginBoxPage = new MarginBoxPage(
+                        sheetSizePt, geom.MarginLeftPt, geom.MarginTopPt, geom.MarginRightPt, geom.MarginBottomPt, PageCounterFor(pageNumber - 1), totalPages, pageY);
+
+                    var contents = await MarginBoxContents.For(g, this, RenderContext!, marginBoxPage, applicableMargins, applicablePageStyle, marginBoxImages, async (rule, width) =>
+                    {
+                        if (RunningBoxOf(rule) is not { } box) return null;
+
+                        MarginBoxExtent? extent = null;
+                        await WithPageCounters(async () => extent = await RunningElementLayout.MeasureRunningElementFor(g, box, width * ppp, this));
+                        return extent is { } measured ? new MarginBoxExtent(measured.Min / ppp, measured.Max / ppp) : null;
+                    });
+                    applicablePageStyle = contents.PageStyle;
+
+                    CssBox? RunningBoxOf(MarginStyleRule rule) =>
+                        MarginBoxRenderer.TryParseElementFunction(rule.Style.Content, out var name, out var keyword)
+                            ? MarginBoxRenderer.ResolveRunningElement(name, keyword, SlotStartingAt(pageY), SlotStartingAt, _runningElements)
+                            : null;
+
+                    // Scoped to one call so counter(page)/counter(pages) inside the
+                    // running element resolve against the page it is being laid out for. Cleared in a
+                    // finally so an exception mid-layout cannot leak a page number into the ordinary
+                    // document-counter path.
+                    async ValueTask WithPageCounters(Func<ValueTask> layOut)
+                    {
+                        RunningElementPageContext = (pageNumber, totalPages);
+                        RunningElementPageCounter = PageCounterFor(pageNumber - 1);
+                        try
+                        {
+                            await layOut();
+                        }
+                        finally
+                        {
+                            RunningElementPageContext = null;
+                        }
+                    }
+
                     foreach (var marginRule in applicableMargins)
                     {
                         var boxName = marginRule.Selector?.Text?.Trim().ToLowerInvariant();
@@ -3532,45 +3569,23 @@ namespace PeachBrackets.Html
                         var contentValue = marginRule.Style.Content;
                         if (string.IsNullOrEmpty(contentValue)) continue;
 
-                        if (!MarginBoxRenderer.TryParseElementFunction(contentValue, out var name, out var keyword))
-                            continue;
+                        if (RunningBoxOf(marginRule) is not { } runningBox) continue;
 
-                        var currentPageIndex = SlotStartingAt(pageY);
-                        var runningBox = MarginBoxRenderer.ResolveRunningElement(
-                            name, keyword, currentPageIndex, SlotStartingAt, _runningElements);
-                        if (runningBox is null) continue;
-
-                        var rectPt = MarginBoxRenderer.GetMarginBoxRect(
+                        var outerRect = MarginBoxRenderer.GetMarginBoxRect(
                             boxName, sheetSizePt, geom.MarginLeftPt, geom.MarginTopPt, geom.MarginRightPt, geom.MarginBottomPt,
-                            applicableMargins, applicablePageStyle, remPt);
+                            applicableMargins, applicablePageStyle, remPt, contents.Extents);
                         // The same margin/padding the text path applies (see
                         // MarginBoxRenderer.ApplyBoxModel). Without it a margin box holding element()
                         // ignores its own box model, which is how a footer band on a shallow page margin
                         // has no way to grow upward over the content the way a browser's overlay does.
-                        rectPt = MarginBoxRenderer.ApplyBoxModel(rectPt, marginRule, applicablePageStyle, remPt,
+                        var rectPt = MarginBoxRenderer.ApplyBoxModel(outerRect, marginRule, applicablePageStyle, remPt,
                             MarginBoxRenderer.MarginAreaWidth(boxName, sheetSizePt, geom.MarginLeftPt, geom.MarginRightPt),
                             MarginBoxRenderer.MarginAreaHeight(boxName, sheetSizePt, geom.MarginTopPt, geom.MarginBottomPt));
                         if (rectPt.Width <= 0 || rectPt.Height <= 0) continue;
 
                         var pixelRect = new Rect(rectPt.X * ppp, rectPt.Y * ppp, rectPt.Width * ppp, rectPt.Height * ppp);
 
-                        // Scoped to this one call so counter(page)/counter(pages) inside the
-                        // running element resolve against the page it is being laid out for. Cleared in a
-                        // finally so an exception mid-layout cannot leak a page number into the ordinary
-                        // document-counter path.
-                        async ValueTask LayoutRunning(Rect rect)
-                        {
-                            RunningElementPageContext = (pageNumber, totalPages);
-                            RunningElementPageCounter = PageCounterFor(pageNumber - 1);
-                            try
-                            {
-                                await RunningElementLayout.LayoutRunningElementFor(g, runningBox, rect, this);
-                            }
-                            finally
-                            {
-                                RunningElementPageContext = null;
-                            }
-                        }
+                        ValueTask LayoutRunning(Rect rect) => WithPageCounters(() => RunningElementLayout.LayoutRunningElementFor(g, runningBox, rect, this));
 
                         await LayoutRunning(pixelRect);
 
@@ -3578,7 +3593,7 @@ namespace PeachBrackets.Html
                         // does in a table cell (default middle). The box is laid out top-aligned first to
                         // learn its height, then laid out again lower in the rect; content taller than
                         // the box has no free space and stays at the top.
-                        var verticalAlign = MarginBoxRenderer.ResolveVerticalAlign(marginRule.Style, applicablePageStyle, boxName);
+                        var verticalAlign = MarginBoxRenderer.ResolveVerticalAlign(marginRule.Style, boxName);
                         if (verticalAlign != "top")
                         {
                             var outerHeight = runningBox.ActualBottom - runningBox.Location.Y
@@ -3593,7 +3608,7 @@ namespace PeachBrackets.Html
 
                         var content = MarginBoxContentFragmentBuilder.Build(runningBox);
 
-                        (marginBoxes ??= []).Add(new MarginBoxFragment(boxName, content));
+                        (marginBoxes ??= []).Add(new MarginBoxFragment(boxName, content, outerRect, contents.Extents.TryGetValue(boxName, out var needed) ? needed : null));
                     }
                 }
 

@@ -19,233 +19,103 @@ namespace PeachBrackets.Html.Dom
     internal static class MarginBoxRenderer
     {
         /// <summary>
-        /// Renders every applicable margin box. <paramref name="margins"/> is the effective, already
-        /// cascade-merged set of margin-box declarations for this page (see
-        /// <c>PdfGenerator.SelectApplicableMarginRules</c>) — not necessarily all from the same
-        /// <c>@page</c> rule, since <c>@page</c> rules cascade per-declaration like any other CSS.
-        /// <paramref name="pageStyle"/> is the page context's own top-level declarations (see
-        /// <c>PdfGenerator.SelectApplicablePageStyle</c>), consulted as a font-property
-        /// inheritance fallback for margin boxes that don't set their own <c>font-family</c>/
-        /// <c>font-size</c>/<c>font-weight</c>/<c>font-style</c> — per CSS Paged Media, margin boxes
-        /// inherit these from their page context.
+        /// Paints the margin boxes of one page. <paramref name="margins"/> are the rules that apply to it, merged
+        /// declaration by declaration over all matching <c>@page</c> rules, and <paramref name="contents"/> is what
+        /// they hold on this page: its text already has what it inherits from the page and the root element.
         /// </summary>
         public static async ValueTask Render(
             Canvas canvas,
-            Size pageSize,
-            double marginLeft,
-            double marginTop,
-            double marginRight,
-            double marginBottom,
+            MarginBoxPage page,
             IReadOnlyList<MarginStyleRule> margins,
-            int pageNumber,
-            int totalPages,
-            double pageY,
-            IReadOnlyList<NamedString> namedStrings,
+            MarginBoxContents contents,
             RenderContext renderContext,
-            StyleDeclaration? pageStyle,
             HtmlContainerInt htmlContainer,
-            Dictionary<string, CssImage?> imageCache,
             Dictionary<string, IReadOnlyList<CssImage?>?> backgroundImageCache)
         {
-            foreach (var marginRule in margins)
+            var remPt = htmlContainer.PageLengthContext?.RemPt ?? DefaultFontResolver.FontSize;
+            var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
+
+            // content: element() (css-gcpm-3) is a box of the document, which HtmlContainerInt lays out for the page and PagePainter paints, with the background and border of its margin box.
+            List<(MarginStyleRule Rule, string Name, Rect Outer)> boxes = [];
+            foreach (var rule in margins)
             {
-                var boxName = marginRule.Selector?.Text?.Trim().ToLowerInvariant();
-                if (string.IsNullOrEmpty(boxName))
-                    continue;
+                if (NameOf(rule) is not { } name || !IsGenerated(rule) || (ShownContentOf(rule) is { } content && TryParseElementFunction(content, out _, out _))) continue;
+                boxes.Add((rule, name, GetMarginBoxRect(name, page.Sheet, page.Left, page.Top, page.Right, page.Bottom, margins, contents.PageStyle, remPt, contents.Extents)));
+            }
 
-                var contentValue = WithoutAlternative(marginRule.Style.Content);
+            if (boxes.Count == 0) return;
 
-                // content: element() (css-gcpm-3) is handled entirely by HtmlContainerInt's own margin-box
-                // layout phase - a real CssBox subtree needs real layout, which this text/image-only
-                // pipeline cannot give it - and painted (background/border included) from
-                // PdfGenerator.PaintElementMarginBoxes instead.
-                if (!string.IsNullOrEmpty(contentValue) && TryParseElementFunction(contentValue, out _, out _))
-                    continue;
+            // A running head is no part of the document's structure (ISO 14289-1 section 7.8 has it be an artifact).
+            using var artifact = htmlContainer.StructureTagBuilder is { IsInMarkedContent: false } tags ? tags.OpenArtifact(canvas) : null;
 
-                var remPt = htmlContainer.PageLengthContext?.RemPt ?? DefaultFontResolver.FontSize;
-                var outerRect = GetMarginBoxRect(boxName, pageSize, marginLeft, marginTop, marginRight, marginBottom, margins,
-                    pageStyle, remPt);
-                var cbWidth = MarginAreaWidth(boxName, pageSize, marginLeft, marginRight);
-                var cbHeight = MarginAreaHeight(boxName, pageSize, marginTop, marginBottom);
+            // The backgrounds go first, so that none covers the text of a box beside it that has more lines than room.
+            foreach (var (rule, name, outer) in boxes)
+            {
+                await PaintBackgroundAndBorder(canvas, outer, page.Sheet, rule, contents.PageStyle, remPt, MarginAreaWidth(name, page.Sheet, page.Left, page.Right),
+                    MarginAreaHeight(name, page.Sheet, page.Top, page.Bottom), renderContext, htmlContainer, backgroundImageCache);
+            }
 
-                // Background/border paint unconditionally (a margin box can have a decorative background
-                // with no content at all) - gated on their own border-box rect rather than the content
-                // rect below, so a box whose content is empty/none still gets them.
-                await PaintBackgroundAndBorder(canvas, outerRect, pageSize, marginRule, pageStyle, remPt,
-                    cbWidth, cbHeight, renderContext, htmlContainer, backgroundImageCache);
+            foreach (var (rule, name, outer) in boxes)
+            {
+                var rect = ApplyBoxModel(outer, rule, contents.PageStyle, remPt, MarginAreaWidth(name, page.Sheet, page.Left, page.Right), MarginAreaHeight(name, page.Sheet, page.Top, page.Bottom));
+                if (rect.Width <= 0 || rect.Height <= 0) continue;
 
-                if (string.IsNullOrEmpty(contentValue) ||
-                    contentValue.Equals("none", StringComparison.OrdinalIgnoreCase) ||
-                    contentValue.Equals("normal", StringComparison.OrdinalIgnoreCase))
-                    continue;
+                var verticalAlign = ResolveVerticalAlign(rule.Style, name);
 
-                var rect = ApplyBoxModel(outerRect, marginRule, pageStyle, remPt, cbWidth, cbHeight);
-                if (rect.Width <= 0 || rect.Height <= 0)
-                    continue;
-
-                var pictures = await ResolvePicturesAmongText(contentValue, renderContext, htmlContainer, imageCache);
-                var image = pictures.Count > 0 ? null : await ResolveContentImage(contentValue, renderContext, htmlContainer, imageCache);
-                if (image != null)
+                if (contents.PictureOf(name) is { } image)
                 {
-                    var position = ResolveImagePosition(marginRule.Style, pageStyle, boxName);
                     // Only a gradient's em/ex/ch stop-position/explicit-radius resolution ever consults
                     // this (issue #827) - skip it for a plain url()/SVG image, which never does.
-                    var emSizePt = image is CssImage.LinearGradient or CssImage.RadialGradient
-                        ? ResolveFontSizePt(marginRule.Style, pageStyle)
-                        : (double?)null;
-                    PaintImage(canvas, image, rect, position, renderContext, htmlContainer, emSizePt, marginRule.Style,
-                        ResolveColor(marginRule.Style, pageStyle, htmlContainer, renderContext));
-                    continue;
+                    var emSizePt = image is CssImage.LinearGradient or CssImage.RadialGradient ? ResolveFontSizePt(rule.Style, contents.PageStyle) : (double?)null;
+                    var position = $"{ResolveTextAlign(rule.Style, contents.PageStyle, name)} {(verticalAlign == "middle" ? "center" : verticalAlign)}";
+                    PaintImage(canvas, image, rect, position, renderContext, htmlContainer, emSizePt, ResolveColor(rule.Style, contents.PageStyle, htmlContainer, renderContext));
                 }
-
-                // pageY is internal-pixel document space, the same space NamedString Ys are registered
-                // in - deriving page attribution from the point-space pageSize/margins here used to
-                // skew it whenever ShrinkToFit made PixelsPerPoint diverge from 1.0.
-                var text = ResolveContent(contentValue, pageNumber, totalPages, pageY, htmlContainer, namedStrings, pictures.Count > 0);
-                if (text == null)
-                    continue;
-
-                var font = BuildFont(marginRule.Style, pageStyle, renderContext);
-                var color = ResolveColor(marginRule.Style, pageStyle, htmlContainer, renderContext);
-                var (horizontal, vertical) = BuildAlignment(marginRule.Style, pageStyle, boxName);
-
-                var visualText = ResolveBidiText(text, marginRule.Style, pageStyle, out var logicalText);
-                var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
-                var rectPx = new Rect(rect.X * pixelsPerPoint, rect.Y * pixelsPerPoint, rect.Width * pixelsPerPoint, rect.Height * pixelsPerPoint);
-
-                if (pictures.Count > 0 && htmlContainer.Root is { } root)
+                else if (contents.TextOf(name) is { } text)
                 {
-                    if (IsRtl(marginRule.Style, pageStyle)) pictures.Reverse();
-
-                    DrawParts(canvas, PartsWithPictures(), font, color, rectPx, horizontal, vertical, (picture, place) => PaintImage(
-                        canvas, picture, new Rect(place.X / pixelsPerPoint, place.Y / pixelsPerPoint, place.Width / pixelsPerPoint, place.Height / pixelsPerPoint), "left top",
-                        renderContext, htmlContainer, null, marginRule.Style, color));
-                    continue;
-
-                    List<LinePart> PartsWithPictures()
-                    {
-                        var parts = new List<LinePart>();
-                        var start = 0;
-
-                        for (var i = 0; i <= visualText.Length; i++)
-                        {
-                            if (i < visualText.Length && visualText[i] != PictureCharacter) continue;
-
-                            var words = visualText[start..i];
-                            parts.AddRange(TextParts(canvas, words, logicalText?[start..i], FontRunsOf(words, font, marginRule.Style, pageStyle, renderContext)));
-                            var drawn = parts.Count(static part => part.Picture is not null);
-                            if (i < visualText.Length && drawn < pictures.Count)
-                                parts.Add(new LinePart("", null, null, pictures[drawn], NaturalSizeOf(pictures[drawn], root, font.Size, pixelsPerPoint)));
-
-                            start = i + 1;
-                        }
-
-                        return parts;
-                    }
+                    await MarginBoxContents.Place(canvas, text, rect, verticalAlign);
+                    MarginBoxContents.Paint(canvas, text, pixelsPerPoint);
                 }
-
-                var runs = FontRunsOf(visualText, font, marginRule.Style, pageStyle, renderContext);
-
-                if (runs.Count > 1)
-                    DrawParts(canvas, TextParts(canvas, visualText, logicalText, runs), font, color, rectPx, horizontal, vertical, null);
-                else
-                    canvas.DrawStringInRect(visualText, runs.Count == 1 ? runs[0].Font : font, color, rectPx, horizontal, vertical, logicalText);
             }
         }
+
+        /// <summary>The name of a margin box in lower case, without the at sign; null for a rule that has none.</summary>
+        internal static string? NameOf(MarginStyleRule rule) => rule.Selector?.Text?.Trim().ToLowerInvariant() is { Length: > 0 } name ? name : null;
+
+        /// <summary>Whether a margin box is one of those at the left or right side of the page, whose heights share the height of its content.</summary>
+        internal static bool IsAtTheSide(string name) => name.StartsWith("left-", StringComparison.Ordinal) || name.StartsWith("right-", StringComparison.Ordinal);
+
+        /// <summary>The <c>content</c> of a margin box without its alternative text; null when it is <c>none</c>, <c>normal</c> or not declared.</summary>
+        internal static string? ShownContentOf(MarginStyleRule rule) =>
+            WithoutAlternative(rule.Style.Content) is { Length: > 0 } content
+            && !content.Equals(Keywords.None, StringComparison.OrdinalIgnoreCase) && !content.Equals(Keywords.Normal, StringComparison.OrdinalIgnoreCase)
+                ? content
+                : null;
 
         /// <summary>
-        /// Splits <paramref name="text"/> into parts that one font each can draw, as text in the page is split: a character that the margin box's own font does not have, or that
-        /// an <c>@font-face</c> declares for a <c>unicode-range</c>, comes from the next family of the list, or from any other font that has it.
+        /// Whether there is a box at all: only where <c>content</c> is not <c>none</c> (css-page-3 section 5.2). A rule that says nothing of the content and gives the box a background or
+        /// border makes a decorative one.
         /// </summary>
-        internal static List<(int Start, int Length, Font Font)> FontRunsOf(
-            string text, Font font, StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
-        {
-            var (familyList, pixelSize, fontStyle) = ResolveFontRequest(style, pageStyle, renderContext);
-            var hasRanges = FontFamilyList.Parse(familyList).Any(family => renderContext.FamilyHasExplicitUnicodeRanges(family.Name));
-            var runs = new List<(int Start, int Length, Font Font)>();
-
-            for (var index = 0; index < text.Length;)
-            {
-                var length = CombiningSequences.LengthAt(text, index);
-                var sequence = text.AsSpan(index, length);
-                var used = font;
-
-                if (DefaultIgnorables.Contains(Rune.GetRuneAt(text, index).Value))
-                    used = runs.Count > 0 ? runs[^1].Font : font;
-                else if (hasRanges || !CombiningSequences.IsSupported(sequence, font.HasGlyph))
-                    used = FontFamilyResolver.Resolve(renderContext, familyList, pixelSize, fontStyle, sequence.ToString()) ?? font;
-
-                if (runs.Count > 0 && (ReferenceEquals(runs[^1].Font, used) || Equals(runs[^1].Font.FaceKey, used.FaceKey)))
-                    runs[^1] = runs[^1] with { Length = runs[^1].Length + length };
-                else
-                    runs.Add((index, length, used));
-
-                index += length;
-            }
-
-            return runs;
-        }
+        internal static bool IsGenerated(MarginStyleRule rule) =>
+            ShownContentOf(rule) is not null
+            || string.IsNullOrEmpty(rule.Style.Content)
+            && (new[] { rule.Style.BackgroundColor, rule.Style.BackgroundImage, rule.Style.BorderTopStyle, rule.Style.BorderRightStyle, rule.Style.BorderBottomStyle, rule.Style.BorderLeftStyle })
+                .Any(static value => !string.IsNullOrEmpty(value) && value != Keywords.None);
 
         /// <summary>The character that stands for a picture in the text of a margin box, as the bidirectional algorithm has it for an inline object.</summary>
-        private const char PictureCharacter = '\uFFFC';
+        internal const char PictureCharacter = '\uFFFC';
 
-        /// <summary>A part of the line of a margin box: text of one font, or a picture.</summary>
-        private readonly record struct LinePart(string Text, string? LogicalText, Font? Font, CssImage? Picture, Size Size);
-
-        private static IEnumerable<LinePart> TextParts(Canvas canvas, string text, string? logicalText, List<(int Start, int Length, Font Font)> runs) =>
-            runs.Select(run =>
-            {
-                var part = text.Substring(run.Start, run.Length);
-                return new LinePart(part, logicalText?.Substring(run.Start, run.Length), run.Font, null, canvas.MeasureString(part, run.Font));
-            });
-
-        /// <summary>
-        /// Draws the parts of a line one after another on the baseline of <paramref name="font"/>, whose height the line has unless a picture on it is higher.
-        /// </summary>
-        private static void DrawParts(
-            Canvas canvas, IEnumerable<LinePart> line, Font font, PaintColor color, Rect rect, BoxAlignment horizontal, BoxAlignment vertical, Action<CssImage, Rect>? drawPicture)
-        {
-            var parts = line.ToList();
-            // A font states its height and ascent once something was measured with it.
-            canvas.MeasureString("x", font);
-
-            var spare = rect.Width - parts.Sum(static part => part.Size.Width);
-            var x = rect.X + (horizontal switch { BoxAlignment.Center => spare / 2, BoxAlignment.End => spare, _ => 0 });
-            var above = Math.Max(font.TextBaselineOffset, parts.Max(static part => part.Picture is null ? 0 : part.Size.Height));
-            var below = rect.Height - above - (font.Height - font.TextBaselineOffset);
-            var baseline = rect.Y + (vertical switch { BoxAlignment.Center => below / 2, BoxAlignment.End => below, _ => 0 }) + above;
-
-            foreach (var part in parts)
-            {
-                if (part.Font is { } used)
-                    canvas.DrawString(part.Text, used, color, new PaintPoint(x, baseline - used.TextBaselineOffset), part.Size, 0, null, null, part.LogicalText);
-                else if (part.Picture is { } picture && part.Size is { Width: > 0, Height: > 0 })
-                    drawPicture?.Invoke(picture, new Rect(x, baseline - part.Size.Height, part.Size.Width, part.Size.Height));
-
-                x += part.Size.Width;
-            }
-        }
-
-        /// <summary>The natural size of a picture among text, in layout units; one that states none is as high or wide as the text's <paramref name="em"/>.</summary>
-        private static Size NaturalSizeOf(CssImage image, CssBox root, double em, double pixelsPerPoint)
+        /// <summary>The natural size in points of a picture that is the whole content of a margin box; nothing for one that states none or could not be read.</summary>
+        internal static Size NaturalSizeOf(CssImage image, CssBox root)
         {
             if (image is not CssImage.Url picture) return default;
 
             if (picture.SvgDocument is { } drawing)
-            {
-                var (width, height, _) = Svg.SvgIntrinsicSize.ResolveForBox(drawing);
-                if (width is { } w && height is { } h) return Points(w, h);
-
-                var (emWidth, emHeight) = Svg.SvgIntrinsicSize.WithinAnEm(drawing, em);
-                return new Size(emWidth, emHeight);
-            }
+                return Svg.SvgIntrinsicSize.ResolveForBox(drawing) is (Width: { } width, Height: { } height, _) ? new Size(width * 0.75, height * 0.75) : default;
 
             if (picture.Image is not { } raster) return default;
 
             var (rasterWidth, rasterHeight) = ImageResolutionResolver.NaturalSize(root, raster);
-            return Points(rasterWidth / picture.Density, rasterHeight / picture.Density);
-
-            Size Points(double width, double height) => new(width * 0.75 * pixelsPerPoint, height * 0.75 * pixelsPerPoint);
+            return new Size(rasterWidth / picture.Density * 0.75, rasterHeight / picture.Density * 0.75);
         }
 
         /// <summary>
@@ -565,7 +435,7 @@ namespace PeachBrackets.Html.Dom
         /// The pictures of a content list that has more in it than one picture, in order; their places in its text are those of <see cref="PictureCharacter"/>. A gradient or barcode
         /// among text has no size and is left out.
         /// </summary>
-        private static async ValueTask<List<CssImage>> ResolvePicturesAmongText(
+        internal static async ValueTask<List<CssImage>> ResolvePicturesAmongText(
             string contentValue, RenderContext renderContext, HtmlContainerInt htmlContainer, Dictionary<string, CssImage?> imageCache)
         {
             var pictures = new List<CssImage>();
@@ -743,8 +613,7 @@ namespace PeachBrackets.Html.Dom
         /// <paramref name="positionList"/> (a CSS <c>background-position</c> value derived from the
         /// box's resolved <c>text-align</c>/<c>vertical-align</c>, so an image follows the same
         /// alignment its text content would - CSS Paged Media Level 3 §7.2), clipped to the box, no
-        /// repeat. The rect arrives in raw, unshrunk PDF-point space (see <see cref="BuildFont"/>'s
-        /// own doc comment), so it is pre-multiplied by <c>PixelsPerPoint</c> into <paramref name="canvas"/>'s
+        /// repeat. The rect arrives in raw, unshrunk PDF-point space so it is pre-multiplied by <c>PixelsPerPoint</c> into <paramref name="canvas"/>'s
         /// own layout-unit space.
         /// <paramref name="htmlContainer"/>'s root box stands in for the (non-existent, for a margin
         /// box) owning <c>CssBox</c> that <see cref="BackgroundLayerResolver"/> needs for potential
@@ -761,7 +630,7 @@ namespace PeachBrackets.Html.Dom
         /// already correctly is.
         /// </summary>
         private static void PaintImage(Canvas canvas, CssImage image, Rect rect, string positionList, RenderContext renderContext,
-            HtmlContainerInt htmlContainer, double? emSizePt, StyleDeclaration style, PaintColor boxColor)
+            HtmlContainerInt htmlContainer, double? emSizePt, PaintColor boxColor)
         {
             // Root is only ever null before the document's initial layout, which has already run by
             // the time page rendering (and so margin-box painting) begins - null here would mean
@@ -983,183 +852,219 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Returns the rectangle (in PDF points) for a named margin box.
-        /// Uses explicit width/height from each box's CSS rule if present; falls back to equal thirds.
+        /// Returns the outer rectangle, in points, of a named margin box (css-page-3 section 5.3): its place along the side of the page is shared with the two other boxes there
+        /// (<see cref="ShareSide"/>), across it the box fills the page margin unless it says otherwise (<see cref="AcrossTheMargin"/>), and a corner box fills its corner.
         /// Relative <c>width</c>/<c>height</c>/<c>min-*</c>/<c>max-*</c> values resolve per
-        /// <see href="https://www.w3.org/TR/css-page-3/#margin-dimension">css-page-3 §8</see>:
-        /// <c>%</c> against the margin-area dimension the box sits in (the content-box width for
-        /// top/bottom rows, the content-box height for left/right columns), <c>em</c>/<c>ex</c>/<c>ch</c>
+        /// <see href="https://www.w3.org/TR/css-page-3/#margin-dimension">css-page-3</see>:
+        /// <c>%</c> against the margin-area dimension the box sits in, <c>em</c>/<c>ex</c>/<c>ch</c>
         /// against the box's own computed font size (<c>ch</c> approximates <c>0.5em</c>), and
         /// <c>rem</c> against the root (<paramref name="remPt"/>). Viewport units (<c>vw</c>/<c>vh</c>/
         /// <c>vmin</c>/<c>vmax</c>, and their logical/small/large/dynamic variants) have no page context
         /// here, resolve to null, and the box sizes as <c>auto</c>.
         /// </summary>
+        /// <param name="name">the name of the box</param>
+        /// <param name="page">the size of the sheet</param>
+        /// <param name="mL">the left page margin</param>
+        /// <param name="mT">the top page margin</param>
+        /// <param name="mR">the right page margin</param>
+        /// <param name="mB">the bottom page margin</param>
+        /// <param name="margins">the margin boxes of the page</param>
+        /// <param name="pageStyle">the declarations of the page context</param>
+        /// <param name="remPt">the font size of the root element</param>
+        /// <param name="extents">the room the content of each box needs along its side; a box that is not in it needs none</param>
         internal static Rect GetMarginBoxRect(string name, Size page, double mL, double mT, double mR, double mB,
-            IReadOnlyList<MarginStyleRule> margins, StyleDeclaration? pageStyle, double remPt)
+            IReadOnlyList<MarginStyleRule> margins, StyleDeclaration? pageStyle, double remPt, IReadOnlyDictionary<string, MarginBoxExtent>? extents = null)
         {
-            var contentLeft   = mL;
-            var contentRight  = page.Width - mR;
-            var contentWidth  = contentRight - contentLeft;
-            var contentTop    = mT;
-            var contentBottom = page.Height - mB;
-            var contentHeight = contentBottom - contentTop;
+            var box = new MarginBoxSizing(pageStyle, remPt);
+            var (width, height) = (page.Width - mL - mR, page.Height - mT - mB);
 
-            // Resolve a margin-box dimension against its own font (em/ex/ch), the root (rem), and the
-            // margin-area extent it sits in (%): contentWidth for width-family props on top/bottom
-            // rows, contentHeight for height-family props on left/right columns. Viewport units (no page
-            // context here - see DomParser.ParseLengthToPdfPoints) come back null → the box sizes as auto.
-            double? ResolveDim(MarginStyleRule? r, string? value, double hundredPercentPt)
+            Rect Row(string side, double top, double thickness, bool isBeforeThePage)
             {
-                if (r is null || string.IsNullOrWhiteSpace(value))
-                    return null;
-                var emPt = ResolveFontSizePt(r.Style, pageStyle);
-                return DomParser.ParseLengthToPdfPoints(value, new PageLengthContext(emPt, remPt, hundredPercentPt));
+                var (x, boxWidth) = ShareSide(name, [$"{side}-left", $"{side}-center", $"{side}-right"], width, margins, box, isHorizontal: true, extents);
+                var (y, boxHeight) = AcrossTheMargin(FindMargin(margins, name), thickness, isBeforeThePage, box, isHorizontal: false);
+                return new Rect(mL + x, top + y, boxWidth, boxHeight);
             }
 
-            // A declared width/height is the CONTENT box (css-page-3 §5.3.2/§5.3.3), so what gets
-            // distributed into the row or column is that plus the box's own margin and padding --
-            // otherwise ApplyBoxModel subtracts them from a slot that never accounted for them and
-            // the box renders narrower than it asked for. An auto dimension stays null and is
-            // unaffected.
-            //
-            // `bmBasis` is the containing block's extent along the axis being added, per css-page-3
-            // §6: contentWidth for a top/bottom row's horizontal edges, contentHeight for a
-            // left/right column's vertical ones. Those are the only two combinations reached here --
-            // PW is only ever asked of a row, PH only of a column.
-            double? Outer(double? contentDim, MarginStyleRule? r, double bmBasis, bool horizontal)
+            Rect Column(string side, double left, double thickness, bool isBeforeThePage)
             {
-                // A non-null contentDim means ResolveDim found a value, which it only does for a
-                // non-null rule.
-                if (contentDim is not { } value) return null;
-                var (start, end) = BoxModelExtent(r!, pageStyle, remPt, bmBasis, horizontal);
-                return value + start + end;
+                var (y, boxHeight) = ShareSide(name, [$"{side}-top", $"{side}-middle", $"{side}-bottom"], height, margins, box, isHorizontal: false, extents);
+                var (x, boxWidth) = AcrossTheMargin(FindMargin(margins, name), thickness, isBeforeThePage, box, isHorizontal: true);
+                return new Rect(left + x, mT + y, boxWidth, boxHeight);
             }
 
-            double? PW(MarginStyleRule? r)    => Outer(ResolveDim(r, r?.Style.Width,     contentWidth), r, contentWidth, true);
-            double? PMinW(MarginStyleRule? r) => Outer(ResolveDim(r, r?.Style.MinWidth,  contentWidth), r, contentWidth, true);
-            double? PMaxW(MarginStyleRule? r) => Outer(ResolveDim(r, r?.Style.MaxWidth,  contentWidth), r, contentWidth, true);
-            double? PH(MarginStyleRule? r)    => Outer(ResolveDim(r, r?.Style.Height,    contentHeight), r, contentHeight, false);
-            double? PMinH(MarginStyleRule? r) => Outer(ResolveDim(r, r?.Style.MinHeight, contentHeight), r, contentHeight, false);
-            double? PMaxH(MarginStyleRule? r) => Outer(ResolveDim(r, r?.Style.MaxHeight, contentHeight), r, contentHeight, false);
+            Rect Corner(double left, double thicknessX, bool isLeft, double top, double thicknessY, bool isTop)
+            {
+                var (x, boxWidth) = AcrossTheMargin(FindMargin(margins, name), thicknessX, isLeft, box, isHorizontal: true);
+                var (y, boxHeight) = AcrossTheMargin(FindMargin(margins, name), thicknessY, isTop, box, isHorizontal: false);
+                return new Rect(left + x, top + y, boxWidth, boxHeight);
+            }
 
-            var tlR = FindMargin(margins, "top-left");
-            var tcR = FindMargin(margins, "top-center");
-            var trR = FindMargin(margins, "top-right");
-            var (tL, tC, tR) = ComputeThreeBoxSizes(contentWidth,
-                PW(tlR), PMinW(tlR), PMaxW(tlR),
-                PW(tcR), PMinW(tcR), PMaxW(tcR),
-                PW(trR), PMinW(trR), PMaxW(trR));
-
-            var blR = FindMargin(margins, "bottom-left");
-            var bcR = FindMargin(margins, "bottom-center");
-            var brR = FindMargin(margins, "bottom-right");
-            var (bL, bC, bR) = ComputeThreeBoxSizes(contentWidth,
-                PW(blR), PMinW(blR), PMaxW(blR),
-                PW(bcR), PMinW(bcR), PMaxW(bcR),
-                PW(brR), PMinW(brR), PMaxW(brR));
-
-            var rtR = FindMargin(margins, "right-top");
-            var rmR = FindMargin(margins, "right-middle");
-            var rbR = FindMargin(margins, "right-bottom");
-            var (rT, rM, rB) = ComputeThreeBoxSizes(contentHeight,
-                PH(rtR), PMinH(rtR), PMaxH(rtR),
-                PH(rmR), PMinH(rmR), PMaxH(rmR),
-                PH(rbR), PMinH(rbR), PMaxH(rbR));
-
-            var ltR = FindMargin(margins, "left-top");
-            var lmR = FindMargin(margins, "left-middle");
-            var lbR = FindMargin(margins, "left-bottom");
-            var (lT, lM, lB) = ComputeThreeBoxSizes(contentHeight,
-                PH(ltR), PMinH(ltR), PMaxH(ltR),
-                PH(lmR), PMinH(lmR), PMaxH(lmR),
-                PH(lbR), PMinH(lbR), PMaxH(lbR));
+            var (right, bottom) = (page.Width - mR, page.Height - mB);
 
             return name switch
             {
-                // ── top row ──
-                "top-left-corner"   => new Rect(0,              0, mL,  mT),
-                "top-left"          => new Rect(contentLeft,    0, tL,  mT),
-                "top-center"        => new Rect(contentLeft + tL, 0, tC, mT),
-                "top-right"         => new Rect(contentLeft + tL + tC, 0, tR, mT),
-                "top-right-corner"  => new Rect(contentRight,   0, mR,  mT),
-
-                // ── right column ──
-                "right-top"         => new Rect(contentRight, contentTop,          mR, rT),
-                "right-middle"      => new Rect(contentRight, contentTop + rT,     mR, rM),
-                "right-bottom"      => new Rect(contentRight, contentTop + rT + rM, mR, rB),
-
-                // ── bottom row ──
-                "bottom-right-corner" => new Rect(contentRight,              contentBottom, mR,  mB),
-                "bottom-right"        => new Rect(contentLeft + bL + bC,     contentBottom, bR,  mB),
-                "bottom-center"       => new Rect(contentLeft + bL,          contentBottom, bC,  mB),
-                "bottom-left"         => new Rect(contentLeft,               contentBottom, bL,  mB),
-                "bottom-left-corner"  => new Rect(0,                         contentBottom, mL,  mB),
-
-                // ── left column ──
-                "left-top"          => new Rect(0, contentTop,          mL, lT),
-                "left-middle"       => new Rect(0, contentTop + lT,     mL, lM),
-                "left-bottom"       => new Rect(0, contentTop + lT + lM, mL, lB),
-
+                "top-left-corner" => Corner(0, mL, true, 0, mT, true),
+                "top-right-corner" => Corner(right, mR, false, 0, mT, true),
+                "bottom-left-corner" => Corner(0, mL, true, bottom, mB, false),
+                "bottom-right-corner" => Corner(right, mR, false, bottom, mB, false),
+                "top-left" or "top-center" or "top-right" => Row("top", 0, mT, true),
+                "bottom-left" or "bottom-center" or "bottom-right" => Row("bottom", bottom, mB, false),
+                "left-top" or "left-middle" or "left-bottom" => Column("left", 0, mL, true),
+                "right-top" or "right-middle" or "right-bottom" => Column("right", right, mR, false),
                 _ => Rect.Empty,
             };
+        }
+
+        /// <summary>Resolves the stated dimensions of a margin box to those of its margin box in the CSS sense: a declared width or height is that of its content.</summary>
+        private readonly record struct MarginBoxSizing(StyleDeclaration? PageStyle, double RemPt)
+        {
+            internal double? Resolve(MarginStyleRule rule, string? value, double available, bool isHorizontal)
+            {
+                if (string.IsNullOrWhiteSpace(value)
+                    || DomParser.ParseLengthToPdfPoints(value, new PageLengthContext(ResolveFontSizePt(rule.Style, PageStyle), RemPt, available)) is not { } length) return null;
+
+                return length + Around(rule, available, isHorizontal);
+            }
+
+            internal double Around(MarginStyleRule rule, double available, bool isHorizontal)
+            {
+                var (start, end) = BoxModelExtent(rule, PageStyle, RemPt, available, isHorizontal);
+                return start + end;
+            }
+        }
+
+        /// <summary>The place and the outer size of a margin box between the edges of the page and the page area, where one box stands alone (css-page-3 section 5.3.3).</summary>
+        private static (double Offset, double Size) AcrossTheMargin(MarginStyleRule? rule, double thickness, bool isBeforeThePage, MarginBoxSizing box, bool isHorizontal)
+        {
+            if (rule is null) return (0, thickness);
+
+            var style = rule.Style;
+            var (size, min, max, before, after) = isHorizontal
+                ? (style.Width, style.MinWidth, style.MaxWidth, style.MarginLeft, style.MarginRight)
+                : (style.Height, style.MinHeight, style.MaxHeight, style.MarginTop, style.MarginBottom);
+
+            var outer = box.Resolve(rule, size, thickness, isHorizontal) ?? thickness;
+            outer = Math.Min(outer, box.Resolve(rule, max, thickness, isHorizontal) ?? double.MaxValue);
+            outer = Math.Max(outer, box.Resolve(rule, min, thickness, isHorizontal) ?? 0);
+
+            var spare = thickness - outer;
+            var (isBeforeAuto, isAfterAuto) = (before == Keywords.Auto && spare > 0, after == Keywords.Auto && spare > 0);
+
+            // Where nothing gives, the margin at the edge of the sheet does: the box stands at the page area.
+            return ((isBeforeAuto, isAfterAuto) switch
+            {
+                (true, true) => spare / 2,
+                (false, true) => 0,
+                (true, false) => spare,
+                _ => isBeforeThePage ? spare : 0,
+            }, outer);
         }
 
         internal static MarginStyleRule? FindMargin(IReadOnlyList<MarginStyleRule> margins, string name) =>
             margins.FirstOrDefault(m =>
                 (m.Selector?.Text?.Trim().ToLowerInvariant() ?? "") == name);
 
-        /// <summary>
-        /// Distributes <paramref name="available"/> space among three boxes (a, b, c).
-        /// Explicit sizes are honoured and clamped to min/max; remaining space is split equally
-        /// among auto (null) boxes. Returns equal thirds if all are auto.
-        /// </summary>
-        private static (double a, double b, double c) ComputeThreeBoxSizes(
-            double available,
-            double? sizeA, double? minA, double? maxA,
-            double? sizeB, double? minB, double? maxB,
-            double? sizeC, double? minC, double? maxC)
+        /// <summary>One of the three boxes at a side of the page: its stated outer size and limits, and the outer size its content needs.</summary>
+        private readonly record struct SideBox(double? Size, double? Min, double? Max, MarginBoxExtent Content)
         {
-            static double Clamp(double v, double? min, double? max) =>
-                Math.Max(min ?? 0, Math.Min(max ?? double.MaxValue, v));
-
-            // All auto → equal thirds
-            if (sizeA == null && sizeB == null && sizeC == null)
-            {
-                var third = available / 3.0;
-                return (third, third, third);
-            }
-
-            double fixedSum = 0;
-            int autoCount = 0;
-
-            double a = sizeA.HasValue ? Clamp(sizeA.Value, minA, maxA) : 0;
-            double b = sizeB.HasValue ? Clamp(sizeB.Value, minB, maxB) : 0;
-            double c = sizeC.HasValue ? Clamp(sizeC.Value, minC, maxC) : 0;
-
-            if (sizeA != null) fixedSum += a; else autoCount++;
-            if (sizeB != null) fixedSum += b; else autoCount++;
-            if (sizeC != null) fixedSum += c; else autoCount++;
-
-            var remaining = Math.Max(0, available - fixedSum);
-            var autoShare = autoCount > 0 ? remaining / autoCount : 0;
-
-            if (sizeA == null) a = autoShare;
-            if (sizeB == null) b = autoShare;
-            if (sizeC == null) c = autoShare;
-
-            return (a, b, c);
+            /// <summary>The narrowest and widest the box is by what it states, else by its content.</summary>
+            internal MarginBoxExtent Extent => Size is { } size ? new MarginBoxExtent(size, size) : Content;
         }
 
         /// <summary>
-        /// Resolves a margin box's computed font size in points, falling back to the page context's
-        /// own <c>font-size</c> then the CSS initial. Margin boxes have no real inheritance chain, so
-        /// a keyword or absolute length is resolved directly; this is the <c>em</c>/<c>ex</c> basis
-        /// for a margin box's own <c>width</c>/<c>height</c> per css-page-3 §8.
+        /// The place and outer size of a margin box along its side of the page (css-page-3 section 5.3.2): the box in the middle is centered, whatever the two others are, and what is
+        /// <c>auto</c> shares the room in proportion to its content.
+        /// </summary>
+        private static (double Offset, double Size) ShareSide(string name, string[] names, double available, IReadOnlyList<MarginStyleRule> margins, MarginBoxSizing box,
+            bool isHorizontal, IReadOnlyDictionary<string, MarginBoxExtent>? extents)
+        {
+            var boxes = names.Select(BoxOf).ToArray();
+            var sizes = Shares(boxes, available);
+
+            // A limit takes the place of the size it is over, and the others share again.
+            if (Limit(static (box, size) => box.Max < size, static box => box.Max)) sizes = Shares(boxes, available);
+            if (Limit(static (box, size) => box.Min > size, static box => box.Min)) sizes = Shares(boxes, available);
+
+            return Array.IndexOf(names, name) switch
+            {
+                0 => (0, sizes[0]),
+                1 => ((available - sizes[1]) / 2, sizes[1]),
+                _ => (available - sizes[2], sizes[2]),
+            };
+
+            SideBox BoxOf(string boxName)
+            {
+                // A box that is not generated takes no room.
+                if (FindMargin(margins, boxName) is not { } rule || !IsGenerated(rule)) return new SideBox(0, null, null, default);
+
+                var (size, min, max) = isHorizontal ? (rule.Style.Width, rule.Style.MinWidth, rule.Style.MaxWidth) : (rule.Style.Height, rule.Style.MinHeight, rule.Style.MaxHeight);
+                var around = box.Around(rule, available, isHorizontal);
+                var content = extents is not null && extents.TryGetValue(boxName, out var extent) ? extent : default;
+
+                return new SideBox(
+                    box.Resolve(rule, size, available, isHorizontal), box.Resolve(rule, min, available, isHorizontal), box.Resolve(rule, max, available, isHorizontal),
+                    new MarginBoxExtent(Math.Max(0, content.Min + around), Math.Max(0, content.Max + around)));
+            }
+
+            bool Limit(Func<SideBox, double, bool> isOver, Func<SideBox, double?> limit)
+            {
+                var hasChanged = false;
+                for (var i = 0; i < boxes.Length; i++)
+                {
+                    if (!isOver(boxes[i], sizes[i])) continue;
+
+                    boxes[i] = boxes[i] with { Size = limit(boxes[i]) };
+                    hasChanged = true;
+                }
+
+                return hasChanged;
+            }
+        }
+
+        private static double[] Shares(SideBox[] boxes, double available)
+        {
+            var (first, middle, last) = (boxes[0], boxes[1], boxes[2]);
+
+            if (middle.Size is 0)
+            {
+                return (first.Size, last.Size) switch
+                {
+                    ({ } a, { } c) => [a, 0, c],
+                    ({ } a, null) => [a, 0, Math.Max(0, available - a)],
+                    (null, { } c) => [Math.Max(0, available - c), 0, c],
+                    _ => FitTwo(first.Content, last.Content) is var (a, c) ? [a, 0, c] : [],
+                };
+            }
+
+            // The boxes beside it are taken for one that is twice the larger of them, which leaves the middle one in the middle.
+            var sides = new MarginBoxExtent(2 * Math.Max(first.Extent.Min, last.Extent.Min), 2 * Math.Max(first.Extent.Max, last.Extent.Max));
+            var size = middle.Size ?? (first.Size is not null && last.Size is not null ? Math.Max(0, available - sides.Max) : FitTwo(middle.Content, sides).First);
+            var side = Math.Max(0, (available - size) / 2);
+            return [first.Size ?? side, size, last.Size ?? side];
+
+            (double First, double Second) FitTwo(MarginBoxExtent one, MarginBoxExtent other)
+            {
+                var (from, by) = one.Max + other.Max < available
+                    ? ((one.Max, other.Max), (one.Max, other.Max))
+                    : one.Min + other.Min < available
+                        ? ((one.Min, other.Min), (one.Max - one.Min, other.Max - other.Min))
+                        : ((one.Min, other.Min), (one.Min, other.Min));
+
+                if (by.Item1 + by.Item2 <= 0) by = (1, 1);
+                var spare = available - from.Item1 - from.Item2;
+                var share = from.Item1 + spare * by.Item1 / (by.Item1 + by.Item2);
+                return (share, available - share);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a margin box's computed font size in points: its own <c>font-size</c>, relative to that of the page context, which <paramref name="pageStyle"/> states. This is the
+        /// <c>em</c>/<c>ex</c> basis for a margin box's own <c>width</c>/<c>height</c> per css-page-3 §8.
         /// </summary>
         internal static double ResolveFontSizePt(StyleDeclaration style, StyleDeclaration? pageStyle)
         {
-            var sizeStr = FirstNonEmpty(style.FontSize, pageStyle?.FontSize);
-            return string.IsNullOrEmpty(sizeStr) ? DefaultFontResolver.FontSize : ResolveFontSizePt(sizeStr);
+            var inherited = string.IsNullOrEmpty(pageStyle?.FontSize) ? DefaultFontResolver.FontSize : ResolveFontSizePt(pageStyle.FontSize);
+            return string.IsNullOrEmpty(style.FontSize) ? inherited : FontSizeResolver.Resolve(style.FontSize, inherited, DefaultFontResolver.FontSize);
         }
 
         /// <summary>
@@ -1171,53 +1076,6 @@ namespace PeachBrackets.Html.Dom
         internal static double ResolveFontSizePt(string sizeStr) =>
             DomParser.ParseLengthToPdfPoints(sizeStr)
             ?? FontSizeResolver.Resolve(sizeStr, DefaultFontResolver.FontSize, DefaultFontResolver.FontSize);
-
-        private static (string FamilyList, double PixelSize, PaintFontStyle Style) ResolveFontRequest(
-            StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
-        {
-            var familyList = FirstNonEmpty(style.FontFamily, pageStyle?.FontFamily) ?? DefaultFontResolver.DefaultFont;
-            var weightStr = FirstNonEmpty(style.FontWeight, pageStyle?.FontWeight);
-            var styleStr = FirstNonEmpty(style.FontStyle, pageStyle?.FontStyle);
-
-            var sizePt = ResolveFontSizePt(style, pageStyle);
-
-            var fontStyle = PaintFontStyle.Regular;
-            // Margin boxes have no real inheritance chain (see FontSizeResolver's own doc comment), so
-            // bolder/lighter step relative to the CSS initial weight (400) rather than a real parent's.
-            if (weightStr is not null && FontWeightResolver.Resolve(weightStr, 400) >= 700)
-                fontStyle |= PaintFontStyle.Bold;
-            if (styleStr is not null &&
-                (styleStr.Equals("italic", StringComparison.OrdinalIgnoreCase) ||
-                 styleStr.StartsWith("oblique", StringComparison.OrdinalIgnoreCase)))
-                fontStyle |= PaintFontStyle.Italic;
-
-            // MarginBoxRenderer paints in raw, unshrunk PDF-point space (margin-box rects are computed
-            // directly from orgPageSize/margins), but RenderContext.GetFont -> HtmlRenderContext.CreateFontInt
-            // divides its `size` argument by PixelsPerPoint (matching in-flow content, whose entire
-            // coordinate system - including font size - is uniformly in "pixel" space and shrunk together
-            // by that same later division). Since margin-box rect positions never go through that
-            // division, pre-multiply so the two cancel out to the CSS-specified point size regardless of
-            // PixelsPerPoint (normally 1.0, but not under ShrinkToFit/ScaleToPageSize or non-72
-            // PixelsPerInch).
-            var pixelsPerPoint = renderContext.LayoutUnitsPerPoint;
-            return (familyList, sizePt * pixelsPerPoint, fontStyle);
-        }
-
-        internal static Font BuildFont(StyleDeclaration style, StyleDeclaration? pageStyle, RenderContext renderContext)
-        {
-            var (familyList, pixelSize, fontStyle) = ResolveFontRequest(style, pageStyle, renderContext);
-            var resolvedFont = FontFamilyResolver.Resolve(renderContext, familyList, pixelSize, fontStyle)
-                                ?? FontFamilyResolver.Resolve(renderContext, DefaultFontResolver.DefaultFont, pixelSize, fontStyle);
-
-            if (resolvedFont is null)
-            {
-                throw new HtmlRenderException(
-                    $"Cannot find font: {familyList} and Default Font {DefaultFontResolver.DefaultFont} is not installed",
-                    HtmlRenderErrorType.General);
-            }
-
-            return resolvedFont;
-        }
 
         private static string? FirstNonEmpty(string? a, string? b) =>
             !string.IsNullOrEmpty(a) ? a : (!string.IsNullOrEmpty(b) ? b : null);
@@ -1268,15 +1126,9 @@ namespace PeachBrackets.Html.Dom
             return null;
         }
 
-        private static (string TextAlign, string VerticalAlign) ResolveAlignment(StyleDeclaration style, StyleDeclaration? pageStyle, string boxName)
+        /// <summary>The side a picture that is the whole content of a margin box stands at, by the <c>text-align</c> of the box: <c>left</c>, <c>center</c> or <c>right</c>.</summary>
+        private static string ResolveTextAlign(StyleDeclaration style, StyleDeclaration? pageStyle, string boxName)
         {
-            // StyleDeclaration.TextAlignAll/VerticalAlign return string.Empty (not null) for an unset
-            // property, so a null-coalescing fallback never fires - an unset text-align must fall
-            // through to the box's position-inferred default (CSS Paged Media Level 3 §7.2), not an
-            // empty string. Check for empty explicitly. Reads TextAlignAll rather than the text-align
-            // shorthand's own StyleDeclaration.TextAlign - text-align-last is never relevant to a
-            // margin box, and TextAlignAll always resolves to a bare keyword unlike the shorthand's
-            // own serialization, which can be empty for a longhand combination it can't represent.
             var textAlign = string.IsNullOrWhiteSpace(style.TextAlignAll)
                 ? InferAlignment(boxName)
                 : style.TextAlignAll.ToLowerInvariant();
@@ -1287,18 +1139,14 @@ namespace PeachBrackets.Html.Dom
             // *parent's* own direction rather than the box's own - a margin box has no real box-tree
             // parent to consult (see IsRtl's own doc comment), so the page context (pageStyle) is that
             // parent, the same role it already plays as this method's direction/font fallback elsewhere.
-            textAlign = textAlign switch
+            return textAlign switch
             {
+                "left" or "right" => textAlign,
                 "start" => IsRtl(style, pageStyle) ? Keywords.Right : Keywords.Left,
                 "end" => IsRtl(style, pageStyle) ? Keywords.Left : Keywords.Right,
                 "match-parent" => IsPageRtl(pageStyle) ? Keywords.Right : Keywords.Left,
-                _ => textAlign
+                _ => "center"
             };
-
-            var verticalAlign = string.IsNullOrWhiteSpace(style.VerticalAlign)
-                ? "middle"
-                : style.VerticalAlign.ToLowerInvariant();
-            return (textAlign, verticalAlign);
         }
 
         /// <summary>
@@ -1321,122 +1169,23 @@ namespace PeachBrackets.Html.Dom
             .Equals(Keywords.Rtl, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Applies real UAX#9 resolution (<see cref="Bidi"/>) to a margin box's resolved
-        /// <c>content</c> text - reordering (L2) and mirroring (L4) it for its own resolved
-        /// <c>direction</c>, exactly as in-flow text does (<see cref="CssLayoutEngine"/>), rather than
-        /// drawing the logical-order string as-is. Margin-box content is drawn as one already-shaped
-        /// string (no line wrapping/word model the way in-flow text has), so reordering runs at
-        /// character granularity directly rather than needing a word-level split first.
+        /// A margin box's resolved <c>vertical-align</c> reduced to <c>top</c>/<c>middle</c>/<c>bottom</c> (css-page-3 section 6: it behaves as for table cells). The boxes at the top and at
+        /// the bottom of the left and right sides stand at that end, all others in the middle (section 6.2).
         /// </summary>
-        /// <param name="text">the margin box's resolved logical-order <c>content</c> text</param>
-        /// <param name="style">the margin box's own resolved declarations (consulted for <c>direction</c>)</param>
-        /// <param name="pageStyle">the page context's declarations, as a <c>direction</c> fallback</param>
-        /// <param name="logicalText">
-        /// <paramref name="text"/>'s true logical-order source, positionally aligned with the returned
-        /// visual string (see <c>PeachDrawing.PDF.Engine.Advanced.CharacterMapInfo.AddShapedText</c>'s own remarks on that
-        /// contract) - populated via <c>Bidi.Reverse</c> (position only, no
-        /// mirroring - mirroring only changes a character's value, reversal alone already recovers its
-        /// position) when the returned visual string is a single run's whole-string reversal+mirror
-        /// (<c>Bidi.Mirror</c>'s own contract), so a caller can recover it for
-        /// ToUnicode text-extraction fidelity (see
-        /// <see cref="Canvas.DrawString(string, Font, PaintColor, PaintPoint, Size, double, FontPalette?, PeachDrawing.Text.Shaping.ShapeSettings?, string?)"/>).
-        /// Null whenever that contract doesn't hold: no reordering happened at all (the visual string
-        /// already equals <paramref name="text"/>, so there is nothing to recover), or the content mixed
-        /// multiple bidi runs of different direction - a per-run reorder-and-concatenate, not a single
-        /// whole-string reversal, which <c>Bidi.Reverse</c> alone cannot reproduce the alignment of.
-        /// </param>
-        internal static string ResolveBidiText(string text, StyleDeclaration style, StyleDeclaration? pageStyle, out string? logicalText)
-        {
-            logicalText = null;
-            if (text.Length == 0) return text;
-
-            var direction = IsRtl(style, pageStyle) ? BaseDirection.Rtl : BaseDirection.Ltr;
-            var result = Bidi.Analyze(text, direction);
-            var runs = Bidi.ReorderLine(result.Levels, 0, text.Length);
-
-            if (runs.Count == 1 && !runs[0].IsRtl) return text;
-
-            var visual = new StringBuilder(text.Length);
-            foreach (var run in runs)
+        internal static string ResolveVerticalAlign(StyleDeclaration style, string boxName) =>
+            (string.IsNullOrWhiteSpace(style.VerticalAlign) ? boxName : style.VerticalAlign.ToLowerInvariant()) switch
             {
-                var runText = text.Substring(run.Start, run.Length);
-                visual.Append(run.IsRtl ? Bidi.Mirror(runText, run.Level) : runText);
-            }
-
-            if (runs.Count == 1 && runs[0].IsRtl)
-                logicalText = Bidi.Reverse(text);
-
-            return visual.ToString();
-        }
-
-        /// <summary>
-        /// Translates a margin box's resolved <c>(text-align, vertical-align)</c> - the same alignment
-        /// its text content uses (defaulting from the box's position per CSS Paged Media Level 3 §7.2,
-        /// via <see cref="ResolveAlignment"/>/<see cref="InferAlignment"/>) - into a CSS
-        /// <c>background-position</c> string, so <c>&lt;image&gt;</c>-valued <c>content</c> is placed
-        /// within the box exactly as text would be, instead of always at the box's content-start.
-        /// Mirror of <see cref="BuildAlignment"/> for the image paint path.
-        /// </summary>
-        private static string ResolveImagePosition(StyleDeclaration style, StyleDeclaration? pageStyle, string boxName)
-        {
-            var (textAlign, verticalAlign) = ResolveAlignment(style, pageStyle, boxName);
-
-            var horizontal = textAlign switch
-            {
-                "left" => "left",
-                "right" => "right",
-                _ => "center",
-            };
-            var vertical = verticalAlign switch
-            {
-                "top" => "top",
-                "bottom" => "bottom",
-                _ => "center",
-            };
-
-            return $"{horizontal} {vertical}";
-        }
-
-        /// <summary>
-        /// A margin box's resolved <c>vertical-align</c> reduced to <c>top</c>/<c>middle</c>/<c>bottom</c>
-        /// (css-page-3 §6.2: it behaves as for table cells, and anything else is the <c>middle</c> default),
-        /// for <c>content: element()</c> content laid out as a real box rather than drawn as text.
-        /// </summary>
-        internal static string ResolveVerticalAlign(StyleDeclaration style, StyleDeclaration? pageStyle, string boxName) =>
-            ResolveAlignment(style, pageStyle, boxName).VerticalAlign switch
-            {
-                "top" => "top",
-                "bottom" => "bottom",
+                "top" or "left-top" or "right-top" => "top",
+                "bottom" or "left-bottom" or "right-bottom" => "bottom",
                 _ => "middle",
             };
 
-        private static (BoxAlignment Horizontal, BoxAlignment Vertical) BuildAlignment(StyleDeclaration style, StyleDeclaration? pageStyle, string boxName)
+        /// <summary>The <c>text-align</c> of a margin box by its place (css-page-3 section 6.2): a corner box has its text toward the page.</summary>
+        internal static string InferAlignment(string boxName) => boxName switch
         {
-            var (textAlign, verticalAlign) = ResolveAlignment(style, pageStyle, boxName);
-
-            var horizontal = textAlign switch
-            {
-                "left" => BoxAlignment.Start,
-                "right" => BoxAlignment.End,
-                _ => BoxAlignment.Center,
-            };
-            var vertical = verticalAlign switch
-            {
-                "top" => BoxAlignment.Start,
-                "bottom" => BoxAlignment.End,
-                _ => BoxAlignment.Center,
-            };
-
-            return (horizontal, vertical);
-        }
-
-        private static string InferAlignment(string boxName) => boxName switch
-        {
-            "top-left" or "top-left-corner" or "bottom-left" or "bottom-left-corner"
-                or "left-top" or "left-middle" or "left-bottom" => "left",
-            "top-right" or "top-right-corner" or "bottom-right" or "bottom-right-corner"
-                or "right-top" or "right-middle" or "right-bottom" => "right",
-            _ => "center",
+            "top-left" or "bottom-left" or "top-right-corner" or "bottom-right-corner" => Keywords.Left,
+            "top-right" or "bottom-right" or "top-left-corner" or "bottom-left-corner" => Keywords.Right,
+            _ => Keywords.Center,
         };
     }
 }

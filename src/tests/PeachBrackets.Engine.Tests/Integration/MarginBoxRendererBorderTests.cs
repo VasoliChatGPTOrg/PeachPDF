@@ -64,16 +64,19 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             static string Number(double v) => $@"{v}(\.\d+)?";
             var body = string.Join(@"\s*\n", points.Select((pt, i) => $"{Number(pt.X)} {Number(pt.Y)} {(i == 0 ? "m" : "l")}"));
-            return new Regex(Regex.Escape(colorOp) + @"\s*\n" + body + @"\s*\nh f");
+            // The graphics state is set before the first shape of the margin boxes: their backgrounds and borders are painted before the text of any.
+            return new Regex(Regex.Escape(colorOp) + @"\s*\n(?:/GS\d+ gs\s*\n)?" + body + @"\s*\nh f");
         }
 
         [Fact]
         public async Task AllFourEdges_PaintTheirOwnIndependentlyResolvedWidthAndColor()
         {
-            // bottom-left/-right pin bottom-center's own slot to start at x:60. width:200pt is the
+            // bottom-center stands in the middle of the row from 60 to 540, whatever is beside it
+            // (css-page-3 section 5.3.2, part of BookProof issue 450; it began where the box before it
+            // ended). width:200pt is the
             // CONTENT-box dimension (css-page-3 §5.3.2) - border is additive on top of it, so with a 6pt
             // left / 2pt right border the box's own OUTER (= border-box, no margin declared) slot is
-            // 200+6+2=208pt wide, x:60..268, not 60..260. mB=40 -> doc-space Y 760..800, which this
+            // 200+6+2=208pt wide, x:196..404. mB=40 -> doc-space Y 760..800, which this
             // library's PDF Y-flip maps to PDF-space Y 0..40 (Y = pageHeight - docY).
             var pdfText = await GetPdfText(
                 "<!DOCTYPE html><html><head><style>@page { @bottom-left { content: \"L\"; width: 20pt; } " +
@@ -84,14 +87,14 @@ namespace PeachBrackets.Engine.Tests.Integration
                 "<body><p>short</p></body></html>");
 
             // Four mitred quads (the corner squares split along the outer-to-inner diagonal, CSS Backgrounds 3 section 5.2), PDF Y flipped.
-            // top: outer 60..268 at Y 40, inner 66..266 at Y 36.
-            Assert.Matches(QuadFillPattern("1 0 0 rg", (60, 40), (268, 40), (266, 36), (66, 36)), pdfText);
-            // bottom: outer 60..268 at Y 0, inner 66..266 at Y 8.
-            Assert.Matches(QuadFillPattern("0 0 1 rg", (60, 0), (268, 0), (266, 8), (66, 8)), pdfText);
-            // left: outer down the left edge at X 60, inner at X 66.
-            Assert.Matches(QuadFillPattern("0 1 0 rg", (60, 40), (60, 0), (66, 8), (66, 36)), pdfText);
-            // right: outer at X 268, inner at X 266.
-            Assert.Matches(QuadFillPattern("0 0 0 rg", (268, 40), (268, 0), (266, 8), (266, 36)), pdfText);
+            // top: outer 196..404 at Y 40, inner 202..402 at Y 36.
+            Assert.Matches(QuadFillPattern("1 0 0 rg", (196, 40), (404, 40), (402, 36), (202, 36)), pdfText);
+            // bottom: outer 196..404 at Y 0, inner 202..402 at Y 8.
+            Assert.Matches(QuadFillPattern("0 0 1 rg", (196, 0), (404, 0), (402, 8), (202, 8)), pdfText);
+            // left: outer down the left edge at X 196, inner at X 202.
+            Assert.Matches(QuadFillPattern("0 1 0 rg", (196, 40), (196, 0), (202, 8), (202, 36)), pdfText);
+            // right: outer at X 404, inner at X 402.
+            Assert.Matches(QuadFillPattern("0 0 0 rg", (404, 40), (404, 0), (402, 8), (402, 36)), pdfText);
         }
 
         [Fact]

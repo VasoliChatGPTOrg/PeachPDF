@@ -82,19 +82,50 @@ namespace PeachBrackets.Html.Dom
             runningBox.ActualBottom = runningBox.Location.Y;
             ResetRectanglesRecursively(runningBox);
 
+            try
+            {
+                await LayOutOnItsOwn(g, runningBox, container);
+            }
+            finally
+            {
+                runningBox.ParentBox = savedParent;
+            }
+        }
+
+        /// <summary>
+        /// The room <paramref name="runningBox"/> takes with its margins, in layout units: its narrowest and widest width, or, where <paramref name="availableWidth"/> is given, its height
+        /// in that width.
+        /// </summary>
+        internal static async ValueTask<MarginBoxExtent> MeasureRunningElementFor(Canvas g, CssBox runningBox, double? availableWidth, HtmlContainerInt container)
+        {
+            await LayoutRunningElementFor(g, runningBox, new Rect(0, 0, availableWidth ?? 0, 0), container);
+
+            if (availableWidth is not null)
+            {
+                var height = runningBox.ActualBottom - runningBox.Location.Y + runningBox.ActualMarginTop + runningBox.ActualMarginBottom;
+                return new MarginBoxExtent(height, height);
+            }
+
+            CssBox.MeasureWidthContribution(g, runningBox, out var min, out var max);
+            var margins = runningBox.ActualMarginLeft + runningBox.ActualMarginRight;
+            return new MarginBoxExtent(min + margins, max + margins);
+        }
+
+        /// <summary>Lays a box out that is on no page, so that nothing in it goes on from one to the next.</summary>
+        internal static async ValueTask LayOutOnItsOwn(Canvas g, CssBox box, HtmlContainerInt container)
+        {
             var previousSuppress = container.SuppressWordPageBreaks;
             container.SuppressWordPageBreaks = true;
             var fragmentainer = container.DetachFragmentainer();
 
             try
             {
-                await runningBox.PerformLayout(g);
+                await box.PerformLayout(g);
             }
             finally
             {
                 container.RestoreFragmentainer(fragmentainer);
                 container.SuppressWordPageBreaks = previousSuppress;
-                runningBox.ParentBox = savedParent;
             }
         }
 
@@ -248,7 +279,7 @@ namespace PeachBrackets.Html.Dom
             content.Contains("page", StringComparison.OrdinalIgnoreCase)
             && content.Contains("counter", StringComparison.OrdinalIgnoreCase);
 
-        private static void ResetRectanglesRecursively(CssBox box)
+        internal static void ResetRectanglesRecursively(CssBox box)
         {
             box.RectanglesReset();
 

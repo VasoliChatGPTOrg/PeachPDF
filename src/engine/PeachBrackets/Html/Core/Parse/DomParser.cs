@@ -1821,6 +1821,27 @@ namespace PeachBrackets.Html.Parse
             CssUtils.ApplyCurrentColor(target, valueParser);
         }
 
+        /// <summary>
+        /// Applies those declarations of an <c>@page</c> rule or a margin box to <paramref name="target"/> that a text is laid out and drawn with: the inherited ones, and the decoration lines.
+        /// The rest is of the box around the text.
+        /// </summary>
+        internal static void ApplyTextDeclarations(CssValueParser valueParser, StyleCarrier target, StyleDeclaration style)
+        {
+            var rule = new MarginStyleRule(new StylesheetParser());
+            foreach (var declaration in style)
+            {
+                if (CssDefaults.InheritedProperties.Contains(declaration.Name)
+                    || declaration.Name.StartsWith("text-decoration", StringComparison.OrdinalIgnoreCase) || declaration.Name.Equals("unicode-bidi", StringComparison.OrdinalIgnoreCase))
+                    rule.Style.SetProperty(declaration);
+            }
+
+            var pendingVarProperties = new PendingVarMap();
+            AssignCssBlock(valueParser, target, rule, importantPass: false, null, null, null, null, pendingVarProperties);
+            AssignCssBlock(valueParser, target, rule, importantPass: true, null, null, null, null, pendingVarProperties);
+            ResolveDeferredVarProperties(valueParser, target, pendingVarProperties);
+            FinishInheritedStyle(valueParser, target);
+        }
+
         // The style of a pseudo-element with no box (::first-line, ::selection, ::highlight()) as its virtual child computes it, in a box that is its carrier: the layout and the painter read a style off a box.
         // Null when no rule names the pseudo-element for the element.
         private static CssBox? PseudoSubjectCarrier(ElementCascade cascade, CssBox ownerBox, PeachBrackets.Dom.Element element, string name, bool seedVerticalAlign, bool documentSheets)

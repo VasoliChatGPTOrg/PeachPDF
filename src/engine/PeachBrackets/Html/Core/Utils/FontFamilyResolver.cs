@@ -7,9 +7,8 @@ namespace PeachBrackets.Html.Utils
 {
     /// <summary>
     /// Resolves a (possibly comma-separated) CSS font-family list to a real <see cref="Font"/>, trying
-    /// each candidate family in order via <see cref="RenderContext.GetFont"/> until one resolves. Shared by
-    /// <c>CssBox.GetCachedFont</c> (in-flow content) and <c>MarginBoxRenderer.BuildFont</c> (@page margin
-    /// boxes) so the font-stack-fallback algorithm exists in exactly one place.
+    /// each candidate family in order via <see cref="RenderContext.GetFont"/> until one resolves, so that the
+    /// font-stack-fallback algorithm exists in exactly one place.
     /// </summary>
     internal static class FontFamilyResolver
     {

@@ -61,13 +61,14 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public void ViewportUnitWidth_HasNoPageContext_SizesAsAuto()
         {
-            // vw has no page-sheet basis: the declaration is dropped and the box sizes as auto. With
-            // all three top-row boxes auto, the span splits into equal thirds (480 / 3 = 160).
+            // vw has no page-sheet basis: the declaration is dropped and the box sizes as auto. The
+            // other two boxes of the row are not generated, so it has the whole span (css-page-3
+            // section 5.3.2, part of BookProof issue 450; it was one of three equal thirds before).
             var margins = Margins("@top-center { content: \"x\"; width: 10vw; }");
 
             var rect = MarginBoxRenderer.GetMarginBoxRect("top-center", Page, ML, MT, MR, MB, margins, null, RemPt);
 
-            Assert.Equal(160.0, rect.Width, 3);
+            Assert.Equal(480.0, rect.Width, 3);
         }
 
         [Fact]

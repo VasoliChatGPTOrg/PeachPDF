@@ -8,8 +8,8 @@ namespace PeachBrackets.Html.Utils
     /// Resolves a CSS font-size value (absolute keyword, <c>smaller</c>/<c>larger</c>, or any length unit
     /// <see cref="CssValueParser.ParseLength(string, double, double, double, string?, bool, double?, double?, double?, double?, double?, double?, double?, double?, double, IFontMetricSource?)"/>
     /// understands) to a numeric size. Extracted from <c>CssBox.ActualFont</c>'s original inline
-    /// switch so in-flow content and <c>MarginBoxRenderer.BuildFont</c> (@page margin boxes, which have no
-    /// real inheritance chain and pass <see cref="Utils.DefaultFontResolver.FontSize"/> for both
+    /// switch so in-flow content and <c>MarginBoxRenderer.ResolveFontSizePt</c> (the em of an @page margin
+    /// box's own dimensions, which passes <see cref="Utils.DefaultFontResolver.FontSize"/> for both
     /// <c>parentSize</c>/<c>remSize</c>) share one implementation.
     /// </summary>
     internal static class FontSizeResolver
@@ -19,7 +19,7 @@ namespace PeachBrackets.Html.Utils
 
         /// <summary>
         /// Overload for a caller with no typed <see cref="CssKeywordOrValue{TEnum,TValue}"/> in hand -
-        /// today, only <c>MarginBoxRenderer</c>'s <c>@page</c> margin-box font resolution, which reads the
+        /// today, only <c>MarginBoxRenderer.ResolveFontSizePt</c>, which reads the
         /// CSS-OM <see cref="PeachBrackets.Css.StyleDeclaration"/>'s own raw <c>font-size</c> string rather than
         /// a <c>CssBox</c>'s cascaded value.
         /// </summary>
@@ -29,14 +29,14 @@ namespace PeachBrackets.Html.Utils
         /// <param name="containerInlineSizePt">See <see cref="PeachBrackets.Css.Length.ToPixels"/>'s parameter
         /// of the same name - the nearest ancestor <c>@container</c> size query container's content-box
         /// inline size, for <c>cqw</c>/<c>cqi</c>/<c>cqmin</c>/<c>cqmax</c> resolution. <c>null</c> for
-        /// callers with no real box in scope (<c>MarginBoxRenderer.BuildFont</c>'s page margin boxes),
+        /// callers with no real box in scope (<c>MarginBoxRenderer.ResolveFontSizePt</c>),
         /// which resolves those units to the viewport fallback (or 0 with neither), same as the box-aware
         /// length overload's own fallback.</param>
         /// <param name="containerBlockSizePt">See <see cref="PeachBrackets.Css.Length.ToPixels"/>'s parameter of
         /// the same name.</param>
         /// <param name="viewportWidthPt">See <see cref="PeachBrackets.Css.Length.ToPixels"/>'s parameter of the
         /// same name - the page box's own width, for <c>vw</c>/etc. resolution. <c>null</c> for callers with
-        /// no real box in scope (<c>MarginBoxRenderer.BuildFont</c>'s page margin boxes), which resolves
+        /// no real box in scope (<c>MarginBoxRenderer.ResolveFontSizePt</c>), which resolves
         /// those units to 0.</param>
         /// <param name="viewportHeightPt">See <see cref="PeachBrackets.Css.Length.ToPixels"/>'s parameter of the
         /// same name.</param>

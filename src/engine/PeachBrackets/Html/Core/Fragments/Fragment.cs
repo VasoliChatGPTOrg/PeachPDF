@@ -330,7 +330,9 @@ namespace PeachBrackets.Html.Fragments
     /// <param name="BoxName">The margin-box selector this content belongs to (e.g. <c>top-center</c>) -
     /// informational only, not consulted by paint.</param>
     /// <param name="Content">The selected running element's own laid-out subtree.</param>
-    internal sealed record MarginBoxFragment(string BoxName, BoxFragment Content) : Fragment(Content.Rect);
+    /// <param name="OuterRect">The place of the margin box itself, in points of the sheet, which its background and border are painted in.</param>
+    /// <param name="Extent">The room the element needs along its side of the page, which the boxes beside it are sized by.</param>
+    internal sealed record MarginBoxFragment(string BoxName, BoxFragment Content, Rect OuterRect, MarginBoxExtent? Extent) : Fragment(Content.Rect);
 
     /// <summary>
     /// One page's css-gcpm-3 <c>float: footnote</c> note area - a divider rule above one or more stacked

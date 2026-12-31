@@ -31,13 +31,14 @@ namespace PeachBrackets.Engine.Tests.Integration
         public void AutoSizedBox_PaddingInsetsTheContentBoxOnEveryEdge()
         {
             // The PR's own repro: an auto-sized box's slot IS an outer allocation, so padding
-            // insets it. An undeclared box in the row is still auto, so all three take an equal
-            // third of the 480pt band: top-center's slot is 160pt wide starting at 60 + 160 = 220.
+            // insets it. The other two boxes of the row have no content, so they are not generated
+            // (css-page-3 section 5.2) and top-center has the whole 480pt band from 60 (part of
+            // BookProof issue 450: the band was split in thirds, whatever stood in it).
             var rect = Rect("@top-center { content: \"x\"; padding: 5pt 8pt; }", "top-center");
 
-            Assert.Equal(220.0 + 8.0, rect.X, 3);
+            Assert.Equal(60.0 + 8.0, rect.X, 3);
             Assert.Equal(0.0 + 5.0, rect.Y, 3);
-            Assert.Equal(160.0 - 16.0, rect.Width, 3);
+            Assert.Equal(480.0 - 16.0, rect.Width, 3);
             Assert.Equal(40.0 - 10.0, rect.Height, 3);
         }
 
@@ -46,9 +47,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var rect = Rect("@top-center { content: \"x\"; margin: 6pt 10pt; }", "top-center");
 
-            Assert.Equal(220.0 + 10.0, rect.X, 3);
+            Assert.Equal(60.0 + 10.0, rect.X, 3);
             Assert.Equal(0.0 + 6.0, rect.Y, 3);
-            Assert.Equal(160.0 - 20.0, rect.Width, 3);
+            Assert.Equal(480.0 - 20.0, rect.Width, 3);
             Assert.Equal(40.0 - 12.0, rect.Height, 3);
         }
 
@@ -72,8 +73,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             // CSS 2.1 §8.4: a padding value may not be negative.
             var rect = Rect("@top-center { content: \"x\"; padding-left: -20pt; }", "top-center");
 
-            Assert.Equal(220.0, rect.X, 3);
-            Assert.Equal(160.0, rect.Width, 3);
+            Assert.Equal(60.0, rect.X, 3);
+            Assert.Equal(480.0, rect.Width, 3);
         }
 
         [Fact]

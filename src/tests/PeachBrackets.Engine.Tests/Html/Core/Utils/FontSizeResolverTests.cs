@@ -5,7 +5,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Utils
     /// <summary>
     /// Direct unit tests for <see cref="FontSizeResolver"/>, extracted from
     /// <c>CssBoxProperties.ActualFont</c>'s original inline switch so in-flow content and
-    /// <c>MarginBoxRenderer.BuildFont</c> (@page margin boxes) share one implementation. Regression
+    /// <c>MarginBoxRenderer.ResolveFontSizePt</c> (@page margin boxes) share one implementation. Regression
     /// coverage for the gap where margin-box font-size keywords/relative units (unlike plain absolute
     /// units, which <c>DomParser.ParseLengthToPdfPoints</c> already handled) silently fell back to a
     /// hardcoded default instead of resolving.

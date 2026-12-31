@@ -135,9 +135,10 @@ namespace PeachBrackets.Engine.Tests.Integration
             // The element() path goes through HtmlContainerInt.LayoutMarginBoxes, not
             // MarginBoxRenderer.Render, so it needs its own call to ApplyBoxModel — a running-element
             // footer should respect its own padding exactly like a text one. Measured against the
-            // identical document with no padding, so the assertion is about the padding alone.
-            var withPadding = await LayoutPaddedAsync("padding-left: 10pt; padding-top: 4pt;");
-            var without = await LayoutPaddedAsync("");
+            // identical document with no padding, so the assertion is about the padding alone; at the top
+            // of its box, for one in the middle of it moves by half of a padding on one side.
+            var withPadding = await LayoutPaddedAsync("vertical-align: top; padding-left: 10pt; padding-top: 4pt;");
+            var without = await LayoutPaddedAsync("vertical-align: top;");
 
             var padded = FirstTopCentre(withPadding);
             var plain = FirstTopCentre(without);

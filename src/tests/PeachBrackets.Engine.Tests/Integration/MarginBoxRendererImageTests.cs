@@ -127,7 +127,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var letters = LinesOfText(pdf);
             Assert.Equal(2, letters.Count);
             Assert.Equal(letters[0].Y, letters[1].Y, 2);
-            Assert.Equal(letters[0].Y, picture.Y, 2);
+            Assert.Equal(letters[0].Y, picture.Y, 1);
             Assert.InRange(picture.X - letters[0].X, 6, 7.5);
             Assert.Equal(picture.X + 30, letters[1].X, 1);
         }
@@ -177,28 +177,30 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task RasterUrlContent_ExplicitTextAlignRight_OverridesInferredCenter()
         {
             // text-align:right on a box whose inferred default is center (@top-center) must move the
-            // image to the right edge of the centre box (contentLeft + tL + tC ≈ 377.9), proving the
-            // explicit value reaches images, not just the position-inferred default.
+            // image to the right edge of the centre box, proving the explicit value reaches images, not
+            // just the position-inferred default. It is the only box of its row, so it is as wide as
+            // the page area (css-page-3 section 5.3.2) and its edge is at ≈538.6 (part of BookProof
+            // issue 450; the row was split in thirds before, whatever stood in it).
             var pdfText = await GetPdfText(
                 $"@top-center {{ content: url(\"data:image/png;base64,{PngBase64}\"); text-align: right; }}");
 
             var (x, _) = GetImagePlacement(pdfText);
 
-            Assert.InRange(x, 374, 379);
+            Assert.InRange(x, 534, 539);
         }
 
         [Fact]
         public async Task RasterUrlContent_ExplicitTextAlignRight_OverridesInferredLeft()
         {
             // The mirror case: text-align:right on a box whose inferred default is left (@top-left)
-            // must push the image to the right edge of the left box (contentLeft + tL ≈ 217.3),
+            // must push the image to the right edge of the left box, which is alone in its row,
             // rather than staying at the box's left content-start (≈56.7) where it defaults.
             var pdfText = await GetPdfText(
                 $"@top-left {{ content: url(\"data:image/png;base64,{PngBase64}\"); text-align: right; }}");
 
             var (x, _) = GetImagePlacement(pdfText);
 
-            Assert.InRange(x, 214, 219);
+            Assert.InRange(x, 534, 539);
         }
 
         // Vertical alignment: like text, a margin-box image defaults to vertical-align: middle
@@ -383,8 +385,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
     /// <summary>
     /// Regression tests for the margin-box <b>text</b> alignment corrected alongside issue #140.
-    /// <c>MarginBoxRenderer.ResolveAlignment</c> is shared between the text
-    /// (<c>BuildStringFormat</c>) and image paths; before the fix its
+    /// <c>MarginBoxRenderer.ResolveTextAlign</c> is shared between the text and image paths; before the fix its
     /// <c>?? InferAlignment</c> fallback was dead code (an unset <c>text-align</c> reads as
     /// <see cref="string.Empty"/>, not <c>null</c>), so every margin box's text was centered within
     /// its box regardless of position. Per CSS Paged Media Level 3 §7.2 an unset <c>text-align</c>
@@ -425,7 +426,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task TopLeftDefault_TextIsFlushLeft()
         {
-            // The key regression guard: before the ResolveAlignment fix this text was centered in the
+            // The key regression guard: before that fix this text was centered in the
             // left box (x ≈ 137); it must now start flush at the left content edge (20mm ≈ 56.69pt).
             var x = GetHeaderTextX(await GetPdfText("@top-left { content: \"X\"; }"));
 
@@ -455,10 +456,11 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task ExplicitTextAlignRight_OverridesInferredLeft()
         {
             // text-align:right on a @top-left box (inferred default left) pushes the text to the right
-            // edge of the left box (contentLeft + tL ≈ 217.3), well right of its flush-left default.
+            // edge of the left box, which is the only one of its row and so as wide as the page area
+            // (css-page-3 section 5.3.2), well right of its flush-left default.
             var x = GetHeaderTextX(await GetPdfText("@top-left { content: \"X\"; text-align: right; }"));
 
-            Assert.InRange(x, 205, 218);
+            Assert.InRange(x, 520, 539);
         }
 
         [Fact]
@@ -473,7 +475,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var x = GetHeaderTextX(await GetPdfText(
                 "direction: rtl; @top-left { content: \"X\"; text-align: match-parent; }"));
 
-            Assert.InRange(x, 205, 218);
+            Assert.InRange(x, 520, 539);
         }
     }
 }

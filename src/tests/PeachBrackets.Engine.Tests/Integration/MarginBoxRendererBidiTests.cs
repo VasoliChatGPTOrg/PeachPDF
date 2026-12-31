@@ -1,110 +1,101 @@
 using PeachBrackets.Css;
-using PeachBrackets.Html.Dom;
+using PeachBrackets.Engine.Tests.TestSupport;
+using PeachPDF.Tests.TestSupport;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace PeachBrackets.Engine.Tests.Integration
 {
     /// <summary>
-    /// Direct unit tests for <see cref="MarginBoxRenderer.ResolveBidiText"/> - real UAX#9 resolution
-    /// (reorder + mirror) for a margin box's resolved <c>content</c> text, following this file's
-    /// established convention (see <c>MarginBoxRendererFontTests</c>) of exercising the renderer's
-    /// resolution steps directly rather than through full HTML→PDF generation.
+    /// Real UAX#9 resolution (reorder + mirror) of a page margin box's resolved <c>content</c> text. A margin box lays its text out as the lines of a block (css-page-3 section 5.1, part of
+    /// BookProof issue 450), so it is drawn as the text of the page is: each word on its own, a word of a right-to-left script in the order it is read in, with the font told to turn its
+    /// glyphs round. The whole line was one string before, reversed by the renderer.
     /// </summary>
     public class MarginBoxRendererBidiTests
     {
         [Fact]
-        public void DirectionRtl_RealHebrewContent_IsReorderedAndMirrored()
+        public async Task DirectionRtl_RealHebrewContent_IsReorderedAndMirrored()
         {
-            const string hebrew = "שלום עולם";
-            var style = ParseDeclarations("direction: rtl;");
+            var drawn = await DrawnAsync("שלום עולם", ParseDeclarations("direction: rtl;"));
 
-            var result = MarginBoxRenderer.ResolveBidiText(hebrew, style, null, out var logicalText);
-
-            var expected = new string([.. hebrew.Reverse()]);
-            Assert.Equal(expected, result);
-            // The whole string is a single RTL run (surrounding neutrals resolve to R), so it's a pure
-            // whole-string reversal - the caller can recover the true logical-order source for ToUnicode
-            // text extraction. logicalText is positionally aligned with the visual result (not with the
-            // original hebrew string) - here that happens to equal the same reversed string, since no
-            // Hebrew letter is a mirrorable character (mirroring only changes a character's value, and
-            // none of these do).
-            Assert.Equal(expected, logicalText);
+            // From left to right: the word that is read last comes first.
+            Assert.Equal(["עולם", "שלום"], drawn.Select(word => word.Text));
+            Assert.All(drawn, IsTurnedRound);
         }
 
         [Fact]
-        public void DirectionRtl_PlainLatinContent_StaysLogical()
+        public async Task DirectionRtl_PlainLatinContent_StaysLogical()
         {
-            var style = ParseDeclarations("direction: rtl;");
+            var drawn = await DrawnAsync("Page 1", ParseDeclarations("direction: rtl;"));
 
-            var result = MarginBoxRenderer.ResolveBidiText("Page 1", style, null, out var logicalText);
-
-            Assert.Equal("Page 1", result);
-            // Nothing was reordered - the visual string already equals the logical one, so there is
-            // nothing to recover.
-            Assert.Null(logicalText);
+            Assert.Equal(["Page", "1"], drawn.Select(word => word.Text));
+            Assert.All(drawn, IsAsItWasWritten);
         }
 
         [Fact]
-        public void DirectionUnset_FallsBackToPageContextDirection()
+        public async Task DirectionUnset_FallsBackToPageContextDirection()
         {
-            const string hebrew = "שלום";
-            var marginStyle = ParseDeclarations("content: \"x\";");
-            var pageStyle = ParseDeclarations("direction: rtl;");
+            // The word that is read first stands at the right where the page is read from the right, and at the left where it is not.
+            const string Text = "abc אב";
 
-            var result = MarginBoxRenderer.ResolveBidiText(hebrew, marginStyle, pageStyle, out var logicalText);
+            var rtl = await DrawnAsync(Text, ParseDeclarations("content: \"x\";"), ParseDeclarations("direction: rtl;"));
+            var ltr = await DrawnAsync(Text, ParseDeclarations("content: \"x\";"));
 
-            var expected = new string([.. hebrew.Reverse()]);
-            Assert.Equal(expected, result);
-            Assert.Equal(expected, logicalText);
+            Assert.Equal(["abc", "אב"], ltr.Select(word => word.Text));
+            Assert.Equal(["אב", "abc"], rtl.Select(word => word.Text));
         }
 
         [Fact]
-        public void DirectionLtr_PlainLatinContent_IsUnaffected()
+        public async Task DirectionLtr_PlainLatinContent_IsUnaffected()
         {
             // A paragraph's own direction mainly governs its base embedding level/alignment, not whether
             // strong-script content within it reorders - real RTL-script text (see the Hebrew case above)
             // still reorders under direction: ltr too (UAX#9 I1 bumps R characters up to an odd level
             // regardless of the paragraph's own even base level). Plain Latin content, having nothing to
             // reorder either way, is the genuinely unaffected case.
-            var style = ParseDeclarations("direction: ltr;");
+            var drawn = await DrawnAsync("Page 1", ParseDeclarations("direction: ltr;"));
 
-            var result = MarginBoxRenderer.ResolveBidiText("Page 1", style, null, out var logicalText);
-
-            Assert.Equal("Page 1", result);
-            Assert.Null(logicalText);
+            Assert.Equal(["Page", "1"], drawn.Select(word => word.Text));
+            Assert.All(drawn, IsAsItWasWritten);
         }
 
         [Fact]
-        public void DirectionRtl_MirroredPunctuation_LogicalTextIsPositionallyAlignedNotJustReversed()
+        public async Task DirectionRtl_MirroredPunctuation_LogicalTextIsPositionallyAlignedNotJustReversed()
         {
-            // Parens are mirrorable (unlike any Hebrew letter) - '(' becomes ')' and vice versa, not just
-            // repositioned. logicalText must be positionally aligned with the *visual* result (each
-            // position holding the true character whose mirrored image is painted there), not simply the
-            // original string reversed-and-left-at-that - the two coincide for the plain-Hebrew cases
-            // above only because none of those characters actually change value under mirroring.
-            const string source = "(אב)";
-            var style = ParseDeclarations("direction: rtl;");
+            // Parens are mirrorable - '(' becomes ')' and vice versa, not just repositioned. The logical
+            // text must be positionally aligned with the *visual* result (each position holding the true
+            // character whose mirrored image is painted there), not simply the original string
+            // reversed-and-left-at-that. Around Latin letters, for a word of a right-to-left script is
+            // given to the font as it is read.
+            var drawn = await DrawnAsync("(AB)", ParseDeclarations("direction: rtl;"));
 
-            var result = MarginBoxRenderer.ResolveBidiText(source, style, null, out var logicalText);
-
-            Assert.Equal("(בא)", result);
-            Assert.Equal(")בא(", logicalText);
+            Assert.Equal(["(", "AB", ")"], drawn.Select(part => part.Text));
+            Assert.Equal([")", null, "("], drawn.Select(part => part.LogicalText));
         }
 
         [Fact]
-        public void MixedDirectionRuns_LogicalTextNotRecovered()
+        public async Task MixedDirectionRuns_KeepTheTextOfEachWord()
         {
-            // A Latin word embedded in a longer Hebrew (RTL) paragraph produces more than one bidi run -
-            // the visual string is a per-run reorder-and-concatenate, not a single end-to-end reversal, so
-            // ResolveBidiText must not claim a recoverable logical source for it (the caller's ToUnicode
-            // remap formula assumes a pure whole-string reversal and would silently corrupt this case).
-            const string mixed = "שלום Latin עולם";
-            var style = ParseDeclarations("direction: rtl;");
+            // The characters of a line with a Latin word in it could not be recovered when it was drawn as one string.
+            var drawn = await DrawnAsync("שלום Latin עולם", ParseDeclarations("direction: rtl;"));
 
-            MarginBoxRenderer.ResolveBidiText(mixed, style, null, out var logicalText);
-
-            Assert.Null(logicalText);
+            Assert.Equal(["עולם", "Latin", "שלום"], drawn.Select(word => word.Text));
+            IsTurnedRound(drawn[0]);
+            IsAsItWasWritten(drawn[1]);
+            IsTurnedRound(drawn[2]);
         }
+
+        private static void IsTurnedRound(TestRecordingGraphics.DrawStringCall word) => Assert.True(word.Features!.Value.ReverseForDisplay);
+
+        private static void IsAsItWasWritten(TestRecordingGraphics.DrawStringCall word)
+        {
+            Assert.Null(word.LogicalText);
+            Assert.False(word.Features is { ReverseForDisplay: true });
+        }
+
+        private static Task<List<TestRecordingGraphics.DrawStringCall>> DrawnAsync(string text, StyleDeclaration style, StyleDeclaration? pageStyle = null) =>
+            MarginBoxTextHarness.DrawnAsync(text, style, pageStyle);
 
         private static StyleDeclaration ParseDeclarations(string css) =>
             new StylesheetParser().Parse($"@page {{ @top-left {{ {css} }} }}")
