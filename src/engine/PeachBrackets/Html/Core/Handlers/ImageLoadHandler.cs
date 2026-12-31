@@ -239,7 +239,8 @@ namespace PeachBrackets.Html.Handlers
             {
                 var xdoc = XDocument.Load(stream);
 
-                if (xdoc.Root is not null)
+                // An XML document of another kind (an error page kept under the picture's name) is no picture.
+                if (xdoc.Root?.Name.LocalName is HtmlConstants.Svg)
                 {
                     // A standalone SVG's styling is its own: build an SVG-local CssData from its <style>
                     // elements (host-document CSS does not apply here) and cascade custom properties for
@@ -295,13 +296,10 @@ namespace PeachBrackets.Html.Handlers
                     }
                 }
             }
-            catch (XmlException ex)
+            catch (XmlException)
             {
-                // Same: runs before the throw, so a malformed document does not leave a half-built one
-                // behind on a handler the render abort might not tear down.
+                // A drawing that cannot be read is a broken image, as a raster of unknown bytes is: it shows nothing, and the page around it is unharmed.
                 SvgDocument = null;
-
-                throw _htmlContainer.RenderError(HtmlRenderErrorType.Image, "Failed to parse SVG image", ex);
             }
         }
 

@@ -1,8 +1,11 @@
 using PeachPDF;
 using PeachDrawing.PDF.Engine;
 using PeachPDF.Tests.TestSupport;
+using PeachBrackets.Html.Fragments;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -177,15 +180,34 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.NotEmpty(pdfText);
         }
 
-        [Fact]
-        public async Task SvgUrlBackground_MalformedXml_ThrowsHtmlRenderException()
+        /// <summary>
+        /// A drawing that cannot be read shows nothing and does not stop the document (part of BookProof issue 450). This test asked for an exception before, a statement of what the loader did
+        /// and of no requirement; HTML has an image that cannot be decoded "broken" (https://html.spec.whatwg.org/multipage/images.html#img-error), css-backgrounds-3 section 2.3 has
+        /// a layer whose image cannot be displayed drawn as <c>none</c>, and a raster of unknown bytes was already treated so.
+        /// </summary>
+        [Theory]
+        [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect unterminated")]
+        [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><use xlink:href=\"#a\"/></svg>")]
+        [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\"><text>a&nbsp;b</text></svg>")]
+        [InlineData("<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>404</body></html>")]
+        [InlineData("404")]
+        [InlineData("")]
+        public async Task SvgThatCannotBeRead_IsNothing(string markup)
         {
-            // Malformed SVG XML is a hard error throughout ImageLoadHandler.LoadSvgFromStream
-            // (shared with <img>) - not something background-image papers over.
-            var malformedDataUri = SvgDataUri("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect unterminated");
+            var address = SvgDataUri(markup);
 
-            await Assert.ThrowsAsync<HtmlRenderException>(
-                () => GetPdfText(BoxHtml($"background-image: url('{malformedDataUri}');")));
+            Assert.DoesNotContain("/Fm", await GetPdfText(BoxHtml($"background-image: url('{address}');")));
+
+            foreach (var body in (string[])[$"<p><img src='{address}'>x</p><p>y</p>", $"<style>p::before{{content:url('{address}')}}</style><p>x</p><p>y</p>",
+                $"<ul style=\"list-style-image:url('{address}')\"><li>x</li></ul><p>y</p>", $"<p>x</p><svg width='9' height='9'><image href='{address}' width='9' height='9'/></svg><p>y</p>"])
+            {
+                var (_, container) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(body));
+                var text = container.FragmentTree!.Fragmentainers[0].Root;
+                Assert.Equal(["x", "y"], WordsOf(text));
+            }
+
+            static IEnumerable<string> WordsOf(BoxFragment fragment) =>
+                fragment.Words.Select(static word => word.Word.Text).Where(static word => word is "x" or "y").Concat(fragment.Children.SelectMany(WordsOf))!;
         }
     }
 }
