@@ -3139,7 +3139,8 @@ namespace PeachBrackets.Html.Dom
 
             var contentBottom = CellContentBottom(cell);
             var fallbackAscent = double.IsNegativeInfinity(contentBottom) ? 0d : contentBottom - cell.Location.Y;
-            return (fallbackAscent, false);
+            return (fallbackAscent, cell.Boxes.Exists(child =>
+                !child.IsOutOfFlow && !child.IsRunningPositioned && child.DerivedStyle.ActualDisplay != Keywords.None && child.ActualBottom > child.Location.Y));
         }
 
         /// <summary>
@@ -12816,6 +12817,11 @@ namespace PeachBrackets.Html.Dom
                 if (child.DerivedStyle.ActualDisplay == Keywords.None) continue;
                 if (child.Position.Value is PositionMode.Absolute or PositionMode.Fixed) continue;
                 if (child.Float.Value is not Floating.None) continue;
+
+                // A picture on a block of its own has no line and no baseline, except that a flex or grid container takes the bottom of its first item.
+                if (child.IsReplacedBlockWrapper && box.DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.InlineFlex or Keywords.Grid or Keywords.InlineGrid)) continue;
+
+                if (child.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && FirstRowBaselineOf(child) is { } ofItsRow) return ofItsRow;
 
                 if (FirstOwnLineBaselineOf(child) is { } nested) return nested;
             }

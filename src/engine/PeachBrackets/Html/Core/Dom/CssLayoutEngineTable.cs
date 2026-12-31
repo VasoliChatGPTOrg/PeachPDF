@@ -105,19 +105,6 @@ namespace PeachBrackets.Html.Dom
         /// <summary>A cell's own CSS property that constrains its column-axis (inline) extent.</summary>
         private string CellInlineSize(CssBox cell) => _isVertical ? cell.Height : cell.Width;
 
-        private string CellInlineMaxSize(CssBox cell) => _isVertical ? cell.MaxHeight : cell.MaxWidth;
-
-        /// <summary>
-        /// The padding and border a cell's declared inline size does NOT include, along the column
-        /// axis. Zero under <c>box-sizing: border-box</c>, where the declared size already covers
-        /// them — <see cref="CssBox.ActualBoxSizeIncludedWidth"/> makes that distinction, so this is
-        /// only its writing-mode switch, mirroring <see cref="CellInlineSize"/>'s.
-        /// </summary>
-        private double CellInlineSizeExcludes(CssBox cell) =>
-            _isVertical ? cell.ActualBoxSizeIncludedHeight : cell.ActualBoxSizeIncludedWidth;
-
-        private string CellInlineMinSize(CssBox cell) => _isVertical ? cell.MinHeight : cell.MinWidth;
-
         /// <summary>The table's own border width consumed at the column axis's start/end edge.</summary>
         private double TableInlineBorderStart => _isVertical ? _tableBox.ActualBorderTopWidth : _tableBox.ActualBorderLeftWidth;
 
@@ -259,11 +246,6 @@ namespace PeachBrackets.Html.Dom
         private bool _widthSpecified;
 
         private double[]? _columnWidths;
-
-        private double[]? _columnMinWidths;
-
-        // Which columns a cell or <col> gave a width of their own, as CalculateColumnWidths left them: the rest are the ones that give width back first.
-        private bool[]? _columnWidthDeclared;
 
         /// <summary>Cache for <see cref="CollapsedColumnCount"/>.</summary>
         private int? _collapsedColumnCount;
@@ -807,7 +789,6 @@ namespace PeachBrackets.Html.Dom
                 || settled.Widths.Length != _columnCount || Math.Abs(settled.AvailableWidth - GetAvailableTableWidth()) > 0.001) return false;
 
             _columnWidths = [.. settled.Widths];
-            _columnWidthDeclared = settled.Declared;
             return true;
         }
 
@@ -890,18 +871,15 @@ namespace PeachBrackets.Html.Dom
             // know that column; only a table with column boxes has such a background to paint.
             _tableBox.TableGrid = _grid ?? (_columns.Count > 0 ? BuildTableGrid() : null);
 
-            // Must run before any cell is measured/laid out (CalculateColumnWidths/GetAvailableCellWidth
+            // Must run before any cell is measured/laid out (DistributeColumnWidths/GetAvailableCellWidth
             // read the table's own used border widths; cell content insets read each cell's own).
             ApplyCollapsedUsedBorderWidths();
 
             // Determine ColumnWidths. CSS 2.1 §17.5.2 defines two algorithms, and they share no steps:
-            // the automatic one below measures every cell's intrinsic content
-            // (GetColumnsMinMaxWidthByContent) and then negotiates against it, while §17.5.2.1's fixed
+            // the automatic one measures every cell's intrinsic content (DistributeColumnWidths), while §17.5.2.1's fixed
             // one is defined to be independent of cell content entirely - "the user agent can begin to
             // lay out the table once the entire first row has been received. Cells in subsequent rows
-            // do not affect column widths." So this is a fork, not a flag threaded through the auto
-            // steps: EnforceMaximumSize/EnforceMinimumSize and everything they call are content
-            // negotiation with nothing to negotiate under fixed layout.
+            // do not affect column widths."
             TakeRoomBesideFloats(0);
             await SettleColumnWidths(g);
 
@@ -1011,16 +989,7 @@ namespace PeachBrackets.Html.Dom
             else
             {
                 if (_isVertical) await MeasureVerticalCells(g);
-                var availCellSpace = CalculateColumnWidths();
-                _columnWidthDeclared = Array.ConvertAll(_columnWidths!, width => !double.IsNaN(width));
-
-                DetermineMissingColumnWidths(availCellSpace);
-
-                // Check for minimum sizes (increment widths if necessary)
-                EnforceMaximumSize();
-
-                // While table width is larger than it should, and width is reducible
-                EnforceMinimumSize();
+                DistributeColumnWidths();
             }
 
             if (!takenOver)
@@ -1033,7 +1002,7 @@ namespace PeachBrackets.Html.Dom
                 // back into a column this zeroes.
                 CollapseColumnWidths();
 
-                if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!], _columnWidthDeclared);
+                if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!]);
             }
         }
 
@@ -2751,110 +2720,9 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Determine ColumnWidths, once <see cref="_columnCount"/> is already known.
-        /// </summary>
-        /// <returns></returns>
-        private double CalculateColumnWidths()
-        {
-            //Initialize column widths array with NaNs
-            _columnWidths = new double[_columnCount];
-            for (var i = 0; i < _columnWidths.Length; i++)
-                _columnWidths[i] = double.NaN;
-
-            var availCellSpace = GetAvailableCellWidth();
-
-            if (_columns.Count > 0)
-            {
-                // Fill ColumnWidths array by scanning column widths
-                for (var i = 0; i < _columns.Count; i++)
-                    if (TryGetColumnElementWidth(i, availCellSpace, out var columnWidth))
-                        _columnWidths[i] = columnWidth;
-            }
-            else
-            {
-                // Fill ColumnWidths array by scanning width in table-cell definitions
-                // css-tables-3 §3.8.3: columns are measured by increasing span, so cells that span one
-                // column state their widths first and a spanning cell only supplies what those columns
-                // still lack (a 100% heading over a 30%/70% pair adds nothing). Pass 0 = single-column
-                // cells, pass 1 = spanning cells.
-                for (var pass = 0; pass < 2; pass++)
-                foreach (var row in _allRows)
-                {
-                    //Check for column width in table-cell definitions
-                    for (var i = 0; i < _columnCount; i++)
-                    {
-                        if (i >= 20 && !double.IsNaN(_columnWidths[i])) continue; // limit column width check
-
-                        if (i >= row.Boxes.Count || row.Boxes[i].DerivedStyle.ActualDisplay != Keywords.TableCell) continue;
-
-                        var cell = row.Boxes[i];
-                        if ((ColSpanOf(cell) > 1) != (pass == 1)) continue;
-
-                        var len = CssValueParser.ParseLength(CellInlineSize(cell), availCellSpace, cell);
-
-                        if (!(len > 0)) continue; //If some width specified
-
-                        // A declared size is the CONTENT size under box-sizing: content-box (the
-                        // default), so the cell's padding and border sit outside it. _columnWidths
-                        // holds OUTER widths -- GetColumnMinWidths fills the same array from
-                        // cell.GetMinMaxWidth(), which already includes them -- so storing the bare
-                        // content width here made every explicitly sized column narrower than a
-                        // browser's by exactly its padding plus border, and handed the difference to
-                        // whichever column was auto. Zero under border-box, where the declared size
-                        // already covers them.
-                        //
-                        // A percentage is the exception: a browser takes a percentage cell width as the
-                        // cell's whole (border-box) share of the grid, so 50% beside an unsized cell
-                        // splits the table evenly whatever padding either has.
-                        if (!new CssLength(CellInlineSize(cell)).IsPercentage) len += CellInlineSizeExcludes(cell);
-
-                        var colspan = ColSpanOf(cell);
-
-                        if (colspan > 1)
-                        {
-                            var last = Math.Min(i + colspan, _columnWidths.Length);
-                            double stated = 0;
-                            var unset = 0;
-                            for (var j = i; j < last; j++)
-                            {
-                                if (double.IsNaN(_columnWidths[j])) unset++;
-                                else stated += _columnWidths[j];
-                            }
-
-                            if (stated >= len) continue; // the columns already cover the span
-
-                            if (unset > 0)
-                            {
-                                var rest = (len - stated) / unset;
-                                for (var j = i; j < last; j++)
-                                    if (double.IsNaN(_columnWidths[j])) _columnWidths[j] = rest;
-                                continue;
-                            }
-                        }
-
-                        len /= Convert.ToSingle(colspan);
-
-                        for (var j = i; j < i + colspan; j++)
-                        {
-                            _columnWidths[j] = double.IsNaN(_columnWidths[j]) ? len : Math.Max(_columnWidths[j], len);
-                        }
-                    }
-                }
-            }
-            return availCellSpace;
-        }
-
-        /// <summary>
         /// CSS 2.1 <see href="https://www.w3.org/TR/CSS21/tables.html#fixed-table-layout">§17.5.2.1</see>'s
-        /// <i>fixed</i> table layout algorithm - <see cref="CalculateColumnWidths"/>/
-        /// <see cref="DetermineMissingColumnWidths"/>/<see cref="EnforceMaximumSize"/>/
-        /// <see cref="EnforceMinimumSize"/>'s whole content-negotiating pipeline replaced by three
-        /// content-independent steps. The defining property, and the reason none of those may run here,
-        /// is the spec's own: "the user agent can begin to lay out the table once the entire first row
-        /// has been received. Cells in subsequent rows do not affect column widths." Anything that
-        /// consults a cell's own intrinsic content size - i.e. <see cref="GetColumnsMinMaxWidthByContent"/>
-        /// and <see cref="GetColumnMinWidths"/>, and so every method built on them - contradicts that by
-        /// construction, and is never called from here.
+        /// <i>fixed</i> table layout algorithm: three steps independent of content where <see cref="DistributeColumnWidths"/> measures every cell. The defining property is the spec's own: "the user agent
+        /// can begin to lay out the table once the entire first row has been received. Cells in subsequent rows do not affect column widths."
         /// </summary>
         /// <remarks>
         /// Only reached when <see cref="_isFixedLayout"/> is true, which already guarantees the table's
@@ -2876,12 +2744,10 @@ namespace PeachBrackets.Html.Dom
             var availCellSpace = CellSpaceFor(GetAvailableTableWidth());
 
             // The table's own max-width is a cheap, declarative clamp on the space available to
-            // divide - no cell is measured, so unlike EnforceMaximumSize's content-based
-            // clipping/shrinking it's still valid under fixed layout. It clamps the *division basis*,
-            // not a column width a <col>/first-row cell already stated (see step 3's "greater of" note).
-            // Same "is max-width actually set" threshold EnforceMaximumSize uses against
-            // GetMaxTableWidth's own 9999f "unset" sentinel (line ~2130) - a lower threshold here would
-            // silently skip the clamp for any genuinely-specified max-width just below it.
+            // divide. It clamps the *division basis*, not a column width a <col>/first-row cell already
+            // stated (see step 3's "greater of" note). The threshold stands against GetMaxTableWidth's own
+            // 9999f "unset" sentinel - a lower one would silently skip the clamp for any genuinely-specified
+            // max-width just below it.
             var maxTableWidth = GetMaxTableWidth();
             if (maxTableWidth < 90999)
                 availCellSpace = Math.Min(availCellSpace, CellSpaceFor(maxTableWidth));
@@ -2896,8 +2762,7 @@ namespace PeachBrackets.Html.Dom
             // 'width' property determines the width for that column. If the cell spans more than one
             // column, the width is divided over the columns." _allRows is already header rows then
             // body rows then footer rows (AssignBoxKinds), so _allRows[0] is genuinely the table's
-            // first rendered row - no other row is ever consulted here, unlike CalculateColumnWidths'
-            // own (auto-only) cell-width scan above, which deliberately looks at every row. No entry in
+            // first rendered row - no other row is ever consulted here. No entry in
             // _allRows[0].Boxes is ever a CssSpacingBox placeholder - InsertSpacingBoxesForSpan only
             // ever inserts one into a row strictly after the row that opens its span, and never into a
             // header row at all - so the ActualDisplay check alone is enough to skip non-cell boxes.
@@ -2954,31 +2819,14 @@ namespace PeachBrackets.Html.Dom
             {
                 // Every column already stated a width and they don't fill the table's own width:
                 // "If the table is wider than the columns, the extra space should be distributed
-                // over the columns." Spread proportionally, mirroring DetermineMissingColumnWidths'
-                // own all-columns-specified clause so the two algorithms agree on what
-                // "distributed" means.
-                SpreadSurplusProportionally(availCellSpace, occupiedSpace);
+                // over the columns." In proportion to their widths, as the automatic layout has it for them.
+                var surplus = availCellSpace - occupiedSpace;
+                for (var i = 0; i < _columnWidths.Length; i++) _columnWidths[i] += surplus * (_columnWidths[i] / occupiedSpace);
             }
         }
 
         /// <summary>
-        /// Grows every column in <see cref="_columnWidths"/> by a share of <paramref name="availCellSpace"/>
-        /// minus <paramref name="occupiedSpace"/> proportional to its own current width - the "every
-        /// column already has a width, but they don't fill the table" surplus-distribution rule both
-        /// <see cref="DetermineMissingColumnWidths"/> and <see cref="CalculateFixedColumnWidths"/> apply
-        /// once none of their own columns are left unset. Shared so the two algorithms can't drift apart
-        /// on what "distributed proportionally" means. Caller guarantees <paramref name="occupiedSpace"/>
-        /// is positive (every column already has a real width to be proportional to).
-        /// </summary>
-        private void SpreadSurplusProportionally(double availCellSpace, double occupiedSpace)
-        {
-            var surplus = availCellSpace - occupiedSpace;
-            for (var i = 0; i < _columnWidths!.Length; i++)
-                _columnWidths[i] += surplus * (_columnWidths[i] / occupiedSpace);
-        }
-
-        /// <summary>
-        /// The row-axis counterpart of <see cref="SpreadSurplusProportionally"/>: called once, by
+        /// The row-axis counterpart of <see cref="Distribute"/>: called once, by
         /// <see cref="PerformLayout"/>, right after this instance's own (natural, unfloored) pass has
         /// returned. Decides whether the table's own explicit CSS 2.1 §17.5.3 <c>height</c>/<c>min-height</c>
         /// exceeded what its rows naturally reached and, if so, computes each row's proportional share of
@@ -3104,8 +2952,7 @@ namespace PeachBrackets.Html.Dom
             else
             {
                 // Every row measured zero-height (e.g. every cell empty) - nothing to be proportional to,
-                // so split the surplus evenly instead, mirroring DetermineMissingColumnWidths' own
-                // equal-share fallback for the analogous all-columns-unset case.
+                // so split the surplus evenly instead, as among empty columns.
                 var share = surplus / targetRows.Count;
                 foreach (var row in targetRows)
                 {
@@ -3250,213 +3097,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        ///
-        /// </summary>
-        /// <param name="availCellSpace"></param>
-        private void DetermineMissingColumnWidths(double availCellSpace)
-        {
-            double occupiedSpace = 0f;
-
-            if (_widthSpecified) //If a width was specified,
-            {
-                //Assign NaNs equally with space left after gathering not-NaNs
-                var numOfNans = 0;
-
-                //Calculate number of NaNs and occupied space
-                foreach (var colWidth in _columnWidths!)
-                {
-                    if (double.IsNaN(colWidth))
-                        numOfNans++;
-                    else
-                        occupiedSpace += colWidth;
-                }
-                var orgNumOfNans = numOfNans;
-
-                double[]? orgColWidths = null;
-                if (numOfNans < _columnWidths.Length)
-                {
-                    orgColWidths = new double[_columnWidths.Length];
-                    for (var i = 0; i < _columnWidths.Length; i++)
-                        orgColWidths[i] = _columnWidths[i];
-                }
-
-                if (numOfNans > 0)
-                {
-                    // Determine the min and max content width for each still-auto (NaN) column.
-                    GetColumnsMinMaxWidthByContent(true, out var minFullWidths, out var maxFullWidths);
-
-                    // Issue #1157: the previous algorithm here was a left-to-right greedy pass that
-                    // recomputed a running average (availCellSpace - occupiedSpace) / numOfNans on
-                    // every column and granted a column its FULL max-content (unwrapped) width the
-                    // moment that average happened to exceed it - removing it from the averaging pool
-                    // and raising the average for whatever column was processed next. It never checked
-                    // the grant against a global budget, so on a wide multi-column header row it could
-                    // hand some columns their entire un-wrapped width while squeezing others down near
-                    // their bare minimum, with the columns' sum exceeding availCellSpace outright - the
-                    // table overflowed even though every column, wrapped, would have fit (matching
-                    // Chrome). CSS 2.1 §17.5.2.2 requires each auto column's used width to land between
-                    // its own min-content and max-content width; this resolves every NaN column against
-                    // the total budget actually available for them, in one order-independent pass.
-                    var remaining = availCellSpace - occupiedSpace;
-
-                    double minSum = 0, maxSum = 0;
-                    for (var i = 0; i < _columnWidths.Length; i++)
-                    {
-                        if (!double.IsNaN(_columnWidths[i])) continue;
-                        minSum += minFullWidths[i];
-                        maxSum += maxFullWidths[i];
-                    }
-
-                    if (double.IsPositiveInfinity(maxSum))
-                    {
-                        // A vertical table reports every column's max-content width as +Infinity here
-                        // (GetColumnsMinMaxWidthByContent has no writing-mode-aware content measurement
-                        // for a vertical cell's own inline-axis extent, so it skips straight to "no known
-                        // upper bound" for every column - see its own remarks). There is no meaningful
-                        // min/max interpolation against an infinite bound (it would divide-and-multiply
-                        // through Infinity into NaN), so split the available space evenly across the
-                        // auto columns instead - the same equal share this method used unconditionally
-                        // before this issue's fix, which a vertical table still relies on.
-                        var share = remaining / numOfNans;
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                        {
-                            if (!double.IsNaN(_columnWidths[i])) continue;
-                            _columnWidths[i] = share;
-                            occupiedSpace += share;
-                        }
-                    }
-                    else if (maxSum <= minSum || remaining <= minSum)
-                    {
-                        // No room to spare beyond content minimums (or every column's own min already
-                        // equals its max, so there is nothing to distribute). Give each column its own
-                        // minimum - the table may still end up wider than availCellSpace when
-                        // remaining < minSum, since CSS 2.1 never shrinks a column below its content
-                        // minimum; this mirrors the !_widthSpecified branch below, which does the same
-                        // thing for every auto column when there is no specified width to negotiate
-                        // against at all.
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                        {
-                            if (!double.IsNaN(_columnWidths[i])) continue;
-                            _columnWidths[i] = minFullWidths[i];
-                            occupiedSpace += minFullWidths[i];
-                        }
-                    }
-                    else if (remaining >= maxSum)
-                    {
-                        // A genuine surplus - every column can have its full max-content (unwrapped)
-                        // width and they still all fit. Any leftover is handled by the existing
-                        // proportional surplus spread a few lines below (occupiedSpace < availCellSpace),
-                        // so it is not duplicated here.
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                        {
-                            if (!double.IsNaN(_columnWidths[i])) continue;
-                            _columnWidths[i] = maxFullWidths[i];
-                            occupiedSpace += maxFullWidths[i];
-                        }
-                    }
-                    else
-                    {
-                        // The case this issue is actually about: more than every column's combined
-                        // minimum, but less than every column's combined max-content width. Interpolate
-                        // each column linearly between its own min and max using a single global scale
-                        // factor, so every column lands strictly within its own [min, max] content
-                        // bounds (as §17.5.2.2 requires) and the columns sum exactly to `remaining` -
-                        // no column is singled out to keep its full unwrapped width while its siblings
-                        // wrap down to bare minimum, which is the actual symptom reported in #1157.
-                        var t = (remaining - minSum) / (maxSum - minSum);
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                        {
-                            if (!double.IsNaN(_columnWidths[i])) continue;
-                            var width = minFullWidths[i] + t * (maxFullWidths[i] - minFullWidths[i]);
-                            _columnWidths[i] = width;
-                            occupiedSpace += width;
-                        }
-                    }
-
-                    numOfNans = 0;
-                }
-
-                if (numOfNans != 0 || !(occupiedSpace < availCellSpace)) return;
-                {
-                    if (orgNumOfNans > 0)
-                    {
-                        // Spread extra width between all non width specified columns IN PROPORTION
-                        // to what each already measures, never past a column's own explicit CSS
-                        // max-width (unset columns are uncapped, matching the normal "auto columns
-                        // fill remaining space" behavior).
-                        //
-                        // An equal absolute share hands the same number of points to a 250pt
-                        // description column and a 30pt quantity column, which does not keep a table
-                        // widened to its own declared width looking like the same table. CSS 2.1
-                        // §17.5.2.2 only says "the extra width should be distributed over the
-                        // columns"; browsers scale them. The all-columns-specified clause below
-                        // already spreads proportionally via SpreadSurplusProportionally, so this is
-                        // also the two clauses agreeing on what "distributed" means.
-                        //
-                        // Columns that measure nothing at all share equally, there being no
-                        // proportion to go on.
-                        var explicitMaxWidths = GetColumnExplicitMaxWidths();
-                        var surplus = availCellSpace - occupiedSpace;
-
-                        var autoTotal = 0d;
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                            if (orgColWidths == null || double.IsNaN(orgColWidths[i]))
-                                autoTotal += _columnWidths[i];
-
-                        for (var i = 0; i < _columnWidths.Length; i++)
-                            if (orgColWidths == null || double.IsNaN(orgColWidths[i]))
-                            {
-                                var share = autoTotal > 0
-                                    ? surplus * (_columnWidths[i] / autoTotal)
-                                    : surplus / orgNumOfNans;
-                                _columnWidths[i] = Math.Min(_columnWidths[i] + share, explicitMaxWidths[i]);
-                            }
-                    }
-                    else
-                    {
-                        // spread extra width between all columns with respect to relative sizes
-                        SpreadSurplusProportionally(availCellSpace, occupiedSpace);
-                    }
-                }
-            }
-            else
-            {
-                //Get the minimum and maximum full length of NaN boxes
-                GetColumnsMinMaxWidthByContent(true, out var minFullWidths, out var maxFullWidths);
-
-                for (var i = 0; i < _columnWidths!.Length; i++)
-                {
-                    if (double.IsNaN(_columnWidths[i]))
-                        _columnWidths[i] = minFullWidths[i];
-                    occupiedSpace += _columnWidths[i];
-                }
-
-                // spread extra width between all columns - only when there is a genuine surplus
-                // (availCellSpace > occupiedSpace) to distribute. Without this guard, an indefinite/zero
-                // availCellSpace - most commonly a vertical table with no definite height anywhere up its
-                // containing-block chain, since availCellSpace maps to the column axis's available space
-                // there (GetAvailableCellWidth) - made (availCellSpace - occupiedSpace) negative, and the
-                // loop below silently SHRANK a column already sized to its own content's explicit width
-                // toward zero. This loop's only job is to grow a column toward maxFullWidths when there is
-                // real spare room; it must never shrink one below the content-based width already computed
-                // above it.
-                //
-                // Each column gets the same part of what it still lacks to its maximum (css-tables-3 section 4.4.3, and what the branch above does for a table
-                // with a width): a long description takes more of the room than the short column beside it.
-                var lacking = 0d;
-                for (var i = 0; i < _columnWidths.Length; i++)
-                    lacking += Math.Max(0, maxFullWidths[i] - _columnWidths[i]);
-
-                if (lacking > 0 && availCellSpace > occupiedSpace)
-                {
-                    var part = Math.Min(1, (availCellSpace - occupiedSpace) / lacking);
-                    for (var i = 0; i < _columnWidths.Length; i++)
-                        _columnWidths[i] += part * Math.Max(0, maxFullWidths[i] - _columnWidths[i]);
-                }
-            }
-        }
-
-        /// <summary>
         /// A table is at least as wide as its captions need (CSS 2.1 section 17.5.2, css-tables-3 section 4.3): each one's stated width, or that of its longest word or widest
         /// picture. Without that a caption of long words ran out on both sides of a narrow table. The caption is as wide as the border box of the grid, so its
         /// width, with its margins, is compared to that.
@@ -3488,14 +3128,7 @@ namespace PeachBrackets.Html.Dom
         {
             if (_isVertical) return;
 
-            // Box-sizing-normalized to the same border-box-total basis GetWidthSum (widthSum below)
-            // returns - see GetAvailableTableWidth's own remarks.
-            var minWidth = _tableBox.MinWidth == "0" || !CssValueParser.IsValidLength(_tableBox.MinWidth)
-                ? 0
-                : CssValueParser.ParseLength(_tableBox.MinWidth, _tableBox.ParentBox!.AvailableWidth, _tableBox) + TableInlineBoxSizeIncluded;
-
-            minWidth = Math.Max(minWidth, _leastCaptionWidth);
-
+            var minWidth = LeastTableWidth();
             if (minWidth <= 0) return;
             var widthSum = GetWidthSum();
             if (!(minWidth > widthSum + 0.1) || _columnWidths!.Length == 0) return;
@@ -3508,230 +3141,24 @@ namespace PeachBrackets.Html.Dom
                 _columnWidths[i] += columnSum > 0 ? extra * _columnWidths[i] / columnSum : extra / _columnWidths.Length;
         }
 
-        /// <summary>
-        /// While table width is larger than it should, and width is reducible.<br/>
-        /// If table max width is limited by we need to lower the columns width even if it will result in clipping<br/>
-        /// </summary>
-        private void EnforceMaximumSize()
+        /// <summary>The border-box width the table's <c>min-width</c> and its captions ask for, or 0.</summary>
+        private double LeastTableWidth()
         {
-            ShrinkColumnsToFitAvailableWidth();
+            var stated = _tableBox.MinWidth == "0" || !CssValueParser.IsValidLength(_tableBox.MinWidth)
+                ? 0
+                : CssValueParser.ParseLength(_tableBox.MinWidth, _tableBox.ParentBox!.AvailableWidth, _tableBox) + TableInlineBoxSizeIncluded;
 
-            // if table max width is limited by we need to lower the columns width even if it will result in clipping
-            var maxWidth = GetMaxTableWidth();
-            if (!(maxWidth < 90999)) return;
-
-            var widthSum = GetWidthSum();
-            if (!(maxWidth < widthSum)) return;
-
-            //Get the minimum and maximum full length of NaN boxes
-            GetColumnsMinMaxWidthByContent(false, out var minFullWidths, out var maxFullWidths);
-
-            // lower all the columns to the minimum
-            for (var i = 0; i < _columnWidths!.Length; i++)
-                _columnWidths[i] = minFullWidths[i];
-
-            // either min for all column is not enought and we need to lower it more resulting in clipping
-            // or we now have extra space so we can give it to columns than need it
-            widthSum = GetWidthSum();
-            if (maxWidth < widthSum)
-                ClipColumnsToMaxWidth(maxWidth);
-            else
-                SpreadExtraWidthToColumns(maxWidth, maxFullWidths);
+            return Math.Max(stated, _leastCaptionWidth);
         }
 
         /// <summary>
-        /// While table width is larger than it should, and width is reducible.
-        /// </summary>
-        /// <remarks>
-        /// The inner search wraps <c>curCol</c> back to 0 instead of walking straight past the end of
-        /// <see cref="_columnWidths"/> - the outer condition already guarantees some column is reducible
-        /// (<see cref="CanReduceWidth()"/>) before each entry, so wrapping is guaranteed to find it within
-        /// one full pass. <c>widthSum</c> is recomputed after every single-point reduction (matching
-        /// <see cref="ClipColumnsToMaxWidth"/>'s own pattern), so the loop stops as soon as the table
-        /// actually fits rather than shrinking every column down to its minimum regardless of how much
-        /// reduction was actually needed. It compares against
-        /// <see cref="GetWidthSumExcludingCollapsedColumnWidths"/>, not the raw <see cref="GetWidthSum"/>,
-        /// because <see cref="CollapseColumnWidths"/> runs after this (see its own remarks) - a collapsed
-        /// column's current width is still whatever content/explicit sizing left it at, not the zero it
-        /// is about to become, and letting that phantom width count toward the deficit would shrink
-        /// *visible* columns to compensate for width collapse alone is already about to remove in full.
-        /// </remarks>
-        private void ShrinkColumnsToFitAvailableWidth()
-        {
-            // A vertical table's column axis is physical Y (height) - see GetAvailableTableWidth's own
-            // remarks. CssLayoutEngine.IsHeightDefinite answers whether the containing block's height is
-            // definite by declaration alone (recursive, order-independent) - matching
-            // GetAvailableTableWidth's own vertical branch, which now resolves that same containing
-            // block's height via CssLayoutEngine.ResolveDefiniteHeightValue rather than only its live
-            // Size.Height, so the two agree on when a real (not placeholder) constraint is available. When
-            // the table itself has no explicit height (GetAvailableTableWidth never set _widthSpecified)
-            // and nothing up the containing-block chain is height-definite, there is nothing to shrink
-            // toward.
-            if (HasNoDefiniteExtentToShrinkToward)
-                return;
-
-            var curCol = 0;
-            var widthSum = GetWidthSumExcludingCollapsedColumnWidths();
-            while (widthSum > GetAvailableTableWidth() + 0.01 && CanReduceWidth())
-            {
-                while (!CanReduceWidth(curCol))
-                {
-                    curCol++;
-                    if (curCol >= _columnWidths!.Length)
-                        curCol = 0;
-                }
-
-                _columnWidths![curCol] -= 1f;
-
-                curCol++;
-                if (curCol >= _columnWidths.Length)
-                    curCol = 0;
-
-                widthSum = GetWidthSumExcludingCollapsedColumnWidths();
-            }
-        }
-
-        /// <summary>
-        /// <see cref="GetWidthSum"/>'s own total, but also excluding every collapsed column's current
-        /// (not yet zeroed) width - see <see cref="ShrinkColumnsToFitAvailableWidth"/>'s own remarks.
-        /// </summary>
-        private double GetWidthSumExcludingCollapsedColumnWidths()
-        {
-            var sum = GetWidthSum();
-            for (var i = 0; i < _columnWidths!.Length; i++)
-                if (IsColumnCollapsed(i)) sum -= _columnWidths[i];
-            return sum;
-        }
-
-        /// <summary>
-        /// Lowers the width of columns, starting from the largest one, until the max width is satisfied.
-        /// Columns are already at their content minimum, so this results in clipping.
-        /// </summary>
-        private void ClipColumnsToMaxWidth(double maxWidth)
-        {
-            var widthSum = GetWidthSum();
-            for (var a = 0; a < 15 && maxWidth < widthSum - 0.1; a++) // limit iteration so bug won't create infinite loop
-            {
-                var nonMaxedColumns = 0;
-                double largeWidth = 0f, secLargeWidth = 0f;
-                foreach (var columnWidth in _columnWidths!)
-                {
-                    if (columnWidth > largeWidth + 0.1)
-                    {
-                        secLargeWidth = largeWidth;
-                        largeWidth = columnWidth;
-                        nonMaxedColumns = 1;
-                    }
-                    else if (columnWidth > largeWidth - 0.1)
-                    {
-                        nonMaxedColumns++;
-                    }
-                }
-
-                var decrease = secLargeWidth > 0 ? largeWidth - secLargeWidth : (widthSum - maxWidth) / _columnWidths.Length;
-                if (decrease * nonMaxedColumns > widthSum - maxWidth)
-                    decrease = (widthSum - maxWidth) / nonMaxedColumns;
-                for (var i = 0; i < _columnWidths.Length; i++)
-                    if (_columnWidths[i] > largeWidth - 0.1)
-                        _columnWidths[i] -= decrease;
-
-                widthSum = GetWidthSum();
-            }
-        }
-
-        /// <summary>
-        /// Spreads extra width to columns that haven't reached their content maximum yet, trying to
-        /// spread it between all columns.
-        /// </summary>
-        private void SpreadExtraWidthToColumns(double maxWidth, double[] maxFullWidths)
-        {
-            var widthSum = GetWidthSum();
-            for (var a = 0; a < 15 && maxWidth > widthSum + 0.1; a++) // limit iteration so bug won't create infinite loop
-            {
-                var nonMaxedColumns = 0;
-                for (var i = 0; i < _columnWidths!.Length; i++)
-                    if (_columnWidths[i] + 1 < maxFullWidths[i])
-                        nonMaxedColumns++;
-                if (nonMaxedColumns == 0)
-                    nonMaxedColumns = _columnWidths.Length;
-
-                var hit = false;
-                var minIncrement = (maxWidth - widthSum) / nonMaxedColumns;
-                for (var i = 0; i < _columnWidths.Length; i++)
-                {
-                    if (!(_columnWidths[i] + 0.1 < maxFullWidths[i])) continue;
-
-                    minIncrement = Math.Min(minIncrement, maxFullWidths[i] - _columnWidths[i]);
-                    hit = true;
-                }
-
-                for (var i = 0; i < _columnWidths.Length; i++)
-                    if (!hit || _columnWidths[i] + 1 < maxFullWidths[i])
-                        _columnWidths[i] += minIncrement;
-
-                widthSum = GetWidthSum();
-            }
-        }
-
-        /// <summary>
-        /// Check for minimum sizes (increment widths if necessary)
-        /// </summary>
-        private void EnforceMinimumSize()
-        {
-            //Get the minimum length
-            MeasureColumnContents(false, out var minFullWidths, out _, out var spanning);
-
-            var raised = false;
-            for (var i = 0; i < _columnWidths!.Length; i++)
-            {
-                if (_columnWidths[i] < minFullWidths[i]) raised = true;
-                _columnWidths[i] = Math.Max(_columnWidths[i], minFullWidths[i]);
-            }
-
-            raised |= HoldTheSpanningCells(_columnWidths, spanning);
-            foreach (var (col, span, min, _) in spanning ?? []) SpreadSpannedWidth(minFullWidths, col, span, min, onlyNans: false);
-
-            // A column raised to its minimum took that width from nowhere: the table was already sized to fit without it (a percentage column
-            // narrower than its content, say), so the unsized columns give it back, down to the width their own content cannot shrink below,
-            // as they would have had the column started at its minimum.
-            if (raised)
-            {
-                TakeExcessFromUndeclaredColumns(minFullWidths);
-                HoldTheSpanningCells(_columnWidths, spanning);
-            }
-        }
-
-        /// <summary>
-        /// Raises the columns of <paramref name="widths"/> that together are less than the minimum of a cell that spans them: those no cell or <c>&lt;col&gt;</c> gave a width where there is one,
-        /// all of them otherwise. True when a column was raised.
-        /// </summary>
-        private bool HoldTheSpanningCells(double[] widths, List<(int Col, int Span, double Min, double Max)>? spanning)
-        {
-            var raised = false;
-            foreach (var (col, span, min, _) in spanning ?? [])
-            {
-                var columns = Enumerable.Range(col, Math.Max(0, Math.Min(span, widths.Length - col))).Where(i => !IsColumnCollapsed(i)).ToList();
-                var missing = min - columns.Sum(i => widths[i]) - GetInteriorSpacing(col, span);
-                if (missing <= 0.001 || columns.Count == 0) continue;
-
-                if (_columnWidthDeclared is { } declared && declared.Length == widths.Length && columns.Exists(i => !declared[i])) columns.RemoveAll(i => declared[i]);
-
-                var total = columns.Sum(i => widths[i]);
-                foreach (var i in columns) widths[i] += total > 0 ? missing * widths[i] / total : missing / columns.Count;
-                raised = true;
-            }
-
-            return raised;
-        }
-
-        /// <summary>
-        /// Whether a vertical table has no definite height to fit its columns to (see <see cref="ShrinkColumnsToFitAvailableWidth"/>'s remarks), in which
+        /// Whether a vertical table has no definite height to fit its columns to, in which
         /// case <see cref="GetAvailableTableWidth"/> is only a placeholder and nothing may be squeezed toward it.
         /// </summary>
         private bool HasNoDefiniteExtentToShrinkToward =>
             _isVertical && !_widthSpecified && _verticalRoom is null && !CssLayoutEngine.IsHeightDefinite(_tableBox.ContainingBlock);
 
-        /// <summary>Whether <paramref name="available"/> is the table's own maximum content width, to within two pixels (see <see cref="TakeExcessFromUndeclaredColumns"/>).</summary>
+        /// <summary>Whether <paramref name="available"/> is the table's own maximum content width, to within two pixels (see <see cref="DistributeColumnWidths"/>).</summary>
         /// <remarks>
         /// The tolerance is the table's own border+padding along the column axis, unconditionally -
         /// NOT <see cref="CssBox.ActualBoxSizeIncludedWidth"/> (box-sizing-dependent, zero under
@@ -3751,41 +3178,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Takes what the table is wider than it may be from the columns no cell or <c>&lt;col&gt;</c> gave a width, in proportion to how much each has
-        /// above its own minimum, so a column that asked for a share (<c>width: 20%</c>) keeps it while the unsized ones absorb the squeeze.
-        /// </summary>
-        /// <param name="minimums">The width each column's content cannot shrink below (<see cref="GetColumnsMinMaxWidthByContent"/>'s minimums); no column is taken below it.</param>
-        private void TakeExcessFromUndeclaredColumns(double[] minimums)
-        {
-            if (_columnWidthDeclared is not { } declared || declared.Length != _columnWidths!.Length || HasNoDefiniteExtentToShrinkToward) return;
-
-            var available = GetAvailableTableWidth();
-            var excess = GetWidthSumExcludingCollapsedColumnWidths() - available;
-            if (!(excess > 0)) return;
-
-            // An auto-width table whose container was itself sized to this table's maximum width (a float, an inline-block, an absolutely
-            // positioned box, a `flex: none` item) was not given a width to squeeze into: what it is "over" is only the difference between the
-            // intrinsic measure and the columns' own, a pixel or so (the half of a collapsed border the widest row does not carry). A browser
-            // lays such a table out at its content width, so squeezing the columns here wrapped the last word of a row that fits.
-            if (!_widthSpecified && IsSizedToThisTablesMaximum(available)) return;
-
-            var spare = new double[_columnWidths.Length];
-            var spareTotal = 0d;
-            for (var i = 0; i < spare.Length; i++)
-            {
-                if (declared[i] || i >= minimums.Length || IsColumnCollapsed(i)) continue;
-                spare[i] = Math.Max(0, _columnWidths[i] - minimums[i]);
-                spareTotal += spare[i];
-            }
-
-            if (!(spareTotal > 0)) return;
-
-            var take = Math.Min(excess, spareTotal);
-            for (var i = 0; i < spare.Length; i++)
-                _columnWidths[i] -= take * (spare[i] / spareTotal);
-        }
-
-        /// <summary>
         /// Zeroes the width of every column whose originating <c>&lt;col&gt;</c>/<c>&lt;colgroup&gt;</c>
         /// is <c>visibility: collapse</c> (CSS 2.1 <see href="https://www.w3.org/TR/CSS21/tables.html#dynamic-effects">§17.6.1</see>),
         /// so it takes no width and the table shrinks by that column rather than reserving space for
@@ -3794,11 +3186,7 @@ namespace PeachBrackets.Html.Dom
         /// so <see cref="_columns"/> is empty and this is a no-op.
         /// </summary>
         /// <remarks>
-        /// Deliberately last in the width-determination pipeline: every earlier step
-        /// (<see cref="DetermineMissingColumnWidths"/>, <see cref="EnforceMaximumSize"/>,
-        /// <see cref="EnforceMinimumSize"/>) can size a column up from its own content or spread
-        /// spare width into it, and none of them know about collapse - so the only way to guarantee
-        /// a collapsed column stays at zero is to zero it after all of them have run. A cell that
+        /// Deliberately last: the widths are settled with the collapsed columns in place, and what they had is taken from the table. A cell that
         /// spans out of a collapsed column into visible ones still gets the visible columns' full
         /// width via <see cref="GetCellWidth"/>, which simply sums <see cref="_columnWidths"/> across
         /// the span - the collapsed entry contributes zero automatically, with no separate case
@@ -3827,9 +3215,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// How many columns <see cref="IsColumnCollapsed"/> answers true for, cached because
         /// <see cref="GetWidthSum"/> - which needs this count to leave out the collapsed columns'
-        /// own border-spacing slot - runs many times over a single layout (every iteration of
-        /// <see cref="ShrinkColumnsToFitAvailableWidth"/>, <see cref="ClipColumnsToMaxWidth"/>, and
-        /// <see cref="SpreadExtraWidthToColumns"/>), and <see cref="_columns"/> never changes after
+        /// own border-spacing slot - runs many times over a single layout, and <see cref="_columns"/> never changes after
         /// <see cref="AssignBoxKinds"/> has run.
         /// </summary>
         private int CollapsedColumnCount()
@@ -3848,8 +3234,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Whether every column a cell spans, starting at <paramref name="columnIndex"/> for
         /// <paramref name="colspan"/> columns, is collapsed - used to skip a cell's own (invisible)
-        /// content from sizing a column it is entirely confined to (<see cref="GetColumnsMinMaxWidthByContent"/>,
-        /// <see cref="GetColumnMinWidths"/>). False past the last known column, since
+        /// content from sizing a column it is entirely confined to (<see cref="DistributeColumnWidths"/>). False past the last known column, since
         /// <see cref="IsColumnCollapsed"/> is false there too.
         /// </summary>
         private bool CellOccupiesOnlyCollapsedColumns(int columnIndex, int colspan)
@@ -9021,44 +8406,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Tells if the columns widths can be reduced,
-        /// by checking the minimum widths of all cells
-        /// </summary>
-        /// <returns></returns>
-        private bool CanReduceWidth()
-        {
-            for (var i = 0; i < _columnWidths!.Length; i++)
-            {
-                if (CanReduceWidth(i))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Tells if the specified column can be reduced,
-        /// by checking its minimum width
-        /// </summary>
-        /// <param name="columnIndex"></param>
-        /// <returns></returns>
-        /// <remarks>
-        /// A collapsed column is never reducible here - it is already headed to zero width via
-        /// <see cref="CollapseColumnWidths"/> regardless of anything this method decides, and reducing
-        /// it 1 point at a time would just waste iterations without affecting
-        /// <see cref="GetWidthSumExcludingCollapsedColumnWidths"/>, the total <see cref="ShrinkColumnsToFitAvailableWidth"/>
-        /// actually compares against.
-        /// </remarks>
-        private bool CanReduceWidth(int columnIndex)
-        {
-            if (columnIndex >= _columnWidths!.Length || columnIndex >= GetColumnMinWidths().Length || IsColumnCollapsed(columnIndex))
-                return false;
-            return _columnWidths[columnIndex] > GetColumnMinWidths()[columnIndex];
-        }
-
-        /// <summary>
         /// Gets the available width for the whole table.
         /// It also sets the value of WidthSpecified
         /// </summary>
@@ -9137,7 +8484,7 @@ namespace PeachBrackets.Html.Dom
             // returns, so TableInlineBoxSizeIncluded is 0 and this is a no-op; content-box (a
             // `display: table` element with no author box-sizing) means the value is content-only, so
             // the table's own padding+border is added back here, once, so every caller that compares
-            // this against GetWidthSum (CalculateFixedColumnWidths, ShrinkColumnsToFitAvailableWidth,
+            // this against GetWidthSum (CalculateFixedColumnWidths, DistributeColumnWidths,
             // EnforceMinimumTableWidth) - and CellSpaceFor, which subtracts that same padding+border
             // straight back out - all agree on what the returned number represents.
             return CssValueParser.ParseLength(inlineSizeCss, containingBlockInlineSize, _tableBox) + TableInlineBoxSizeIncluded;
@@ -9174,218 +8521,6 @@ namespace PeachBrackets.Html.Dom
             {
                 return 9999f;
             }
-        }
-
-        /// <summary>
-        /// Calculate the min and max width for each column of the table by the content in all rows.<br/>
-        /// the min width possible without clipping content<br/>
-        /// the max width the cell content can take without wrapping<br/>
-        /// </summary>
-        /// <param name="onlyNans">if to measure only columns that have no calculated width</param>
-        /// <param name="minFullWidths">return the min width for each column - the min width possible without clipping content</param>
-        /// <param name="maxFullWidths">return the max width for each column - the max width the cell content can take without wrapping</param>
-        private void GetColumnsMinMaxWidthByContent(bool onlyNans, out double[] minFullWidths, out double[] maxFullWidths)
-        {
-            MeasureColumnContents(onlyNans, out minFullWidths, out maxFullWidths, out var spanning);
-            if (spanning is null) return;
-
-            // CSS 2.1 §17.5.2.2: a spanning cell constrains the columns it spans TOGETHER, so it
-            // only widens them when their sum falls short of what it needs. Every spanning cell is
-            // applied after every single-column one, so the sums it is measured against are final.
-            foreach (var (col, colSpan, minWidth, maxWidth) in spanning)
-            {
-                SpreadSpannedWidth(minFullWidths, col, colSpan, minWidth, onlyNans);
-                SpreadSpannedWidth(maxFullWidths, col, colSpan, maxWidth, onlyNans);
-            }
-        }
-
-        /// <summary>The widths the cells of one column need, and the cells that span several, which <see cref="GetColumnsMinMaxWidthByContent"/> spreads over them.</summary>
-        private void MeasureColumnContents(bool onlyNans, out double[] minFullWidths, out double[] maxFullWidths, out List<(int Col, int Span, double Min, double Max)>? spanning)
-        {
-            maxFullWidths = new double[_columnWidths!.Length];
-            minFullWidths = new double[_columnWidths.Length];
-
-            var availCellWidth = GetAvailableCellWidth();
-            spanning = null;
-
-            foreach (var row in _allRows)
-            {
-                for (var i = 0; i < row.Boxes.Count; i++)
-                {
-                    var cell = row.Boxes[i];
-                    var realCol = GetCellRealColumnIndex(cell);
-                    var colSpan = ColSpanOf(cell);
-
-                    // A cell that lands entirely inside collapsed column(s) is itself invisible (CSS 2.1
-                    // §17.6.1), so its content must not push those columns' width up before
-                    // CollapseColumnWidths zeroes them - left in, EnforceMinimumSize's colspan-neighbor
-                    // adjustment would narrow the *next* column to compensate for a width the collapsed
-                    // column never actually needs (issue #665). A cell straddling a collapsed and a
-                    // visible column still contributes normally.
-                    if (CellOccupiesOnlyCollapsedColumns(realCol, colSpan)) continue;
-
-                    var col = _columnWidths.Length > realCol ? realCol : _columnWidths.Length - 1;
-
-                    if (!SpansAColumnToMeasure(col, colSpan, onlyNans)) continue;
-                    var (minWidth, maxWidth) = CellContentInlineSize(cell);
-                    minWidth = QuirksNowrapMinimumWidth(cell, minWidth, availCellWidth);
-
-                    // Clamp by the cell's own CSS min-width/max-width, if explicitly set, so a cell
-                    // can cap or raise the column's content-driven bounds independent of its content.
-                    if (CssValueParser.IsValidLength(CellInlineMaxSize(cell)))
-                    {
-                        maxWidth = Math.Min(maxWidth, CssValueParser.ParseLength(CellInlineMaxSize(cell), availCellWidth, cell));
-                    }
-                    if (CellInlineMinSize(cell) != "0" && CssValueParser.IsValidLength(CellInlineMinSize(cell)))
-                    {
-                        minWidth = Math.Max(minWidth, CssValueParser.ParseLength(CellInlineMinSize(cell), availCellWidth, cell));
-                    }
-                    maxWidth = Math.Max(maxWidth, minWidth);
-
-                    // Divide across the span's *visible* columns only (issue #667) - a straddling cell
-                    // is guaranteed at least one by the CellOccupiesOnlyCollapsedColumns skip above, and
-                    // dividing by the raw colSpan would understate the one visible column's fair share
-                    // of content the collapsed column(s) it also spans will never carry.
-                    var visibleSpanColumns = 0;
-                    for (var j = 0; j < colSpan; j++)
-                    {
-                        if (!IsColumnCollapsed(col + j)) visibleSpanColumns++;
-                    }
-
-                    // A cell spanning one visible column bounds it directly. A cell
-                    // spanning several is DEFERRED to the pass below -- see SpreadSpannedWidth.
-                    if (visibleSpanColumns == 1)
-                    {
-                        for (var j = 0; j < colSpan; j++)
-                        {
-                            if (IsColumnCollapsed(col + j) || col + j >= _columnWidths.Length) continue;
-                            minFullWidths[col + j] = Math.Max(minFullWidths[col + j], minWidth);
-                            maxFullWidths[col + j] = Math.Max(maxFullWidths[col + j], maxWidth);
-                        }
-                        continue;
-                    }
-
-                    (spanning ??= []).Add((col, colSpan, minWidth, maxWidth));
-                }
-            }
-        }
-
-        /// <summary>Whether a cell covers a visible column whose width is asked for: any, or only one that has none yet.</summary>
-        private bool SpansAColumnToMeasure(int col, int colSpan, bool onlyNans)
-        {
-            for (var i = col; i < Math.Min(col + colSpan, _columnWidths!.Length); i++)
-                if (!IsColumnCollapsed(i) && (!onlyNans || double.IsNaN(_columnWidths[i]))) return true;
-
-            return false;
-        }
-
-        /// <summary>
-        /// Raises the columns a cell spans so they can hold it, and only then.
-        ///
-        /// The previous rule -- divide the cell's width by its span and <c>Math.Max</c> it into every
-        /// spanned column -- forces each one to at least that share whatever its own content needs,
-        /// so a wide cell straddling a narrow column and a wide one drags the narrow one up and, once
-        /// the surplus is redistributed, drags every other column in the table down with it. A browser
-        /// leaves the columns alone when they already sum to enough.
-        ///
-        /// Measured against Chrome on a three-column table whose spanned pair is a one-character
-        /// column beside a long one, with a <c>colspan="2"</c> row that fits inside their sum
-        /// (column boundaries in points, page margin subtracted):
-        /// <code>
-        /// Chrome 152        col1 ~7.0   col2 197.3
-        /// this change       col1  7.2   col2 195.1
-        /// dividing by span  col1 23.3   col2 211.2
-        /// </code>
-        /// The residual ~2pt against Chrome is border/padding modelling, present in both rows and
-        /// unrelated to this rule.
-        ///
-        /// <b>The distribution itself is a deliberate approximation.</b> CSS 2.1 §17.5.2.2 says to
-        /// widen the spanned columns by "approximately the same amount"; this shares the shortfall in
-        /// proportion to what the columns already measure, so a column carrying more of the table's
-        /// content takes more of the extra, and columns that measure nothing share it equally, there
-        /// being no proportion to go on. Proportional was chosen because it avoids re-inflating a
-        /// column already sized correctly by its own content, and because no browser implements
-        /// §17.5.2.2's automatic algorithm literally. Where the two differ is only in how a genuine
-        /// shortfall is split, never in whether one exists.
-        ///
-        /// <b>Overlapping spans are order-dependent.</b> Spans are applied in document order and each
-        /// mutates the widths the next measures against, so a <c>colspan="3"</c> over columns 0-2 and
-        /// a <c>colspan="2"</c> over columns 1-2 reach a different split than the reverse order would.
-        /// What holds either way is §17.5.2.2's own requirement as a postcondition -- every spanning
-        /// cell's columns together are at least as wide as that cell -- because these updates only
-        /// ever grow a column. Pinned by
-        /// <c>TableColspanColumnSizingTests.OverlappingSpans_LeaveEveryCellWithEnoughRoom</c>.
-        /// </summary>
-        /// <remarks>
-        /// With <paramref name="onlyNans"/> a column that has a width already gives the cell that width, and the columns without one share what is still missing.
-        /// </remarks>
-        private void SpreadSpannedWidth(double[] widths, int col, int colSpan, double required, bool onlyNans)
-        {
-            var spanned = new List<int>(colSpan);
-            var total = 0d;
-            var stated = 0d;
-            for (var j = 0; j < colSpan; j++)
-            {
-                var index = col + j;
-                if (index >= widths.Length || IsColumnCollapsed(index)) continue;
-                if (onlyNans && !double.IsNaN(_columnWidths![index]))
-                {
-                    stated += _columnWidths[index];
-                    continue;
-                }
-
-                spanned.Add(index);
-                total += widths[index];
-            }
-
-            if (spanned.Count == 0) return;
-
-            // The cell's width is the spanned columns plus the border-spacing between them (a cell with
-            // colspan 2 fills the gap too), so that spacing is room the cell already has: only what is
-            // left of its need after both is a shortfall.
-            var shortfall = required - total - stated - GetInteriorSpacing(col, colSpan);
-            if (shortfall <= 0) return;
-
-            foreach (var index in spanned)
-            {
-                widths[index] += total > 0
-                    ? shortfall * (widths[index] / total)
-                    : shortfall / spanned.Count;
-            }
-        }
-
-        /// <summary>
-        /// Gets each column's explicit CSS max-width, if any cell in that column has one set.
-        /// Columns with no explicit max-width are uncapped (<see cref="double.PositiveInfinity"/>),
-        /// distinct from <see cref="GetColumnsMinMaxWidthByContent"/>'s intrinsic content-based max,
-        /// so that columns without an explicit max-width still fill available table width normally.
-        /// </summary>
-        private double[] GetColumnExplicitMaxWidths()
-        {
-            var explicitMaxWidths = new double[_columnWidths!.Length];
-            for (var i = 0; i < explicitMaxWidths.Length; i++)
-                explicitMaxWidths[i] = double.PositiveInfinity;
-
-            var availCellWidth = GetAvailableCellWidth();
-
-            foreach (var row in _allRows)
-            {
-                foreach (var cell in row.Boxes)
-                {
-                    var cellInlineMaxSize = CellInlineMaxSize(cell);
-                    if (!CssValueParser.IsValidLength(cellInlineMaxSize)) continue;
-
-                    var col = GetCellRealColumnIndex(cell);
-                    col = explicitMaxWidths.Length > col ? col : explicitMaxWidths.Length - 1;
-                    var colSpan = ColSpanOf(cell);
-                    var cellMaxWidth = CssValueParser.ParseLength(cellInlineMaxSize, availCellWidth, cell) / colSpan;
-
-                    for (var j = 0; j < colSpan && col + j < explicitMaxWidths.Length; j++)
-                        explicitMaxWidths[col + j] = Math.Min(explicitMaxWidths[col + j], cellMaxWidth);
-                }
-            }
-
-            return explicitMaxWidths;
         }
 
         /// <summary>
@@ -9471,66 +8606,6 @@ namespace PeachBrackets.Html.Dom
             var f = CssValueParser.ParseNumber(b.GetAttribute("span"), 1);
 
             return Math.Max(1, Convert.ToInt32(f));
-        }
-
-        /// <summary>
-        /// Gets the minimum width of each column
-        /// </summary>
-        private double[] GetColumnMinWidths()
-        {
-            if (_columnMinWidths != null) return _columnMinWidths;
-            _columnMinWidths = new double[_columnWidths!.Length];
-
-            var availCellWidth = GetAvailableCellWidth();
-            List<(int Col, int Span, double Min, double Max)>? spanning = null;
-
-            foreach (var row in _allRows)
-            {
-                foreach (var cell in row.Boxes)
-                {
-                    var colspan = ColSpanOf(cell);
-                    var col = GetCellRealColumnIndex(cell);
-
-                    // See the matching skip in GetColumnsMinMaxWidthByContent (issue #665): a cell
-                    // confined to collapsed column(s) must not size those columns up from its own
-                    // (invisible) content.
-                    if (CellOccupiesOnlyCollapsedColumns(col, colspan)) continue;
-
-                    var cellMinWidth = QuirksNowrapMinimumWidth(cell, CellContentInlineSize(cell).Min, availCellWidth);
-
-                    // A vertical table's column-sizing hint IS a cell's own explicit `height`
-                    // (CellInlineSize - see CalculateColumnWidths), and CSS 2.1 17.5.3 makes a table
-                    // cell's own specified size an unshrinkable floor at the cell's own layout time
-                    // (CssLayoutEngine.ApplyHeight's Math.Max against IsTableCell - never actually
-                    // shrunk by anything the table algorithm does). Folding that same floor in here
-                    // keeps ShrinkColumnsToFitAvailableWidth from thinking it can reduce a column below
-                    // a value a cell's own layout is going to reassert regardless, which would leave the
-                    // column's bookkeeping (interior spacing, the next column's start position, the
-                    // table's own reported width) inconsistent with what the cell actually paints.
-                    if (_isVertical)
-                    {
-                        var cellInlineSize = CellInlineSize(cell);
-                        if (CssValueParser.IsValidLength(cellInlineSize))
-                            cellMinWidth = Math.Max(cellMinWidth, CssValueParser.ParseLength(cellInlineSize, availCellWidth, cell));
-                    }
-
-                    var cellInlineMinSize = CellInlineMinSize(cell);
-                    if (cellInlineMinSize != "0" && CssValueParser.IsValidLength(cellInlineMinSize))
-                    {
-                        cellMinWidth = Math.Max(cellMinWidth, CssValueParser.ParseLength(cellInlineMinSize, availCellWidth, cell));
-                    }
-
-                    if (colspan > 1)
-                        (spanning ??= []).Add((col, colspan, cellMinWidth, cellMinWidth));
-                    else if (col < _columnMinWidths.Length)
-                        _columnMinWidths[col] = Math.Max(_columnMinWidths[col], cellMinWidth);
-                }
-            }
-
-            // After the cells of one column, so that what the columns of a spanning cell have together is final. Its visible columns share what is missing.
-            HoldTheSpanningCells(_columnMinWidths, spanning);
-
-            return _columnMinWidths;
         }
 
         /// <summary>

@@ -2062,9 +2062,10 @@ Assert.NotNull(tbody);
 
             // The stuck column (its min-width equals its declared width) never gave up any of its 15pt -
             // proving the search actually reached and skipped it repeatedly rather than, say, never
-            // being asked to reduce it at all.
+            // being asked to reduce it at all. The 15pt are its content (CSS 2.1 section 10.4), and the
+            // padding of 1px on both sides is beside them, as in Chromium.
             var stuckWidth = stuck!.ActualRight - stuck.Location.X;
-            Assert.Equal(15, stuckWidth, precision: 1);
+            Assert.Equal(16.5, stuckWidth, precision: 1);
 
             // The table as a whole still fits its own explicit 200pt width - the six reducible columns
             // gave up the full excess between them.
@@ -2112,11 +2113,12 @@ Assert.NotNull(tbody);
 
             // Only the two visible 75pt columns count toward the 150pt raw sum the collapsed column's
             // still-present 75pt would otherwise inflate to 225pt; excluding it leaves a 30pt excess over
-            // the table's 120pt width, split evenly (15pt each) between the two visible columns.
+            // the table's 120pt width, split between the two visible columns by what each has beyond
+            // its content (css-tables-3 section 4.4.3): nearly 15pt each, for an "A" and a "C".
             Assert.Equal(120, tableWidth, precision: 1);
-            Assert.Equal(60, c1Width, precision: 1);
+            Assert.Equal(60, c1Width, precision: 0);
             // No residual border-spacing gap for the collapsed column - c3 starts immediately after c1.
-            Assert.Equal(60, c3.Location.X - table.Location.X, precision: 1);
+            Assert.Equal(c1Width, c3.Location.X - table.Location.X, precision: 1);
         }
 
         [Fact]

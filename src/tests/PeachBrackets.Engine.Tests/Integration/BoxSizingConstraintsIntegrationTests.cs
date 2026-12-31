@@ -205,8 +205,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task TableCell_MaxWidth_CapsColumnWidth()
         {
+            // The cap is on what the content asks for (css-tables-3 section 4.2.2), not on the width a table that states one gives the column, so the table here has none.
             var html = Wrap(@"
-                <table style='width:400px;'>
+                <table>
                     <tr><td id='cell' style='max-width:60px;'>
                         This is fairly long text content that would normally need much more than 60 pixels of width to avoid wrapping excessively across many lines.
                     </td></tr>
@@ -214,7 +215,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             var (root, _) = await BuildAndLayout(html);
             var cell = FindById(root, "cell")!;
             Assert.True(cell.ActualBoxSizingWidth < 100,
-                $"Cell should be capped near max-width:60px, not fill the 400px table: {cell.ActualBoxSizingWidth}");
+                $"Cell should be capped near max-width:60px, not be as wide as its text: {cell.ActualBoxSizingWidth}");
         }
 
         [Fact]

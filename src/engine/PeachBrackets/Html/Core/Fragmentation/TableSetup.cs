@@ -28,8 +28,7 @@ namespace PeachBrackets.Html.Fragmentation
     /// <summary>The column widths of a table and the room they were settled for.</summary>
     /// <param name="AvailableWidth">the width the table had to fit in</param>
     /// <param name="Widths">the width of each column</param>
-    /// <param name="Declared">which columns a cell or a <c>&lt;col&gt;</c> gave a width of their own; null under the fixed layout</param>
-    internal sealed record SettledColumns(double AvailableWidth, double[] Widths, bool[]? Declared);
+    internal sealed record SettledColumns(double AvailableWidth, double[] Widths);
 
     /// <summary>
     /// What <c>CssLayoutEngineTable</c> settles once for a table, which a resumed fragmentainer pass
