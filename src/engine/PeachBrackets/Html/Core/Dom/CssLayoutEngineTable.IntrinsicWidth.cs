@@ -29,7 +29,10 @@ namespace PeachBrackets.Html.Dom
             var (placements, count) = TableGrid.ComputeColumnPlacements(rows, columns.Count, GetRowSpan, GetColSpan, (row, _, span) => Math.Min(row + span, rows.Count) - 1);
             if (placements.Count == 0) return false;
 
-            var spacing = table.BorderCollapse.Value == BorderCollapseMode.Collapse ? 0 : table.ActualBorderSpacingHorizontal;
+            var isCollapsing = table.BorderCollapse.Value == BorderCollapseMode.Collapse;
+            var spacing = isCollapsing ? 0 : table.ActualBorderSpacingHorizontal;
+            // The lines at the two edges are part of the table's border whole and of its outer cells by half.
+            var shared = isCollapsing ? (table.ActualBorderLeftWidth + table.ActualBorderRightWidth) / 2 : 0;
             var needs = MeasureColumns(
                 cell =>
                 {
@@ -41,7 +44,7 @@ namespace PeachBrackets.Html.Dom
             min = needs.Sum(static column => column.Min);
             max = WidestTable(needs, CountsPercentages(table));
 
-            var border = table.ActualBoxSizeIncludedWidth + (count + 1) * spacing;
+            var border = table.ActualBoxSizeIncludedWidth + (count + 1) * spacing - shared;
             foreach (var caption in captions)
             {
                 caption.GetMinMaxWidth(g, out var narrowest, out _);
@@ -50,10 +53,47 @@ namespace PeachBrackets.Html.Dom
 
             max = Math.Max(max, min);
 
-            var uncounted = (count + 1) * spacing - GetTableSpacing(table);
+            var uncounted = (count + 1) * spacing - GetTableSpacing(table) - shared;
             min += uncounted;
             max += uncounted;
             return true;
+        }
+
+        /// <summary>
+        /// Gives a table with collapsed borders that is not laid out yet, and its cells, the widths of the lines around them. The box it is in is sized
+        /// before the table is laid out, and with the declared borders a line between two cells would count twice, or not at all for a cell without one.
+        /// </summary>
+        internal static void SettleCollapsedBordersBeforeMeasuring(CssBox table)
+        {
+            if (table.BorderCollapse.Value != BorderCollapseMode.Collapse || table.DerivedStyle.HasCollapsedUsedBorderWidths || table.WritingMode.Value.IsVertical()) return;
+
+            var (rows, columns, captions) = (new List<CssBox>(), new List<CssBox>(), new List<CssBox>());
+            if (!CollectParts(table, rows, columns, captions)) return;
+
+            // A table with collapsed borders has no padding (CSS 2.1 section 17.6.2).
+            table.PaddingLeft = table.PaddingTop = table.PaddingRight = table.PaddingBottom = "0";
+
+            var (placements, count) = TableGrid.ComputeColumnPlacements(rows, columns.Count, GetRowSpan, GetColSpan, (row, _, span) => Math.Min(row + span, rows.Count) - 1);
+            if (placements.Count == 0) return;
+
+            var isRtl = table.Direction.Value == DirectionMode.Rtl;
+            var grid = TableGrid.Build(rows, columns, placements, count);
+            var model = CollapsedBorderModel.Resolve(
+                grid, table, column => column < columns.Count && columns[column].Visibility.Value == Visibility.Collapse, leftToRight: true,
+                Border.Top, Border.Bottom, isRtl ? Border.Right : Border.Left, isRtl ? Border.Left : Border.Right);
+
+            Take(table, model.HorizontalLineWidth[0], model.HorizontalLineWidth[grid.RowCount], model.VerticalLineWidth[0], model.VerticalLineWidth[grid.ColumnCount]);
+
+            foreach (var cell in placements.Keys)
+            {
+                if (!grid.TryGetSpan(cell, out var span)) continue;
+
+                var lines = HalfLinesAround(span, grid, model);
+                Take(cell, lines.BlockStart, lines.BlockEnd, lines.InlineStart, lines.InlineEnd);
+            }
+
+            void Take(CssBox box, double top, double bottom, double start, double end) =>
+                box.DerivedStyle.SetCollapsedUsedBorderWidths(top, isRtl ? start : end, bottom, isRtl ? end : start);
         }
 
         /// <summary>

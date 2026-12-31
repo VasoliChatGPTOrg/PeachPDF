@@ -11279,6 +11279,8 @@ namespace PeachBrackets.Html.Dom
                 trailingSpace = 0;
             }
 
+            if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable) CssLayoutEngineTable.SettleCollapsedBordersBeforeMeasuring(box);
+
             var boxDecoration = box.ActualBorderLeftWidth + box.ActualBorderRightWidth
                 + box.ActualPaddingRight + box.ActualPaddingLeft;
             // The spacing between a table's cells and between them and its edge (css-tables-3 border-spacing) is part of its width the way its borders and
@@ -11788,6 +11790,9 @@ namespace PeachBrackets.Html.Dom
                         explicitContentWidth = Math.Max(explicitContentWidth, CssValueParser.ParseLength(box.MinWidth, 0, box));
                 }
 
+                // The decoration is added below. With `box-sizing: border-box`, which a table has by default, it is part of what the box states.
+                explicitContentWidth = Math.Max(0, explicitContentWidth - (boxDecoration - box.ActualBoxSizeIncludedWidth));
+
                 // A fixed-layout table (`table-layout: fixed` with a width) is as wide as it was told whatever its cells hold
                 // (CSS 2.1 section 17.5.2.1), so what is inside it contributes no minimum of its own: the declared width, folded in below, is
                 // all of it. Two 400px tables in the cells of a 500px fixed table gave a minimum of 800px, and a `flex: none` item (whose
@@ -11820,6 +11825,14 @@ namespace PeachBrackets.Html.Dom
                     paddingSum = explicitDecoration;
                     widestLine = widestLineBeforeBox;
                     trailingSpace = 0;
+
+                    // Nor does a word in it that is wider than the box count.
+                    if (startsNewLine)
+                    {
+                        min = minBeforeBox;
+                        minDecoration = minDecorationBeforeBox;
+                        unbreakableRunWidth = 0;
+                    }
                 }
                 else if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
                          && explicitSum + explicitDecoration < maxSum + paddingSum)
@@ -11836,7 +11849,7 @@ namespace PeachBrackets.Html.Dom
                     if (box.TableLayout.Value != TableLayoutMode.Fixed)
                     {
                         box.GetMinMaxWidth(g, out var tableMin, out _);
-                        preferred = Math.Max(preferred, tableMin - box.ActualBoxSizeIncludedWidth);
+                        preferred = Math.Max(preferred, tableMin - boxDecoration);
                     }
 
                     maxSum = (startsNewLine ? marginSum : maxSumBeforeBox) + preferred;

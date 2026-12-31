@@ -1179,24 +1179,30 @@ namespace PeachBrackets.Html.Dom
                     if (!seen.Add(cell)) continue;
                     if (!grid.TryGetSpan(cell, out var span)) continue;
 
-                    double blockStartWidth = 0, blockEndWidth = 0, inlineStartWidth = 0, inlineEndWidth = 0;
-
-                    for (var c = span.Column; c <= span.LastColumn && c < columnCount; c++)
-                    {
-                        blockStartWidth = Math.Max(blockStartWidth, model.Horizontal(span.Row, c).UsedWidth / 2);
-                        blockEndWidth = Math.Max(blockEndWidth, model.Horizontal(span.LastRow + 1, c).UsedWidth / 2);
-                    }
-                    for (var r = span.Row; r <= span.LastRow && r < rowCount; r++)
-                    {
-                        inlineStartWidth = Math.Max(inlineStartWidth, model.Vertical(r, span.Column).UsedWidth / 2);
-                        inlineEndWidth = Math.Max(inlineEndWidth, model.Vertical(r, span.LastColumn + 1).UsedWidth / 2);
-                    }
-
-                    var (top, right, bottom, left) =
-                        ResolvePhysicalBorderWidths(blockStartWidth, blockEndWidth, inlineStartWidth, inlineEndWidth);
+                    var lines = HalfLinesAround(span, grid, model);
+                    var (top, right, bottom, left) = ResolvePhysicalBorderWidths(lines.BlockStart, lines.BlockEnd, lines.InlineStart, lines.InlineEnd);
                     cell.DerivedStyle.SetCollapsedUsedBorderWidths(top, right, bottom, left);
                 }
             }
+        }
+
+        /// <summary>Half of the widest line on each side of a cell with collapsed borders, which is what the cell gives to it.</summary>
+        private static (double BlockStart, double BlockEnd, double InlineStart, double InlineEnd) HalfLinesAround(CellSpan span, TableGrid grid, CollapsedBorderModel model)
+        {
+            double blockStartWidth = 0, blockEndWidth = 0, inlineStartWidth = 0, inlineEndWidth = 0;
+
+            for (var c = span.Column; c <= span.LastColumn && c < grid.ColumnCount; c++)
+            {
+                blockStartWidth = Math.Max(blockStartWidth, model.Horizontal(span.Row, c).UsedWidth / 2);
+                blockEndWidth = Math.Max(blockEndWidth, model.Horizontal(span.LastRow + 1, c).UsedWidth / 2);
+            }
+            for (var r = span.Row; r <= span.LastRow && r < grid.RowCount; r++)
+            {
+                inlineStartWidth = Math.Max(inlineStartWidth, model.Vertical(r, span.Column).UsedWidth / 2);
+                inlineEndWidth = Math.Max(inlineEndWidth, model.Vertical(r, span.LastColumn + 1).UsedWidth / 2);
+            }
+
+            return (blockStartWidth, blockEndWidth, inlineStartWidth, inlineEndWidth);
         }
 
         /// <summary>
@@ -3157,25 +3163,6 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private bool HasNoDefiniteExtentToShrinkToward =>
             _isVertical && !_widthSpecified && _verticalRoom is null && !CssLayoutEngine.IsHeightDefinite(_tableBox.ContainingBlock);
-
-        /// <summary>Whether <paramref name="available"/> is the table's own maximum content width, to within two pixels (see <see cref="DistributeColumnWidths"/>).</summary>
-        /// <remarks>
-        /// The tolerance is the table's own border+padding along the column axis, unconditionally -
-        /// NOT <see cref="CssBox.ActualBoxSizeIncludedWidth"/> (box-sizing-dependent, zero under
-        /// <c>border-box</c>). This slack exists to absorb a collapsed border's own half-width that
-        /// the widest row doesn't carry (see the caller's remarks), which is real column-axis space
-        /// regardless of which box model the table's own <c>width</c> is interpreted against - a
-        /// border-box table (the HTML Standard's default for a real &lt;table&gt;) still has exactly
-        /// the same collapsed-border slack a content-box one does.
-        /// </remarks>
-        private bool IsSizedToThisTablesMaximum(double available)
-        {
-            if (_isVertical) return false;
-
-            _tableBox.GetMinMaxWidth(_graphics, out _, out var tableMaximum);
-            var tolerance = TableInlineBorderStart + TableInlineBorderEnd + TableInlinePaddingStart + TableInlinePaddingEnd;
-            return Math.Abs(available - tableMaximum) <= tolerance + 2 * Length.PointsPerPx;
-        }
 
         /// <summary>
         /// Zeroes the width of every column whose originating <c>&lt;col&gt;</c>/<c>&lt;colgroup&gt;</c>

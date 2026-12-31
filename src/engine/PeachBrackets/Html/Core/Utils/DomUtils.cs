@@ -2396,6 +2396,11 @@ namespace PeachBrackets.Html.Utils
                 case Floating.Right when targetLeft < coordinates.Right + coordinates.MarginRight
                     && targetRight > coordinates.FloatRightStartX - coordinates.MarginLeft + FloatFitTolerance
                     && !(targetLeft >= coordinates.ContainingRight && targetLeft < coordinates.MulticolRight):
+                // The mirror of the left float's rule 2: a right float never goes to the right of an earlier one it is beside, also not into the room
+                // that a float which ended higher up has left there.
+                case Floating.Right when targetBox.EffectiveFloatSide == Floating.Right
+                    && targetLeft < coordinates.Right + coordinates.MarginRight - FloatFitTolerance
+                    && !(targetLeft >= coordinates.ContainingRight && targetLeft < coordinates.MulticolRight):
                 // The mirror of that: an earlier right float beside this left one. This float's left edge is not inside it, but its margin box
                 // reaches into the blocker's, so rules 1-3 put it below the blocker rather than on top of it. The point test above alone left it
                 // at the top, over the blocker, whenever the two together were wider than the container.

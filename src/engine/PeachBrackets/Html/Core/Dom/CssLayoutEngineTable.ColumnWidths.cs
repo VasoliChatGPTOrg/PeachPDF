@@ -1,5 +1,6 @@
 using PeachBrackets.Css;
 using PeachBrackets.Html.Parse;
+using PeachBrackets.Html.Utils;
 using PeachDrawing.Core;
 using System;
 using System.Collections.Generic;
@@ -42,9 +43,8 @@ namespace PeachBrackets.Html.Dom
             {
                 var widest = WidestTable(needs, withPercentages: true);
 
-                // A box that was made as wide as this table is a little narrower than its columns, whose collapsed borders are measured with the box around them.
-                if (widest <= room || HasNoDefiniteExtentToShrinkToward) room = widest;
-                else if (IsSizedToThisTablesMaximum(GetAvailableTableWidth())) room = Math.Max(room, WidestTable(needs, CountsPercentages(_tableBox)));
+                // A box that was made as wide as this table may be narrower by a rounding error.
+                if (widest <= room + DomUtils.FloatFitTolerance || HasNoDefiniteExtentToShrinkToward) room = widest;
             }
 
             var maxWidth = GetMaxTableWidth();
@@ -126,7 +126,7 @@ namespace PeachBrackets.Html.Dom
 
             var greatest = Length(isVertical ? cell.MaxHeight : cell.MaxWidth) ?? double.PositiveInfinity;
             var stated = Stated(cell, isVertical, around);
-            max = Math.Min(greatest, stated.IsFixed ? Math.Max(min, stated.Max) : max);
+            max = Math.Max(min, Math.Min(greatest, stated.IsFixed ? stated.Max : max));
 
             return stated with { Min = min, Max = max };
 
