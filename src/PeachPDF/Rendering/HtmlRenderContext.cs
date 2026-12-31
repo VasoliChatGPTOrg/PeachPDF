@@ -24,21 +24,6 @@ namespace PeachPDF.Rendering
         /// </summary>
         internal HtmlRenderContext()
         {
-            // Helvetica is Arial where Helvetica is not installed (Windows, most Linux); on the Apple platforms it is the real font.
-            if (!IsFontExists("Helvetica"))
-            {
-                AddFontFamilyMapping("Helvetica", "Arial");
-            }
-
-            // "Arial" itself isn't installed on most Linux distros; fall back to whatever
-            // metrically-compatible substitute FontDefaults.DefaultFamily already resolved to
-            // (e.g. Liberation Sans) so explicit `font-family: Arial` behaves the same as
-            // the platform's implicit default font.
-            if (!IsFontExists("Arial"))
-            {
-                AddFontFamilyMapping("Arial", FontDefaults.DefaultFamily);
-            }
-
             // Chromium resolves each generic family differently per OS: hardcoded specific names on
             // Windows/macOS/Android, but delegated to the OS's own fontconfig on Linux (matching what
             // `fc-match <generic>` would return) rather than one hardcoded name that would be wrong for
@@ -76,6 +61,19 @@ namespace PeachPDF.Rendering
             AddFontFamilyMapping("system-ui", systemUi);
 
             RegisterSystemUiAliases(System.OperatingSystem.IsMacOS() || System.OperatingSystem.IsIOS() || System.OperatingSystem.IsMacCatalyst() || System.OperatingSystem.IsTvOS(), systemUi);
+
+            // Last, so that no generic family is mapped to a name that is itself replaced: only one mapping is followed.
+            // Helvetica is Arial where Helvetica is not installed (Windows), and both are Liberation Sans on most Linux distributions.
+            FontDefaults.ReplaceMissingFamilies(this);
+
+            // Where nothing of their widths is installed, the two are the platform's default font.
+            foreach (var name in (string[])["Helvetica", "Arial"])
+            {
+                if (!IsFontExists(name))
+                {
+                    AddFontFamilyMapping(name, FontDefaults.DefaultFamily);
+                }
+            }
         }
 
         /// <summary>

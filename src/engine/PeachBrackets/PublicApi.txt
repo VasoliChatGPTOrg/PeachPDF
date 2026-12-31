@@ -1829,6 +1829,7 @@ PeachBrackets.Dom.XmlSerializer : sealed class
   method static String Serialize(Node root, Boolean requireWellFormed)
 PeachBrackets.FontDefaults : static class
   method static IReadOnlyList<AxisSetting> ToAxisSettings(String encoded, Double sizeInPixels)
+  method static Void ReplaceMissingFamilies(RenderContext context)
   property static Double DefaultSizePoints { get; }
   property static IReadOnlyList<GenericFontKeyword> GenericFamilies { get; }
   property static IReadOnlyList<String> SystemUiAliases { get; }

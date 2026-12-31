@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using PeachDrawing.Core;
 using PeachDrawing.Text;
 using PeachBrackets.Html.Utils;
 
@@ -31,6 +32,20 @@ namespace PeachBrackets
         /// whatever it maps <c>system-ui</c> to.
         /// </summary>
         public static IReadOnlyList<string> SystemUiAliases { get; } = GenericFontFamilyResolver.SystemUiAliases;
+
+        /// <summary>
+        /// Maps every well-known font family that is not installed to one drawn to the same widths that is, as browsers and fontconfig do: Times New
+        /// Roman to Liberation Serif on Linux, Helvetica to Arial on Windows. A font the document brings under such a name is used before the replacement.
+        /// </summary>
+        /// <param name="context">The context that has the installed fonts, and those the host adds under their own names.</param>
+        public static void ReplaceMissingFamilies(RenderContext context)
+        {
+            // The list is made before the first mapping, which would count as an installed family.
+            foreach (var (missing, replacement) in InterchangeableFonts.ReplacementsAmong(context.IsRegisteredFontFamily).ToList())
+            {
+                context.AddFontFamilyMapping(missing, replacement);
+            }
+        }
 
         /// <summary>
         /// Turns an encoded <c>font-variation-settings</c> value, as the engine hands it to a

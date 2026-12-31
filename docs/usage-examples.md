@@ -483,6 +483,25 @@ On Linux, PeachPDF delegates directly to the system's own `fontconfig` library (
 
 `math` is a *list* rather than one name, because Chromium's own choice (Latin Modern Math) is not installed by default on Windows or macOS: PeachPDF uses the first family of the platform's list that is installed, and the `serif` one when none is - a `<math>` element then renders in that font rather than the surrounding text's font, since its `font-family` is the (unresolvable) generic. On a stock Windows machine that is Cambria Math, which Windows ships inside a font collection (`cambria.ttc`). It is deliberately not delegated to fontconfig on Linux — `fc-match math` matches no rule and answers with the ordinary default sans-serif family, which would win over a real math font. A `<math>` element uses this generic by default (see [MathML](supported-mathml-features.md)), and `AddFontFamilyMapping("math", "Your Math Font")` overrides the choice.
 
+A well-known family that is not installed is replaced by one drawn to the same widths that is, so that lines break where they did for the author. These are the families fontconfig calls metric aliases, and each stands in for the others of its row:
+
+| Family | Replaced by the first installed of |
+|---|---|
+| Arial, Helvetica | Arimo, Liberation Sans, Albany, Nimbus Sans, TeX Gyre Heros |
+| Arial Narrow, Helvetica Narrow | Liberation Sans Narrow, Nimbus Sans Narrow, TeX Gyre Heros Cn |
+| Times New Roman, Times | Tinos, Liberation Serif, Thorndale, Nimbus Roman, TeX Gyre Termes |
+| Courier New, Courier | Cousine, Liberation Mono, Cumberland, Nimbus Mono PS, TeX Gyre Cursor |
+| Georgia | Gelasio |
+| Cambria | Caladea |
+| Calibri | Carlito |
+| Palatino, Palatino Linotype | P052, URW Palladio L, TeX Gyre Pagella |
+| ITC Bookman, Bookman Old Style | URW Bookman, TeX Gyre Bonum |
+| Century Schoolbook | C059, Century Schoolbook L, TeX Gyre Schola |
+| ITC Avant Garde Gothic | URW Gothic, TeX Gyre Adventor |
+| ITC Zapf Chancery | Z003, URW Chancery L, TeX Gyre Chorus |
+
+A font a document brings under such a name (`@font-face`) is used before the replacement. Where nothing of that row is installed, the next family of the `font-family` list is tried.
+
 Every mapping above — including a custom one set via `AddFontFamilyMapping` — is verified against the fonts actually installed on the running machine before use; if the target isn't present, PeachPDF falls back to the platform's default font instead of silently substituting whatever arbitrary font happened to be discovered first.
 
 ### Font weight, style, and stretch matching
