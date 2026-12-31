@@ -1387,15 +1387,17 @@ namespace PeachBrackets.Engine.Tests.Integration
         // PresentationalAttributeIntegrationTests.BorderAttribute_OnTable_CascadesASolidBorderToCells.
 
         [Fact]
-        public async Task PresentationalBorderAttribute_OnAPlainElement_ForcesSolidOnAllSides()
+        public async Task PresentationalBorderAttribute_OnAnImage_ForcesSolidOnAllSides()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='b' border='1'>x</div>"));
-            var div = FindById(root, "b")!;
+            // The attribute is a table's, an image's and an object's (HTML Standard 15.3.8 and 15.4.3); a div with one used to get a border too.
+            var (root, _) = await BuildAndLayout(Wrap("<img id='b' border='1' src='x.png' width='10' height='10'><div id='d' border='1'>x</div>"));
+            var image = FindById(root, "b")!;
 
-            Assert.Equal(LineStyle.Solid, div.BorderTopStyle.Value);
-            Assert.Equal(LineStyle.Solid, div.BorderRightStyle.Value);
-            Assert.Equal(LineStyle.Solid, div.BorderBottomStyle.Value);
-            Assert.Equal(LineStyle.Solid, div.BorderLeftStyle.Value);
+            Assert.Equal(LineStyle.Solid, image.BorderTopStyle.Value);
+            Assert.Equal(LineStyle.Solid, image.BorderRightStyle.Value);
+            Assert.Equal(LineStyle.Solid, image.BorderBottomStyle.Value);
+            Assert.Equal(LineStyle.Solid, image.BorderLeftStyle.Value);
+            Assert.Equal(LineStyle.None, FindById(root, "d")!.BorderTopStyle.Value);
         }
 
         // ─── issue #851: pen stroke width ignores non-default PixelsPerInch ────────

@@ -393,7 +393,13 @@ namespace PeachBrackets.Html.Dom
         /// included, or zero where nothing repeats.
         /// </summary>
         private double RepeatedHeaderRoom =>
-            _headerRepeats && _headerHeight > 0 ? _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
+            _headerRepeats && _headerHeight > 0 ? LineOverARepeatedHeader + _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
+
+        /// <summary>
+        /// The outer half of the line above a repeated header of a collapsed table. Where the table begins it stands inside the table's own border box; on every later page the header
+        /// goes down by it, so that the line is whole there too. In a further column the table's own border already stands over it.
+        /// </summary>
+        private double LineOverARepeatedHeader => ColumnOf(_tableBox.HtmlContainer) is null && _collapsedBorders is { HorizontalLineWidth: [var width, ..] } ? width / 2 : 0;
 
         /// <summary>
         /// Whether this run continues a table layout an earlier fragmentainer pass began, rather than
@@ -1143,8 +1149,9 @@ namespace PeachBrackets.Html.Dom
                     if (box.DerivedStyle.ActualDisplay == Keywords.TableRowGroup)
                         box.DerivedStyle.ClearCollapsedUsedBorderWidths();
                 }
-                _headerBox?.DerivedStyle.ClearCollapsedUsedBorderWidths();
-                _footerBox?.DerivedStyle.ClearCollapsedUsedBorderWidths();
+                // Nothing but a table and its cells has borders in the separated model (CSS 2.1 section 17.6.1).
+                _headerBox?.DerivedStyle.SetCollapsedUsedBorderWidths(0, 0, 0, 0);
+                _footerBox?.DerivedStyle.SetCollapsedUsedBorderWidths(0, 0, 0, 0);
                 foreach (var column in _columns) column.DerivedStyle.ClearCollapsedUsedBorderWidths();
                 foreach (var box in _tableBox.Boxes)
                 {
@@ -2094,9 +2101,8 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Cuts the segments from <paramref name="first"/> on to the page of <paramref name="proxy"/>. A repeated header begins at the top of its page and
-        /// a repeated footer may end at its foot, with the outer line centred on that edge: its other half would be drawn on the page before or behind,
-        /// where it closes a row that goes on.
+        /// Cuts the segments from <paramref name="first"/> on to the page of <paramref name="proxy"/>. The outer line of a repeated header or footer that has no room for all of it would
+        /// be drawn in part on the page before or behind, where it closes a row that goes on.
         /// </summary>
         private void KeepOnThePageOf(CssProxyBox proxy, List<CollapsedBorderSegment> segments, int first)
         {
@@ -5178,6 +5184,8 @@ namespace PeachBrackets.Html.Dom
 
             if (HeaderIsDetached && _headerBox != null && !cursor.StoppedBeforeARow && (_headerRepeats || !_continuesAPreviousPass))
             {
+                if (_continuesAPreviousPass) cursor.CurrentY += LineOverARepeatedHeader;
+
                 var headerProxy = CreateHeaderProxy(cursor.CurrentY);
                 if (headerProxy != null)
                 {
@@ -5185,7 +5193,7 @@ namespace PeachBrackets.Html.Dom
                     RecordRepeatingGroupFragmentInstance(container, headerProxy, cursor.SlotIndex);
 
                     var headerRoom = _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid);
-                    if (_continuesAPreviousPass) resumedHeaderRoom = headerRoom;
+                    if (_continuesAPreviousPass) resumedHeaderRoom = LineOverARepeatedHeader + headerRoom;
 
                     cursor.CurrentY += headerRoom;
                     cursor.MaxBottom = cursor.CurrentY;
@@ -7000,6 +7008,7 @@ namespace PeachBrackets.Html.Dom
             // the row a continuation re-enters can hold one, and this arm never runs at that row.
             if (_headerRepeats && _headerHeight > 0)
             {
+                cursor.CurrentY += LineOverARepeatedHeader;
                 var headerProxy = CreateHeaderProxy(cursor.CurrentY);
                 if (headerProxy != null)
                 {
@@ -7076,6 +7085,7 @@ namespace PeachBrackets.Html.Dom
             // break between two rows does.
             if (_headerRepeats && _headerHeight > 0)
             {
+                cursor.CurrentY += LineOverARepeatedHeader;
                 var headerProxy = CreateHeaderProxy(cursor.CurrentY);
 
                 if (headerProxy != null)
@@ -7596,7 +7606,7 @@ namespace PeachBrackets.Html.Dom
             {
                 if (drawsAHeader && headerBands.Add(slot))
                 {
-                    var headerProxy = CreateHeaderProxy(Grid(container).PageTopOf(slot));
+                    var headerProxy = CreateHeaderProxy(Grid(container).PageTopOf(slot) + LineOverARepeatedHeader);
 
                     if (headerProxy != null)
                     {

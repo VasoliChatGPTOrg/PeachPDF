@@ -275,8 +275,11 @@ namespace PeachBrackets.Html
 
             /* Not in the specification but necessary */
             a:any-link      { color: #0055BB; text-decoration:underline }
-            table           { border-color:#dfdfdf; }
-            td, th          { border-color:#dfdfdf; }
+            /* The lines of a table whose border attribute asks for them are grey in every browser. The parts take the table's colour (HTML Standard 15.3.8), and the borders of a cell
+               without a colour are the colour of its text. */
+            table           { border-color: gray; }
+            thead, tbody,
+            tfoot, tr       { border-color: inherit; }
             pre, listing,
             xmp             { font-size: 10pt; margin: 1em 0 }
 

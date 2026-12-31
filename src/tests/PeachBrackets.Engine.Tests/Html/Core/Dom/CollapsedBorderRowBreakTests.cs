@@ -116,7 +116,8 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
             Assert.All(repeated, group => Assert.DoesNotContain(middle, line => line.Top < group.Bottom - Tolerance && line.Bottom > group.Top + Tolerance));
         }
 
-        // The outer line of a repeated header is centred on the top of its page, so half of it closed the row that goes on at the foot of the page before.
+        // The outer line of a repeated header was centred on the top of its page, so half of it closed the row that goes on at the foot of the page before, and later only the
+        // other half was drawn. The header now goes down by the first half, as in Chromium: the line is whole and begins at the top of the page.
         [Fact]
         public async Task TheLinesOfARepeatedGroup_StayOnItsPage()
         {
@@ -127,8 +128,10 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Dom
 
             foreach (var header in headers.Skip(1))
             {
-                Assert.DoesNotContain(header.SourceBox.CollapsedBorderSegments!, s => s.Rect.Y < header.Location.Y - 0.01 && s.Rect.Y + s.Rect.Height > header.Location.Y - 0.01);
-                Assert.Contains(header.SourceBox.CollapsedBorderSegments!, s => s.IsHorizontal && Math.Abs(s.Rect.Y - header.Location.Y) < 0.01);
+                var pageTop = headers[0].Location.Y - 0.5 + 210 * Math.Round((header.Location.Y - headers[0].Location.Y) / 210);
+                Assert.Equal(pageTop + 0.5, header.Location.Y, 2);
+                Assert.DoesNotContain(header.SourceBox.CollapsedBorderSegments!, s => s.Rect.Y < pageTop - 0.01 && s.Rect.Y + s.Rect.Height > pageTop + 0.01);
+                Assert.Contains(header.SourceBox.CollapsedBorderSegments!, s => s.IsHorizontal && Math.Abs(s.Rect.Y - pageTop) < 0.01 && Math.Abs(s.Rect.Height - 1) < 0.01);
             }
         }
 

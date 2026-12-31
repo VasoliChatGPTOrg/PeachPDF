@@ -176,7 +176,7 @@ namespace PeachBrackets.Html.Dom
             for (var r = 0; r < rowCount; r++)
             {
                 var parent = rows[r].ParentBox;
-                rowGroups[r] = parent?.DerivedStyle.ActualDisplay == Keywords.TableRowGroup ? parent : null;
+                rowGroups[r] = parent?.DerivedStyle.ActualDisplay is Keywords.TableRowGroup or Keywords.TableHeaderGroup or Keywords.TableFooterGroup ? parent : null;
             }
 
             var columnBoxes = new CssBox?[columnCount];

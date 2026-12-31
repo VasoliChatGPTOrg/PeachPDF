@@ -135,16 +135,15 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task AlignAttribute_OnNonImgElement_WithAVerticalAlignKeyword_SetsVerticalAlign()
+        public async Task AlignAttributeMiddle_OnNonImgElement_CentersTheText()
         {
-            // The generic `align` attribute on a non-img element only maps to text-align for its four
-            // horizontal keywords (left/center/right/justify) - anything else (e.g. a vertical-align
-            // keyword, historically seen in the wild on table cells) falls through to the same
-            // unvalidated-string-turned-typed path `valign` uses.
+            // HTML Standard 15.3.3: "center" and "middle" of a div center its text. This used to set vertical-align, which
+            // no browser does.
             var (root, _) = await BuildAndLayout(Wrap("<div id='d' align='middle'>x</div>"));
             var div = FindById(root, "d")!;
 
-            Assert.Equal(VerticalAlignment.Middle, div.VerticalAlign.Value.Keyword);
+            Assert.Equal(HorizontalAlignment.Center, div.TextAlignAll.Value);
+            Assert.Equal(VerticalAlignment.Baseline, div.VerticalAlign.Value.Keyword);
         }
 
         [Fact]
@@ -214,7 +213,7 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var (root, _) = await BuildAndLayout(Wrap(
                 "<style>#d { background-color: blue }</style>" +
-                "<div id='d' bgcolor='red'>x</div>"));
+                "<table id='d' bgcolor='red'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("rgb(0, 0, 255)", div.BackgroundColor);
@@ -233,7 +232,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task BackgroundAttribute_SetsBackgroundImage()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' background='x.png'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<table id='d' background='x.png'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             var layer = Assert.Single(div.BackgroundImages!);
@@ -244,7 +244,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task BgcolorAttribute_SetsBackgroundColor()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' bgcolor='red'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<table id='d' bgcolor='red'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("red", div.BackgroundColor);
@@ -300,7 +301,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task BordercolorAttribute_SetsAllBorderColors()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' bordercolor='red'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<table id='d' bordercolor='red'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("red", div.BorderLeftColor);
@@ -345,7 +347,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task ColorAttribute_SetsColor()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' color='blue'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<font id='d' color='blue'>x</font>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("blue", div.Color);
@@ -354,7 +357,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task HeightAttribute_SetsHeight()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' height='50'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<table id='d' height='50'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("50px", div.Height);
@@ -383,7 +387,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task WidthAttribute_SetsWidth()
         {
-            var (root, _) = await BuildAndLayout(Wrap("<div id='d' width='50'>x</div>"));
+            // On an element that has the attribute (HTML Standard 15.3.8); a div has none, see AttributeOfAnotherElement_MeansNothing.
+            var (root, _) = await BuildAndLayout(Wrap("<table id='d' width='50'><tr><td>x</td></tr></table>"));
             var div = FindById(root, "d")!;
 
             Assert.Equal("50px", div.Width);
@@ -398,25 +403,39 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal("1px", hr.Height);
         }
 
-        [Fact]
-        public async Task SizeAttribute_OnFont_WithValidValue_SetsFontSize()
+        // HTML Standard 15.3.4, "rules for parsing a legacy font size": one to seven, or steps from three. A CSS keyword is no size here; it used to be taken for one, and the numbers were not.
+        [Theory]
+        [InlineData("1", "x-small")]
+        [InlineData("2", "small")]
+        [InlineData("3", "medium")]
+        [InlineData("4", "large")]
+        [InlineData("5", "x-large")]
+        [InlineData("6", "xx-large")]
+        [InlineData("7", "xxx-large")]
+        [InlineData("9", "xxx-large")]
+        [InlineData("0", "x-small")]
+        [InlineData("+1", "large")]
+        [InlineData("+2", "x-large")]
+        [InlineData("-1", "small")]
+        [InlineData("-9", "x-small")]
+        [InlineData(" 5pt", "x-large")]
+        public async Task SizeAttribute_OnFont_IsAStepOfTheScale(string size, string expected)
         {
-            var (root, _) = await BuildAndLayout(Wrap("<font id='f' size='large'>x</font>"));
-            var font = FindById(root, "f")!;
+            var (root, _) = await BuildAndLayout(Wrap($"<p style='font-size:20pt'><font id='f' size='{size}'>x</font></p>"));
 
-            Assert.Equal("large", font.FontSize.ToString());
+            Assert.Equal(expected, FindById(root, "f")!.FontSize.ToString());
         }
 
-        [Fact]
-        public async Task SizeAttribute_OnFont_WithInvalidValue_LeavesFontSizeUnchanged()
+        [Theory]
+        [InlineData("large")]
+        [InlineData("")]
+        [InlineData("+")]
+        [InlineData("x3")]
+        public async Task SizeAttribute_OnFont_WithoutANumber_LeavesTheSizeAlone(string size)
         {
-            // A bare legacy HTML size scale value ("+2", or "1"-"7") matches neither a CSS font-size
-            // keyword nor a valid length, so it must be left alone rather than forced to "medium" -
-            // see the comment on TranslateFontSize (issue #642's accepted-gap convention).
-            var (root, _) = await BuildAndLayout(Wrap("<font id='f' size='+2'>x</font>"));
-            var font = FindById(root, "f")!;
+            var (root, _) = await BuildAndLayout(Wrap($"<p style='font-size:20pt'><font id='f' size='{size}'>x</font></p>"));
 
-            Assert.Equal("medium", font.FontSize.ToString());
+            Assert.Equal("20pt", FindById(root, "f")!.FontSize.ToString());
         }
 
         [Fact]

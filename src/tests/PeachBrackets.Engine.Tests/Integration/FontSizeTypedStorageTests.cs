@@ -150,9 +150,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             // <font size="..."> (HTML4 presentational attribute) previously assigned the raw string
             // directly to CssBox.FontSize; now must route through the same CssKeywordOrValueParser every
-            // other assignment site uses.
+            // other assignment site uses. The size is a step of HTML's scale (HTML Standard 15.3.4); a keyword used to be read here.
             var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
-                "<font id='t' size='large'>x</font>"));
+                "<font id='t' size='4'>x</font>"));
 
             var box = LayoutHarness.FindById(root, "t");
 
@@ -161,14 +161,13 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task LegacyFontSizeAttribute_UnrecognizedNumericScale_LeavesTheInheritedValueInPlace()
+        public async Task LegacyFontSizeAttribute_WithoutANumber_LeavesTheInheritedValueInPlace()
         {
-            // HTML's legacy <font size> is really a "1"-"7"/relative scale, never a CSS keyword or length
-            // - there's no translation table for it, so a real-world numeric value never validates. The
-            // attribute must be treated as absent (leaving the cascade's own value, "large" here, in
-            // place) rather than forcing every such element to "medium" regardless of the requested size.
+            // HTML's legacy <font size> is a "1"-"7"/relative scale (HTML Standard 15.3.4), never a CSS keyword or length. A
+            // value without a number must be treated as absent (leaving the cascade's own value, "large" here, in
+            // place) rather than forcing every such element to "medium". Until the scale was read, this stated it for "3".
             var (root, _) = await LayoutHarness.LayoutAsync(LayoutHarness.Wrap(
-                "<div style='font-size:large'><font id='t' size='3'>x</font></div>"));
+                "<div style='font-size:large'><font id='t' size='x-small'>x</font></div>"));
 
             var box = LayoutHarness.FindById(root, "t");
 

@@ -221,6 +221,9 @@ namespace PeachBrackets.Html.Dom
 
         private bool _hasCollapsedUsedBorderWidths;
 
+        /// <summary>Whether the border widths in use are a collapsed table's and not the declared ones (<see cref="SetCollapsedUsedBorderWidths"/>).</summary>
+        internal bool HasCollapsedUsedBorderWidths => _hasCollapsedUsedBorderWidths;
+
         /// <summary>
         /// States this box's <i>used</i> border widths under CSS 2.1 §17.6.2's collapsing model - half the
         /// resolved grid-line width on each edge, rather than the box's own computed <c>border-*-width</c>

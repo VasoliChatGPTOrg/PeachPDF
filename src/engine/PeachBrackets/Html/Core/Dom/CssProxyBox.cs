@@ -86,6 +86,9 @@ namespace PeachBrackets.Html.Dom
             // Explicitly copy critical display properties
             Display = sourceBox.Display;
             Visibility = sourceBox.Visibility;
+
+            // In the collapsing model a group has no borders of its own to be as high as: they are lines of the table, and the source box has given its widths up for them already.
+            if (sourceBox.DerivedStyle.HasCollapsedUsedBorderWidths) DerivedStyle.SetCollapsedUsedBorderWidths(0, 0, 0, 0);
         }
 
         /// <summary>
