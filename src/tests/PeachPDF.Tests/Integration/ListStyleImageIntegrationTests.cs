@@ -202,15 +202,27 @@ namespace PeachPDF.Tests.Integration
             Assert.NotEmpty(pdfText);
         }
 
-        [Fact]
-        public async Task ListStyleImage_SvgUrl_MalformedXml_ThrowsHtmlRenderException()
+        /// <summary>
+        /// A mark whose drawing cannot be read is a broken image and does not stop the document (part of BookProof issue 450). This test asked for an exception before, a statement of what the
+        /// loader did; the drawing nested in another one and a raster of unknown bytes were already left out (<c>InlineSvg_ImageWithNetworkSvgHref_MalformedNestedPayload_RendersRestOfPage</c>,
+        /// <c>MalformedJxl_IsSkippedRatherThanFailingTheRender</c>), and the item takes the mark of its <c>list-style-type</c>, as CSS 2.1 section 12.5.1 has it for an image that is
+        /// not available.
+        /// </summary>
+        [Theory]
+        [InlineData("decimal")]
+        [InlineData("disc")]
+        [InlineData("none")]
+        [InlineData("inside upper-roman")]
+        [InlineData("'- '")]
+        public async Task ListStyleImage_ThatCannotBeRead_LeavesTheMarkOfTheType(string style)
         {
-            // Malformed SVG XML is a hard error throughout ImageLoadHandler.LoadSvgFromStream
-            // (shared with <img>) - not something list-style-image papers over.
-            var malformedDataUri = SvgDataUri("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect unterminated");
+            var expected = await GetPdfText(ListHtml($"list-style: {style};"));
 
-            await Assert.ThrowsAsync<HtmlRenderException>(
-                () => GetPdfText(ListHtml($"list-style-image: url('{malformedDataUri}');")));
+            foreach (var address in (string[])[SvgDataUri("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect unterminated"), "missing.png", "data:image/png;base64,iVBORw0KGgo="])
+                Assert.Equal(PageContent(expected), PageContent(await GetPdfText(ListHtml($"list-style: {style}; list-style-image: url('{address}');"))));
+
+            // The first content stream, without the numbers of objects and the dates of the file around it.
+            static string PageContent(string pdf) => pdf[pdf.IndexOf("stream", StringComparison.Ordinal)..pdf.IndexOf("endstream", StringComparison.Ordinal)];
         }
     }
 }

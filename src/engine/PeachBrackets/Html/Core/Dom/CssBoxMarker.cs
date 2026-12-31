@@ -52,6 +52,8 @@ namespace PeachBrackets.Html.Dom
 
         private bool _ownsContentImage = true;
 
+        private bool _listImageIsBroken;
+
         public CssBoxMarker(CssBox parent)
             : base(parent, null)
         {
@@ -73,7 +75,7 @@ namespace PeachBrackets.Html.Dom
             if (!Content.Trim().Equals(Keywords.Normal, System.StringComparison.OrdinalIgnoreCase)) return;
             if (ParentBox is not CssBox owner) return;
 
-            if (owner.ListStyleImage is not null)
+            if (owner.ListStyleImage is not null && !_listImageIsBroken)
             {
                 ContentImage = owner.ListStyleImage;
                 _ownsContentImage = false;
@@ -149,8 +151,31 @@ namespace PeachBrackets.Html.Dom
             Text = CssCounterEngine.FormatCounterValue(index, listStyleType) + (EastAsianCounterStyles.SuffixOf(listStyleType) ?? ".");
         }
 
+        /// <summary>
+        /// Gives the item the mark of its <c>list-style-type</c> once the picture of its <c>list-style-image</c> has turned out to be none: "if the image is not available" the
+        /// type decides (CSS 2.1 section 12.5.1).
+        /// </summary>
+        private async ValueTask ReplaceABrokenListImage()
+        {
+            if (_ownsContentImage || ContentImage is not Entities.CssImage.Url picture) return;
+
+            await picture.EnsureLoadedAsync(HtmlContainer!);
+            if (picture.Image is not null || picture.SvgDocument is not null) return;
+
+            _listImageIsBroken = true;
+            _ownsContentImage = true;
+            ContentImage = null;
+            Words.Clear();
+
+            ResolveDefaultContent();
+            CssBidiParagraphResolver.ResolveOwnTextAsParagraph(this);
+            if (!string.IsNullOrEmpty(Text)) ParseToWords();
+        }
+
         internal override async ValueTask MeasureWordsSize(Canvas g)
         {
+            await ReplaceABrokenListImage();
+
             if (!_wordsSizeMeasured)
             {
                 if (MarkerShape is not null && Words.Count == 0)
