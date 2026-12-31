@@ -962,6 +962,13 @@ namespace PeachBrackets.Html.Dom
             {
                 htmlContainer.ForgetInCapturedInstancesFrom(columnsBox, startSlot, recordedBefore, BeyondThisColumn(carry));
             }
+            // Columns that are not balanced are as high as the room there is, so a container that has begun a second one ends with the first, on a page at its foot.
+            if (!balances && filledColumns > 1 && pageBudget < HtmlContainerInt.ContinuousBandPoints && htmlContainer.HasRealPageGrid) contentBottom = Math.Max(contentBottom, boxTop + pageBudget);
+
+            // A container of a height of its own ends with that height, one that goes on on the next page with the page.
+            var endsWithItsBand = carry is not null && !IsColumnSpanBoundary(carry) || target >= pageBudget && CssValueParser.IsValidLength(columnsBox.Height);
+            htmlContainer.EndContinuingBoxesAtTheFoot(columnsBox, startSlot, recordedBefore, endsWithItsBand ? null : contentBottom);
+
             await RestateFragmentedAbsolutes(g, columnsBox, htmlContainer);
 
             // One rule per gap between the columns actually used in this run, spanning the content they
@@ -1629,6 +1636,9 @@ namespace PeachBrackets.Html.Dom
                         return;
 
                     default:
+                        // The rows and items of a grid or a flexbox that no pass has reached still hold the measurement's places.
+                        foreach (var waiting in ItemsNotReached(token)) beyond.Add(waiting);
+
                         // A grid's or flexbox's items are parallel flows like a table's cells, each continuing from the record it stopped at.
                         foreach (var continuation in token.FanOutContinuations)
                         {
@@ -1639,6 +1649,15 @@ namespace PeachBrackets.Html.Dom
                 }
             }
         }
+
+        /// <summary>The items of the flexbox or grid that stopped at <paramref name="token"/> which are in a row below the one it stopped in.</summary>
+        private static IEnumerable<CssBox> ItemsNotReached(BreakToken token) => token switch
+        {
+            FlexBreakToken flex => flex.Lines.Skip(flex.ResumeLineIndex + (flex.UnfinishedItems.Count > 0 ? 1 : 0)).SelectMany(static line => line),
+            GridBreakToken grid => grid.Rows.Skip(grid.ResumeRowIndex + (grid.UnfinishedItems.Count > 0 ? 1 : 0)).SelectMany(static row => row),
+            FlexColumnBreakToken column => column.UnfinishedLines.SelectMany(line => column.Lines[line.LineIndex].Skip(line.ResumeItemIndex + (line.ItemToken is null ? 0 : 1))),
+            _ => []
+        };
 
         /// <summary>
         /// Adds the floats of <paramref name="flowBox"/>'s inline flow that come after its <paramref name="resumeOrdinal"/>th word, and the

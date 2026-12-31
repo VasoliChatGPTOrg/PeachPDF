@@ -199,6 +199,12 @@ namespace PeachBrackets.Html.Dom
             // results are still sitting on the live box tree, untouched, because nothing here re-derives
             // them. Re-running any of that would re-measure a container whose free space has already been
             // distributed and whose items have already been translated into place.
+            //
+            // How the items are placed is read again: which of them stretch, and in what order they stand, matters to what follows the ones that go on.
+            ParseFlexDirection();
+            ParseFlexWrap();
+            ComputeAxisMapping();
+
             if (resume is FlexBreakToken flexResume)
             {
                 await ResumeCommitPass(g, flexResume);
@@ -210,10 +216,6 @@ namespace PeachBrackets.Html.Dom
                 await ResumeColumnCommitPass(g, columnResume);
                 return;
             }
-
-            ParseFlexDirection();
-            ParseFlexWrap();
-            ComputeAxisMapping();
 
             // Compute container main-axis size
             var containerWidth = await CssLayoutEngine.GetBoxWidth(g, _flexBox);
@@ -1942,9 +1944,19 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
+            var inColumns = RowsOverColumns.In(_flexBox, lines);
+            if (seedUnfinished is null) inColumns?.Measure();
+
             for (var lineIndex = startLineIndex; lineIndex < lines.Count; lineIndex++)
             {
                 var isResumedLine = lineIndex == startLineIndex && seedUnfinished is { Count: > 0 };
+
+                if (!isResumedLine && inColumns is not null && !(seedUnfinished is not null && lineIndex == startLineIndex) && inColumns.WaitsForTheNextColumn(lineIndex))
+                {
+                    inColumns.EndWithTheColumn([]);
+                    _flexBox.SetPendingBreakToken(new FlexBreakToken(_flexBox, inColumns.SlotOfTheNextColumn, lineIndex, lines, [], [], placementOrigin, measures, bottoms?.ToList()));
+                    return;
+                }
 
                 if (!isResumedLine && LineRelocation.PageOfItsOwn(container, lines[lineIndex]) is { } page)
                 {
@@ -1981,6 +1993,9 @@ namespace PeachBrackets.Html.Dom
 
                 if (unfinished.Count > 0)
                 {
+                    if (isResumedLine) inColumns?.GoOn(lineIndex, seedFinished ?? [], StretchesToItsLine);
+                    inColumns?.EndWithTheColumn(finished);
+
                     var resumeSlot = unfinished.Max(u => u.Token.ResumeSlotIndex);
                     _flexBox.SetPendingBreakToken(new FlexBreakToken(
                         _flexBox, resumeSlot, lineIndex, lines, unfinished, finished, placementOrigin,
@@ -1991,11 +2006,17 @@ namespace PeachBrackets.Html.Dom
                 // A line whose items were re-fitted to another page's measure has finished, and how tall it
                 // turned out to be depends on the measures its content flowed through - which the height
                 // every earlier phase gave it could not know.
-                if (lineRefit && bottoms is not null)
+                if (inColumns is not null)
+                {
+                    if (seedUnfinished is not null) inColumns.End(lineIndex, isResumedLine ? seedFinished ?? [] : [], StretchesToItsLine);
+                }
+                else if (lineRefit && bottoms is not null)
                     GrowRefitLine(lines, lineIndex, bottoms);
                 else if (isResumedLine)
                     GrowCutLine(lines, lineIndex, bottoms ??= [.. lines.Select(boxes => boxes.Max(box => box.ActualBottom))]);
             }
+
+            if (seedUnfinished is not null && inColumns?.Bottom() is { } bottom) _flexBox.ActualBottom = bottom;
         }
 
         /// <summary>
@@ -2270,6 +2291,8 @@ namespace PeachBrackets.Html.Dom
             ItemContentCommit.RepositionForResume(resume.UnfinishedItems.Select(u => u.Item), delta);
             for (var lineIndex = resume.ResumeLineIndex + (resume.UnfinishedItems.Count > 0 ? 1 : 0); lineIndex < resume.Lines.Count; lineIndex++)
                 ItemContentCommit.RepositionForResume(resume.Lines[lineIndex], delta);
+
+            RowsOverColumns.In(_flexBox, resume.Lines)?.BeginWith(resume.ResumeLineIndex, [.. resume.UnfinishedItems.Select(u => u.Item)]);
 
             var lineMeasures = resume.LineMeasures;
             var refitLine = resume.RefitLine;
@@ -2645,6 +2668,8 @@ namespace PeachBrackets.Html.Dom
                 var startItemIndex = seed?.ResumeItemIndex ?? 0;
 
                 ColumnLineCursor? stillUnfinished = null;
+                var inColumns = RowsOverColumns.In(_flexBox, [.. items.Select(item => new[] { item })], lineIndex);
+                if (seedCursors is null) inColumns?.Measure();
 
                 for (var itemIndex = startItemIndex; itemIndex < items.Count; itemIndex++)
                 {
@@ -2657,6 +2682,12 @@ namespace PeachBrackets.Html.Dom
                         break;
                     }
 
+                    if (inColumns is not null && (seed is null || itemIndex > startItemIndex) && inColumns.WaitsForTheNextColumn(itemIndex))
+                    {
+                        stillUnfinished = new ColumnLineCursor(lineIndex, itemIndex, null, inColumns.SlotOfTheNextColumn);
+                        break;
+                    }
+
                     await ItemContentCommit.CommitLayout(g, box, itemResume);
 
                     if (box.PendingBreakToken is { } token)
@@ -2665,8 +2696,16 @@ namespace PeachBrackets.Html.Dom
                         break;
                     }
 
-                    if (itemResume is not null) GrowCutItem(lines, lineIndex, itemIndex);
+                    if (inColumns is not null)
+                    {
+                        if (seed is not null) inColumns.End(itemIndex, [], static _ => false);
+                    }
+                    else if (itemResume is not null) GrowCutItem(lines, lineIndex, itemIndex);
                 }
+
+                if (stillUnfinished is null && seed is not null && inColumns?.Bottom() is { } bottom) _flexBox.ActualBottom = Math.Max(_flexBox.ActualBottom, bottom);
+
+                if (stillUnfinished is not null) inColumns?.EndWithTheColumn([]);
 
                 if (stillUnfinished is not null)
                     unfinishedLines.Add(stillUnfinished);
@@ -2727,6 +2766,8 @@ namespace PeachBrackets.Html.Dom
             {
                 var items = resume.Lines[cursor.LineIndex];
                 ItemContentCommit.RepositionForResume(items.Skip(cursor.ResumeItemIndex), delta);
+                RowsOverColumns.In(_flexBox, [.. items.Select(item => new[] { item })], cursor.LineIndex)?
+                    .BeginWith(cursor.ResumeItemIndex, cursor.ItemToken is null ? [] : [items[cursor.ResumeItemIndex]]);
             }
 
             await CommitColumnContent(

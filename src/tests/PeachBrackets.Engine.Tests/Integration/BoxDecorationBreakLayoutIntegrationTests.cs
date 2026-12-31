@@ -271,19 +271,18 @@ namespace PeachBrackets.Engine.Tests.Integration
                     $"expected content to stop before the cloned bottom border ({decoration.Bottom - BorderBottom - PaddingBlock}), " +
                     $"got {words.Max(w => w.Rect.Bottom)}");
 
-                // ...and the fragment claims it, so the border is drawn in the room rather than over the last
-                // line. A page fragment gets this from being cut to its band; a column fragment's extent is
-                // its own, measured from the content it holds, so the reserved room has to be added back.
-                Assert.Equal(words.Max(w => w.Rect.Bottom) + BorderBottom + PaddingBlock, decoration.Bottom, 0);
+                // ...and the fragment claims it and what is left of the column below it, as on a page: "when a box breaks, its content box extends to fill any
+                // remaining fragmentainer extent" (css-break-3 section 5.3). It was expected to end with the lines, which is what the engine did, not what the rule says.
+                Assert.Equal(container.PageBottomOf(0), decoration.Bottom, 0);
             }
         }
 
         /// <summary>
-        /// The <c>slice</c> control: nothing is reserved and nothing is added to the fragment, so its
-        /// decoration area ends exactly at the content it holds.
+        /// The <c>slice</c> control: nothing is reserved, and the box fills what the column has left below its last line (css-break-3 section 5.3). It was expected to end with
+        /// that line before, which is what the engine did, not what the rule says.
         /// </summary>
         [Fact]
-        public async Task Slice_SplitAtAColumnBoundary_EndsAtItsContent()
+        public async Task Slice_SplitAtAColumnBoundary_EndsAtTheFootOfTheColumn()
         {
             var (root, container) = await LayoutHarness.LayoutAsync(
                 ColumnSplitBlock(clone: false), pageHeight: 200, margin: 0);
@@ -296,7 +295,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             var leading = fragments[0];
             var words = Flatten(leading).SelectMany(f => f.Words).ToList();
 
-            Assert.Equal(words.Max(w => w.Rect.Bottom), leading.Lines[0].Slice.FragmentRect.Bottom, 0);
+            Assert.True(words.Max(w => w.Rect.Bottom) > container.PageBottomOf(0) - 14 - 0.01);
+            Assert.Equal(container.PageBottomOf(0), leading.Lines[0].Slice.FragmentRect.Bottom, 0);
         }
 
         // ── helpers ───────────────────────────────────────────────────────────────────────────────────

@@ -88,7 +88,7 @@ namespace PeachBrackets.Html.Fragmentation
                 box.Width = FormatLayoutUnits(Math.Max(0, box.ActualBoxSizingWidth - box.ActualBoxSizeIncludedWidth), box);
 
                 // An item that a discarded run of this pass stopped in has the height of nothing: what it was measured at is in the pin.
-                if (!(box.ItemContentSizeEverPinned && box.PendingBreakToken is not null))
+                if (!(box.ItemContentSizeEverPinned && box.PendingBreakToken is not null && CssValueParser.IsValidLength(box.Height)))
                     box.Height = FormatLayoutUnits(Math.Max(0, box.ActualBoxSizingHeight - box.ActualBoxSizeIncludedHeight), box);
                 box.ItemContentSizeEverPinned = true;
 

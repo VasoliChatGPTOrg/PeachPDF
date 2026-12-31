@@ -1012,9 +1012,19 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
+            var inColumns = RowsOverColumns.In(_gridBox, rowGroups);
+            if (seedUnfinished is null) inColumns?.Measure();
+
             for (var rowIndex = startRowIndex; rowIndex < rowGroups.Count; rowIndex++)
             {
                 var isResumedRow = rowIndex == startRowIndex && seedUnfinished is { Count: > 0 };
+
+                if (!isResumedRow && inColumns is not null && !(seedUnfinished is not null && rowIndex == startRowIndex) && inColumns.WaitsForTheNextColumn(rowIndex))
+                {
+                    inColumns.EndWithTheColumn([]);
+                    _gridBox.SetPendingBreakToken(new GridBreakToken(_gridBox, inColumns.SlotOfTheNextColumn, rowIndex, rowGroups, [], [], subgridContexts, placementOrigin));
+                    return;
+                }
 
                 if (!isResumedRow && LineRelocation.PageOfItsOwn(container, rowGroups[rowIndex]) is { } page)
                 {
@@ -1052,6 +1062,9 @@ namespace PeachBrackets.Html.Dom
 
                 if (unfinished.Count > 0)
                 {
+                    if (isResumedRow) inColumns?.GoOn(rowIndex, seedFinished ?? [], StretchesToItsRow);
+                    inColumns?.EndWithTheColumn(finished);
+
                     var resumeSlot = unfinished.Max(u => u.Token.ResumeSlotIndex);
                     _gridBox.SetPendingBreakToken(new GridBreakToken(
                         _gridBox, resumeSlot, rowIndex, rowGroups, unfinished, finished, subgridContexts,
@@ -1061,8 +1074,14 @@ namespace PeachBrackets.Html.Dom
 
                 // Every item of this row has its true extent now; what was placed below a cut one on an estimate is settled against it.
                 if (settle is not null) settle(rowGroups, rowIndex);
+                else if (inColumns is not null)
+                {
+                    if (seedUnfinished is not null) inColumns.End(rowIndex, isResumedRow ? seedFinished ?? [] : [], StretchesToItsRow);
+                }
                 else if (isResumedRow) GrowCutRow(rowGroups[rowIndex]);
             }
+
+            if (settle is null && seedUnfinished is not null && inColumns?.Bottom() is { } bottom) _gridBox.ActualBottom = bottom;
         }
 
         /// <summary>What a resumed pass has to know of the grid's rows to make one of them taller: which items each holds and how it is sized.</summary>
@@ -1143,6 +1162,8 @@ namespace PeachBrackets.Html.Dom
             ItemContentCommit.RepositionForResume(resume.UnfinishedItems.Select(u => u.Item), delta);
             for (var rowIndex = resume.ResumeRowIndex + (resume.UnfinishedItems.Count > 0 ? 1 : 0); rowIndex < resume.Rows.Count; rowIndex++)
                 ItemContentCommit.RepositionForResume(resume.Rows[rowIndex], delta);
+
+            RowsOverColumns.In(_gridBox, resume.Rows)?.BeginWith(resume.ResumeRowIndex, [.. resume.UnfinishedItems.Select(u => u.Item)]);
 
             await CommitItemContent(
                 g, resume.Rows, resume.ResumeRowIndex, resume.UnfinishedItems, resume.FinishedItems,

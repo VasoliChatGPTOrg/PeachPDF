@@ -1686,6 +1686,43 @@ namespace PeachBrackets.Html.Fragmentation
             return true;
         }
 
+        /// <summary>
+        /// Ends the boxes that go on from one column to the next with the foot of the column (css-break-3 section 5.3: a box that breaks fills what is left of the
+        /// fragmentainer), in the columns <paramref name="contextRoot"/> recorded in <paramref name="slot"/> from index <paramref name="fromIndex"/> on. Such a box has no height yet,
+        /// and measured by its content alone its side borders stopped at its last line.
+        /// </summary>
+        /// <param name="contextRoot">the multi-column container</param>
+        /// <param name="slot">the page</param>
+        /// <param name="fromIndex">the first column of the run</param>
+        /// <param name="foot">where the run ends, or null where it goes on on the next page: each of its columns then ends with its own band</param>
+        internal void EndContinuingBoxesAtTheFoot(CssBox contextRoot, int slot, int fromIndex, double? foot)
+        {
+            if (!_capturedInstances.TryGetValue((contextRoot, slot), out var fragmentainers)) return;
+
+            for (var i = fromIndex; i < fragmentainers.Count; i++)
+            {
+                var bottom = Math.Min(fragmentainers[i].Region.Bottom, foot ?? double.MaxValue);
+
+                foreach (var box in fragmentainers[i].Continuing)
+                {
+                    if (!FillsTheColumn(box, contextRoot) || !fragmentainers[i].Geometry.TryGetGeometry(box, out var geometry)) continue;
+
+                    geometry.ActualBottom = Math.Max(geometry.ActualBottom, bottom - DomUtils.ClonedBlockEnd(box.ParentBox));
+                }
+            }
+        }
+
+        /// <summary>A box of the author's height ends where that says, and what is in a table with the room its rows and its repeated footer leave.</summary>
+        private static bool FillsTheColumn(CssBox box, CssBox contextRoot)
+        {
+            if (CssValueParser.IsValidLength((box.ItemContentSizeEverPinned ? box.HeightBeforeItemPin : box.Height) ?? Keywords.Auto)) return false;
+
+            for (var ancestor = box; ancestor is not null && !ReferenceEquals(ancestor, contextRoot); ancestor = ancestor.ParentBox)
+                if (ancestor.IsTableCell || ancestor.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable) return false;
+
+            return true;
+        }
+
         internal int CapturedInstanceCount(CssBox contextRoot, int slot) =>
             _capturedInstances.TryGetValue((contextRoot, slot), out var fragmentainers) ? fragmentainers.Count : 0;
 

@@ -4840,6 +4840,10 @@ namespace PeachBrackets.Html
         internal bool StateSliceInCapturedInstance(CssBox contextRoot, int slot, int index, CssBox box) =>
             _emitter?.StateSliceInCapturedInstance(contextRoot, slot, index, box) ?? false;
 
+        /// <summary>Ends the boxes that go on from one of the columns <paramref name="contextRoot"/> recorded to the next with the foot of the column.</summary>
+        internal void EndContinuingBoxesAtTheFoot(CssBox contextRoot, int slot, int fromIndex, double? foot) =>
+            _emitter?.EndContinuingBoxesAtTheFoot(contextRoot, slot, fromIndex, foot);
+
         internal int CapturedInstanceCount(CssBox contextRoot, int slot) =>
             _emitter?.CapturedInstanceCount(contextRoot, slot) ?? 0;
 

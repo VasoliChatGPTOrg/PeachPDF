@@ -3285,9 +3285,9 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(secondColumnLeft, wrap.Location.X, 1);
             Assert.Equal(mc.ClientTop, wrap.Location.Y, 1);
 
-            // And the container no longer reports a height past the page it is on: it ends where its
-            // deepest column's content ends, and one page holds the lot.
-            Assert.Equal(rows[17].ActualBottom, mc.ActualBottom, 1);
+            // And the container no longer reports a height past the page it is on: it ends with the page, as columns that are not balanced are as high as the room there is
+            // (css-multicol-1 section 7.2; it was expected to end with its last row, and Chromium puts what follows on the next page), and one page holds the lot.
+            Assert.Equal(container.PageBottomOf(0), mc.ActualBottom, 1);
             Assert.Single(container.FragmentTree!.Fragmentainers);
         }
 
