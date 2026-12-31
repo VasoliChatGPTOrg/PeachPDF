@@ -49,6 +49,21 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal([$"p@20 s@{top} b1@40 b2@60 b3@80 b4@100 b5@120 z@140"], pages);
         }
 
+        /// <summary>The rows a cell spans are the pieces it would be aligned in: on two pages, at the end of its rows or between them, its content stays at the top.</summary>
+        [Theory]
+        [InlineData("middle", 1, 9, "p@20 s@40 b1@40 c1@60 c2@80 c3@100 c4@120 c5@140 c6@160 | c7@20 c8@40 c9@60 z@80")]
+        [InlineData("bottom", 1, 9, "p@20 s@40 b1@40 c1@60 c2@80 c3@100 c4@120 c5@140 c6@160 | c7@20 c8@40 c9@60 z@80")]
+        [InlineData("bottom", 5, 3, "p@20 s@40 b1@40 b2@60 b3@80 b4@100 b5@120 c1@140 c2@160 | c3@20 z@40")]
+        [InlineData("middle", 1, 4, "p@20 s@80 b1@40 c1@60 c2@80 c3@100 c4@120 z@140")]
+        [InlineData("bottom", 1, 4, "p@20 s@120 b1@40 c1@60 c2@80 c3@100 c4@120 z@140")]
+        public async Task ACellOverSeveralRows_BeginsAtItsTopWhereTheyAreOnTwoPages(string align, int first, int second, string expected)
+        {
+            var (_, _, pages) = await LayAsync(
+                $"<p>p</p><table><tr><td rowspan='2' style='vertical-align:{align}'>s</td><td>{Lines("b", first)}</td></tr><tr><td>{Lines("c", second)}</td></tr></table><p>z</p>");
+
+            Assert.Equal(expected, string.Join(" | ", pages));
+        }
+
         /// <summary>The cell ends on the first page or on a later one: its borders go down to the foot of every page the row fills, and to the end of the row on the last.</summary>
         [Theory]
         [InlineData(2, "")]

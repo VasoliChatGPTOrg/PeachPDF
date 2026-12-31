@@ -8148,7 +8148,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (spacer.EndRow == rowIndex)
                     {
-                        CloseSpanningCell(g, spacer.ExtendedBox, cursor, rowMaxBottom);
+                        CloseSpanningCell(g, spacer.ExtendedBox, cursor, rowMaxBottom, rowGoesOn);
                     }
                 }
                 else if (boxesThatEndOnRow?.Contains(cell) ?? false)
@@ -8167,7 +8167,7 @@ namespace PeachBrackets.Html.Dom
                     // stale FinishedOnAnEarlierPass question for the same reason (issue #593); asking it
                     // again inside CloseSpanningCell would just re-apply the stale answer and silently
                     // no-op the close instead of skipping it, which is worse.
-                    CloseSpanningCell(g, cell, cursor, rowMaxBottom, skipFinishedGuard: true);
+                    CloseSpanningCell(g, cell, cursor, rowMaxBottom, rowGoesOn, skipFinishedGuard: true);
                 }
                 else if (stoppedCells.Contains(cell) || cursor.ResumedFromAnEarlierPass(cell))
                 {
@@ -8374,6 +8374,7 @@ namespace PeachBrackets.Html.Dom
         /// content-based bottom <see cref="LayoutBodyRow"/>'s own pre-pass computed for this same cell, if
         /// its content reaches into this same band
         /// </param>
+        /// <param name="rowGoesOn">whether the row that ends the span goes on over the foot of the page</param>
         /// <param name="skipFinishedGuard">
         /// true when the caller already asked (and answered) the same <c>FinishedOnAnEarlierPass</c>
         /// question for this exact call - the <c>boxesThatEndOnRow</c> dispatch arm, whose own outer guard
@@ -8382,7 +8383,7 @@ namespace PeachBrackets.Html.Dom
         /// stands in for, so this internal check is the only thing protecting that route from a genuinely
         /// finished cell's geometry.
         /// </param>
-        private void CloseSpanningCell(Canvas g, CssBox cell, TableRowCursor cursor, double rowMaxBottom,
+        private void CloseSpanningCell(Canvas g, CssBox cell, TableRowCursor cursor, double rowMaxBottom, bool rowGoesOn,
             bool skipFinishedGuard = false)
         {
             // The same cell arrives twice on a row that reaches it both as a CssSpacingBox's ExtendedBox
@@ -8431,6 +8432,7 @@ namespace PeachBrackets.Html.Dom
                 && container.CurrentFragmentainer is { HasOwnBand: false })
             {
                 var (cellSlot, contentBottom, contentSlot) = SpanningCellBandGeometry(cell, container);
+                rowGoesOn |= cellSlot < slot;
                 var band = cellSlot < slot ? Grid(container).BandOfSlot(cellSlot) : default;
 
                 if (cellSlot < slot
@@ -8504,7 +8506,9 @@ namespace PeachBrackets.Html.Dom
                 container.InvalidateEmittedFragmentsFor(cell, Math.Min(previousBottom, bottom));
             }
 
-            var applied = _spansCutByAColumn.Contains(cell) ? 0d : CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical);
+            // The rows it spans are on more pages than one: its content stays at its top (see RowAtTheFoot).
+            var staysAtTheTop = rowGoesOn && cell.VerticalAlign.Value.Keyword is not VerticalAlignment.Baseline;
+            var applied = staysAtTheTop || _spansCutByAColumn.Contains(cell) ? 0d : CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical);
 
             cursor.RecordForeignWrite(cell, previousBottom, applied);
 
