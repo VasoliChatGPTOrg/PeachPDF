@@ -32,7 +32,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             foreach (var group in (string[])["tbody", "thead", "tfoot"])
             {
-                Assert.True(expected.SequenceEqual(await HeightsAsync($"<{group}>{rows}</{group}>")), $"{what}, {group}");
+                var heights = await HeightsAsync($"<{group}>{rows}</{group}>");
+                Assert.True(expected.SequenceEqual(heights), $"{what}, {group}");
             }
         }
 
