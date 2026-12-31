@@ -82,6 +82,23 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.True(withNotes > 0, "a page the row leaves has to have a note, or this asserts nothing");
         }
 
+        // The room of the footer was taken off twice, and the shorter cell ended a footer's height above it.
+        [Theory]
+        [InlineData(false, "")]
+        [InlineData(false, "<span class='fn'>note</span>")]
+        [InlineData(true, "")]
+        [InlineData(true, "<span class='fn'>note</span>")]
+        public async Task TheShorterCell_ReachesTheFooter(bool isNested, string note)
+        {
+            var table = $"<table><tfoot id='f'><tr><td>F</td></tr></tfoot><tr><td id='b'>x{note}</td><td>{Lines(12)}</td></tr></table>";
+            var (root, container) = await LayoutAsync("body { line-height: 24pt }", isNested ? $"<table><tr><td>{table}</td><td>y</td></tr></table>" : table);
+            var (cell, footer, page) = (LayoutHarness.FindById(root, "b")!, GroupOf(root, "f"), container.FragmentTree!.Fragmentainers[0]);
+            Assert.True(container.FragmentTree.Fragmentainers.Count > 1);
+
+            var painted = BoxDecorationGeometry.For(cell, Assert.Single(Assert.Single(FragmentsOf(page.Root, cell)).Lines)).ClipRect;
+            Assert.Equal(Assert.Single(FragmentsOf(page.Root, footer)).Rect.Top, painted.Bottom, 0.1);
+        }
+
         // The cell that ended has a box in each column the row is in: the second column of a page had taken back what the first one stated.
         [Theory]
         [InlineData(18, 2)]

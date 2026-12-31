@@ -7780,7 +7780,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false } container) return (false, rowMaxBottom);
 
-            var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RepeatedFooterHeight - RoomTheFootKeepsIn(container, cursor.SlotIndex);
+            // While a row is laid out the page keeps the room of the repeated footer too; inside a row the enclosing table cuts, only that of the notes counts here.
+            var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RoomTheFootKeepsIn(container, cursor.SlotIndex) - (EnclosingGrid is null ? 0 : RepeatedFooterHeight);
             return (isStopped || rowMaxBottom > foot, isStopped ? Math.Max(rowMaxBottom, foot) : rowMaxBottom);
         }
 
