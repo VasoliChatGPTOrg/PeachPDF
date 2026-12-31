@@ -582,6 +582,8 @@ namespace PeachBrackets.Html
                     return flex with { UnfinishedItems = [.. flex.UnfinishedItems.Select(item => item with { Token = WithMovedBoxesFromTheirStart(item.Token, continued, true)! })] };
                 case GridBreakToken grid:
                     return grid with { UnfinishedItems = [.. grid.UnfinishedItems.Select(item => item with { Token = WithMovedBoxesFromTheirStart(item.Token, continued, true)! })] };
+                case FlexColumnBreakToken column:
+                    return column with { UnfinishedLines = [.. column.UnfinishedLines.Select(line => line with { ItemToken = WithMovedBoxesFromTheirStart(line.ItemToken, continued, true) })] };
             }
 
             if (token is not BlockBreakToken { ChildToken: { } child } block) return token;

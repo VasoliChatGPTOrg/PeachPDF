@@ -838,7 +838,8 @@ namespace PeachBrackets.Engine.Tests.Integration
                     row.Boxes.Remove(finishing);
                     row.Boxes[row.Boxes.IndexOf(anchor)] = finishing;
 
-                    var tall = new TallCell(row, 320);
+                    // Not over the foot of the page: in a row that goes on the content of a cell begins at its top.
+                    var tall = new TallCell(row, 240);
                     row.Boxes.Remove(tall);
                     row.Boxes.Add(tall);
                 });

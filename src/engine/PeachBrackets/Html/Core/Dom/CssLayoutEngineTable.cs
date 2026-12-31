@@ -7657,32 +7657,21 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// The bottom a cell is vertically aligned against: the row's own, unless the row runs past the foot of the
-        /// band it begins in, and the cell's content fits above that foot.
+        /// Whether the row this pass places goes on over the foot of the page, and the bottom the boxes of its cells have here: the row's own, or the foot where it stopped at one.
         /// </summary>
         /// <remarks>
-        /// A row taller than the band it starts in is laid out continuously and each fragmentainer shows the strip
-        /// that falls in it. Centring (or bottom-aligning) a short cell in that whole height puts its content
-        /// wherever the middle of the row happens to land, which can be exactly the page edge: one line straddling
-        /// it, cut by the page, while the sibling cell's fragment carries on elsewhere. A cell whose content fits
-        /// the band's remainder is aligned within it instead, so its content stays whole beside the first
-        /// fragment of the row (css-tables-3 §6.1: the cells of a fragmented row break together). A cell whose
-        /// content does not fit is aligned against the row as before, and keeps its lines' own page relocation.
+        /// The content of such a cell begins at its top whatever <c>vertical-align</c> says, as browsers print it: the height it would be aligned in is that of the pieces of
+        /// the row and not of anything the reader sees, and the middle of it can be the edge of a page. <c>baseline</c> still holds, being about the first lines alone.
         /// </remarks>
-        /// <param name="cell">the cell being aligned</param>
         /// <param name="rowMaxBottom">the row's settled bottom</param>
+        /// <param name="isStopped">whether a cell of the row has more content than the page has room for</param>
         /// <param name="cursor">this pass's row cursor, naming the band being filled</param>
-        private double AlignmentBottomFor(CssBox cell, double rowMaxBottom, TableRowCursor cursor)
+        private (bool GoesOn, double Bottom) RowAtTheFoot(double rowMaxBottom, bool isStopped, TableRowCursor cursor)
         {
-            if (_isVertical) return rowMaxBottom;
-            if (_tableBox.HtmlContainer is not { HasRealPageGrid: true } container) return rowMaxBottom;
-            if (container.CurrentFragmentainer is not { HasOwnBand: false }) return rowMaxBottom;
+            if (_isVertical || _tableBox.HtmlContainer is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false } container) return (false, rowMaxBottom);
 
-            var bandBottom = Grid(container).PageBottomOf(cursor.SlotIndex) - RepeatedFooterHeight;
-
-            return rowMaxBottom > bandBottom && cell.ActualBottom <= bandBottom
-                ? bandBottom
-                : rowMaxBottom;
+            var foot = Grid(container).PageBottomOf(cursor.SlotIndex) - RepeatedFooterHeight;
+            return (isStopped || rowMaxBottom > foot, isStopped ? Math.Max(rowMaxBottom, foot) : rowMaxBottom);
         }
 
         /// <summary>
@@ -7839,6 +7828,10 @@ namespace PeachBrackets.Html.Dom
                     // it stands in for, which lives in an earlier row and continues on its own terms.
                     if (cell is not CssSpacingBox)
                         finishedCells.Add((cell, MirrorColumnAxis(currentX, width, startX), width));
+
+                    // It may have been finished further down than this pass begins: one with forced breaks is laid out over several pages at once. The row ends below it.
+                    if (!_isVertical && cell is not CssSpacingBox && _tableBox.HtmlContainer is { CurrentFragmentainer.HasOwnBand: false })
+                        rowMaxBottom = Math.Max(rowMaxBottom, cell.ActualBottom);
 
                     rowMaxRight = Math.Max(rowMaxRight, currentX + width);
                     currentX += width + spacingAfterCell;
@@ -8136,6 +8129,8 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
+            var (rowGoesOn, bottomHere) = RowAtTheFoot(rowMaxBottom, stoppedCells.Count > 0, cursor);
+
             foreach (var cell in boxesToVerticallyAlign)
             {
                 // Nothing of this cell belongs to this fragmentainer, so neither does its geometry: giving
@@ -8185,6 +8180,12 @@ namespace PeachBrackets.Html.Dom
                     // arms rather than beside the FinishedCells guard above, because a spacer that stopped
                     // still has to align the cell it stands in for, and a spanning cell ending this row must
                     // reach CloseSpanningCell even where it also - falsely, for this row - answers resumed.
+                    //
+                    // The box of one that ends here goes as far as the row does all the same (css-tables-3 section 6.1): its borders and background run on beside the
+                    // cells that are longer.
+                    if (rowGoesOn && !stoppedCells.Contains(cell) && GetRowSpan(cell) == 1) cell.ActualBottom = Math.Max(cell.ActualBottom, bottomHere);
+
+
                     continue;
                 }
                 else if (GetRowSpan(cell) == 1)
@@ -8193,8 +8194,10 @@ namespace PeachBrackets.Html.Dom
                     // table - see its own tracking above), so growing the cell to match is ActualRight
                     // there, not ActualBottom.
                     if (_isVertical) cell.ActualRight = rowMaxBottom;
-                    else cell.ActualBottom = AlignmentBottomFor(cell, rowMaxBottom, cursor);
-                    CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, rowBaselineAscent);
+                    else cell.ActualBottom = bottomHere;
+
+                    if (!rowGoesOn || cell.VerticalAlign.Value.Keyword is VerticalAlignment.Baseline)
+                        CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, rowBaselineAscent);
                 }
             }
 
@@ -8217,13 +8220,13 @@ namespace PeachBrackets.Html.Dom
             // here has to be undone when a placement is retracted, either - a shell is stated only for a
             // cell an *earlier pass* finished, those cells are named by the carried record, and a record
             // names only the row a continuation re-enters, which is the one row never retracted.
-            if (finishedCells.Count > 0 && rowMaxBottom > currentY
+            if (finishedCells.Count > 0 && bottomHere > currentY
                 && _tableBox.HtmlContainer is { } htmlContainer)
             {
                 foreach (var (cell, left, cellWidth) in finishedCells)
                 {
                     htmlContainer.RecordContinuationShell(
-                        cell, cursor.SlotIndex, new Rect(left, currentY, cellWidth, rowMaxBottom - currentY));
+                        cell, cursor.SlotIndex, new Rect(left, currentY, cellWidth, bottomHere - currentY));
                 }
             }
         }
