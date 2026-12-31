@@ -6800,11 +6800,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Closes the current inline-formatting line and opens its successor. The caller owns the
-        /// content-specific work on either side of that boundary (speculative extent rollback,
-        /// line-clamp, first-line remeasurement, float intersection, and leading decorations).
-        /// </summary>
-        /// <summary>
         /// A float that did not fit beside the words of a line goes below it, and the line goes on after the float: it was placed at the bottom of the line as
         /// it stood, which words after it can make taller. When the line closes, the floats are moved down to where the line ended.
         /// </summary>
@@ -6823,6 +6818,11 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
+        /// <summary>
+        /// Closes the current inline-formatting line and opens its successor. The caller owns the
+        /// content-specific work on either side of that boundary (speculative extent rollback,
+        /// line-clamp, first-line remeasurement, float intersection, and leading decorations).
+        /// </summary>
         private static void OpenNextLine(CssBox blockBox, CssLineBoxCoordinates coordinates,
             double lineSpacing, double lineStartX, int startOrdinal, bool followsForcedBreak, bool isRtl)
         {
@@ -6888,12 +6888,9 @@ namespace PeachBrackets.Html.Dom
         /// as it already would not for an ordinary block-level float in that position today.
         /// </para>
         /// <para>
-        /// <b>Pagination</b>: the content is laid out as one unbroken run (<see cref="LayoutContentUnbroken"/>),
-        /// because nothing up this inline flow resumes a record that a box it places itself leaves behind. One
-        /// taller than the page it starts on therefore runs on past the page's foot and each page shows the
-        /// slice that falls in it, rather than the lines after a break being dropped (issue #1201). It is not
-        /// fragmented at its own break points, so it does not continue <i>beside</i> the text flowing around it
-        /// onto the next page; that is float fragmentation proper (issue #317).
+        /// <b>Pagination</b>: on a page the float goes on page by page as one between blocks does (<see cref="LayoutContentOfAFloat"/>), and in a column the block whose
+        /// formatting context it is in carries it to the next one (<see cref="LayoutContentOfAFloatInAColumn"/>), for nothing up this inline flow resumes a record
+        /// that a box it places itself leaves behind. Where nothing breaks it is one unbroken run (<see cref="LayoutContentUnbroken"/>, issue #1201).
         /// </para>
         /// </remarks>
         private static async ValueTask FlowFloatChild(Canvas g, CssBox blockBox, CssBox b, CssLineBoxCoordinates coordinates,
@@ -6929,7 +6926,7 @@ namespace PeachBrackets.Html.Dom
                     ShiftLine(coordinates, shift);
                     shiftedLine = shift;
                 }
-                else if (blockBox.HtmlContainer is { CurrentFragmentainer: { HasOwnBand: true } })
+                else if (blockBox.HtmlContainer is { CurrentFragmentainer: { HasOwnBand: true } } && CssBox.FormattingContextThatKeeps(b) is null)
                 {
                     // Inside a column the float and the line it follows are tied together by the column fill and the crowded-line shift, which a float placed
                     // below a line that goes on does not fit (a float's own line is what the refusals there name): the line is closed and the float opens the next.
@@ -6952,6 +6949,21 @@ namespace PeachBrackets.Html.Dom
             }
 
             (b.IsPlacedOnALine, b.BelongsOnTheNextPage) = (true, false);
+
+            if (b.HtmlContainer is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: true } column }
+                && CssBox.FormattingContextThatKeeps(b) is { } keeper)
+            {
+                await LayoutContentOfAFloatInAColumn(g, b, column, keeper);
+
+                if (!keeper.IsLeftWholeToTheNextColumn(b)) return;
+
+                // Nothing of it is in this column: the text goes on here as if it were not there.
+                ShiftLine(coordinates, -shiftedLine);
+                coordinates.InlineFloats?.Remove(b);
+                coordinates.FloatsDeferredBelowTheLine?.Remove(b);
+                return;
+            }
+
             await LayoutContentOfAFloat(g, b);
 
             if ((PageThatHoldsAllOf(b) ?? NextPageOf(b)) is not { } pageTop) return;
@@ -6971,7 +6983,33 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Lays out the content of a float at the place it was given. On a page the float goes on page by page, as one between blocks does; in a column and where
+        /// Lays out the content of a float among text in a column at the place it was given. What the column has no room for goes on in the next one, beside the text there.
+        /// </summary>
+        private static async ValueTask LayoutContentOfAFloatInAColumn(Canvas g, CssBox b, Fragmentation.FragmentainerContext column, CssBox keeper)
+        {
+            if (!MonolithicContent.IsMonolithicForFragmentation(b))
+            {
+                await b.LayoutContentAtItsAssignedPosition(g);
+
+                if (b.BelongsOnTheNextPage)
+                {
+                    keeper.LeaveWholeToTheNextColumn(b);
+                    return;
+                }
+
+                if (keeper.GoesToTheNextColumn(b, column) || b.PendingBreakToken is null) return;
+
+                // It has nowhere better to be, or holds a forced page break, which no column takes.
+                b.TakePendingBreakToken();
+                Fragmentation.PassRewind.RollBackTo(null, b.Boxes);
+            }
+
+            await LayoutContentUnbroken(g, b);
+            keeper.GoesToTheNextColumn(b, column);
+        }
+
+        /// <summary>
+        /// Lays out the content of a float at the place it was given. On a page the float goes on page by page, as one between blocks does; where
         /// nothing breaks it is one run, whose lines are kept off the foot of the page. So is one that cannot be broken, as a picture.
         /// </summary>
         private static ValueTask LayoutContentOfAFloat(Canvas g, CssBox b) =>
@@ -9118,7 +9156,7 @@ namespace PeachBrackets.Html.Dom
                                 ClearAfterBreak(blockBox, br, coordinates);
                             }
 
-                            if (StepBesideLeftFloat(g, blockBox, b, coordinates, leftSpacing, atLineStart: true, isRtl))
+                            if (StepBesideLeftFloat(g, blockBox, b, coordinates, leftSpacing, atLineStart: true, isRtl) || RightFloatAt(coordinates, box) is not null)
                             {
                                 // The line the word wrapped onto may have no room beside that float, as when the float is wider
                                 // than the line; the word goes below it, as it would have had it been about to open the line.

@@ -69,7 +69,8 @@ public class MulticolBesideFloatTests
     [Fact]
     public async Task FloatWiderThanItsColumn_KeepsItsWords()
     {
-        var body = "<div style='columns:3;column-gap:8pt'><p></p>w112_73 " +
+        // The first column is full, so the float is in the second. In the first it would overflow the page itself, and lose its words there as in a browser.
+        var body = "<div style='columns:3;column-gap:8pt;column-fill:auto;height:100pt'><p style='height:96pt'></p>w112_73 " +
                    "<div style='float:right;width:122pt;height:90pt'>w112_84 w112_85 </div></div>";
 
         var (visible, _) = await PaintedWords.LayOutAndCollectVisibleAsync(Page(body));

@@ -196,6 +196,12 @@ namespace PeachBrackets.Html.Dom
 
             var (columnCount, columnWidth) = ResolveColumns(columnsBox, containerWidth, gap);
 
+            // Floats alone go on from column to column as they do beside text. A page float is placed against the page or the column it is in instead.
+            if (children.Count == 0 && columnCount > 1 && !columnsBox.Boxes.Exists(static box => box.IsPageFloated))
+            {
+                children.AddRange(columnsBox.Boxes.Where(static box => box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None));
+            }
+
             if (children.Count == 0)
             {
                 columnsBox.ActualBottom = columnsBox.Location.Y + columnsBox.ActualBoxSizeIncludedHeight;
@@ -280,7 +286,10 @@ namespace PeachBrackets.Html.Dom
                 // when no in-flow child follows it, nothing is left for the columns: what remains is the
                 // out-of-flow content alone. It continues through the ordinary block loop, which hands the
                 // resumed float its own record - laying it out afresh would draw its first lines a second time.
-                if (resumeIndex >= children.Count)
+                // Floats that go on from the last column of the page before are laid out in columns again.
+                var onlyFloatsGoOn = resume is BlockBreakToken { Floats: not null } && !segments[^1].IsSpanning;
+
+                if (resumeIndex >= children.Count && !onlyFloatsGoOn)
                 {
                     columnsBox.ActualBottom = boxTop;
                     PlaceColumn(columnsBox, columnLeft, columnWidth);
@@ -298,8 +307,7 @@ namespace PeachBrackets.Html.Dom
                     return;
                 }
 
-                var resumeBoundary = children[resumeIndex];
-                var foundAt = segments.FindIndex(s => s.Children.Contains(resumeBoundary));
+                var foundAt = resumeIndex >= children.Count ? segments.Count - 1 : segments.FindIndex(s => s.Children.Contains(children[resumeIndex]));
                 if (foundAt >= 0) segmentStartIndex = foundAt;
             }
 
@@ -497,8 +505,8 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Lays out a container that holds only out-of-flow children - floats, page floats, absolutely
-        /// positioned boxes - which the column-distribution list never contains, so nothing else would reach
+        /// Lays out a container that holds only page floats and absolutely positioned boxes, or a page float
+        /// among other floats, which the column-distribution list never contains, so nothing else would reach
         /// them and they kept the geometry they were created with.
         /// </summary>
         /// <remarks>
@@ -693,8 +701,9 @@ namespace PeachBrackets.Html.Dom
             double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer,
             double originalRight, int recordedBefore, bool heightCapped, CssBox? spanAfterTheRun)
         {
-            // The box the run ends before is reached by the fill of the run, too, and a page break forced before it is settled there.
-            List<CssBox> reached = spanAfterTheRun is null ? children : [.. children, spanAfterTheRun];
+            // The box the run ends before is reached by the fill of the run, too, and a page break forced before it is settled there. So are the container's own floats.
+            List<CssBox> reached = [.. children, .. columnsBox.Boxes.Where(static box => box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None)];
+            if (spanAfterTheRun is not null) reached.Add(spanAfterTheRun);
 
             // A float or inline-block container lays its content out apart from the page (CssLayoutEngine.LayoutContentUnbroken,
             // FlowAtomicBlockContentChild), so no fragmentainer is current when it is reached. Its columns are its own to break
@@ -729,7 +738,7 @@ namespace PeachBrackets.Html.Dom
 
                 try
                 {
-                    foreach (var childBox in children)
+                    foreach (var childBox in ChildrenAndTheFloatsBeside(columnsBox, children))
                     {
                         await columnsBox.LayoutBlockChild(g, childBox);
                     }
@@ -780,6 +789,12 @@ namespace PeachBrackets.Html.Dom
                 ? Math.Min(enoughForWholeChildren, Math.Max(lineHeight, EvenShareOf(children, columnCount)))
                 : pageBudget;
 
+            // Floats that reach past the text beside them go on from column to column as it does.
+            if (balances && resume is null)
+            {
+                target = Math.Min(pageBudget, Math.Max(target, (FurthestFloatIn(ChildrenAndTheFloatsBeside(columnsBox, children)) - boxTop) / columnCount));
+            }
+
             // Margins between the lines make a difference of less than a line worth looking for, but not every point of it.
             var heightTolerance = lineHeight / 3;
             var tooLow = 0.0;
@@ -806,10 +821,6 @@ namespace PeachBrackets.Html.Dom
             // run again, up to the page's own budget, which is the point at which balancing has given up
             // and the content genuinely does not fit this fragment.
             var finishedAtTheFullBudget = false;
-
-            // The floats an earlier fragment left for this one, which the first column of every attempt starts with: an attempt that
-            // ends with a float deferred to a column that never came would otherwise hand it to the first column of the next.
-            var deferredAtTheStart = columnsBox.SnapshotDeferredFloats();
 
             // The paragraphs of which too few lines are in the first column, and how many of each the last one of the page before may hold.
             List<(CssBox Paragraph, int Lines)> onThePageBefore = [];
@@ -916,7 +927,6 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 PassRewind.RollBackTo(resume, reached, rearm: true);
-                columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ActualSize = actualSizeBeforeTheFill;
 
                 // The attempt being discarded recorded columns of its own - but only its own: an earlier
@@ -932,7 +942,6 @@ namespace PeachBrackets.Html.Dom
             if (carry is not null && !IsColumnSpanBoundary(carry) && finishedAtTheFullBudget && target < pageBudget)
             {
                 PassRewind.RollBackTo(resume, reached, rearm: true);
-                columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                 htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
                 (carry, contentBottom, filledColumns, _) = await Fill(pageBudget);
@@ -946,7 +955,6 @@ namespace PeachBrackets.Html.Dom
                 for (var extra = 0; extra < MaxOverflowColumns && carry is not null && !IsColumnSpanBoundary(carry); extra++)
                 {
                     PassRewind.RollBackTo(resume, reached, rearm: true);
-                    columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
 
                     columnCount++;
@@ -1003,7 +1011,6 @@ namespace PeachBrackets.Html.Dom
                         return (filled.Carry, filled.ContentBottom, filled.FilledColumns, filled.HeightForLines);
 
                     PassRewind.RollBackTo(resume, reached, rearm: true);
-                    columnsBox.RestoreDeferredFloats(deferredAtTheStart);
                     htmlContainer.ActualSize = actualSizeBeforeTheFill;
                     htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedBefore);
                 }
@@ -1344,7 +1351,8 @@ namespace PeachBrackets.Html.Dom
                         ? boxTop - htmlContainer.PageBandHeightOf(startSlot)
                         : double.NegativeInfinity;
 
-                    columnBottom = MaxBottomOf(children, placedBelow, beyond, settledAbove, out var measured);
+                    var floatsGoingOn = FloatsBesideTheBreaks(carry, columnsBox.PendingBreakToken);
+                    columnBottom = Math.Max(MaxBottomOf(children, placedBelow, beyond, settledAbove, out var measured), MaxBottomOf(floatsGoingOn, floatsGoingOn.Count, beyond, double.NegativeInfinity, out _));
                     htmlContainer.RecordColumnBottomMeasure(measured);
 
 
@@ -1361,7 +1369,7 @@ namespace PeachBrackets.Html.Dom
                     // no fragmentainer at all: laid out, and painted nowhere. Extending the block axis
                     // cannot claim a neighbouring column's content, because columns are told apart by the
                     // inline axis, and nothing outside this container is ever asked about this region.
-                    held = BoxGeometrySnapshot.Capture(ChildrenIn(children, columnStart, placedBelow), beyond);
+                    held = BoxGeometrySnapshot.Capture(ChildrenIn(children, columnStart, placedBelow).Concat(floatsGoingOn), beyond);
                     htmlContainer.RecordCapturedInstance(
                         columnsBox,
                         startSlot,
@@ -1370,7 +1378,8 @@ namespace PeachBrackets.Html.Dom
                         held,
                         ContinuingPast(columnsBox.PendingBreakToken),
                         column,
-                        previousContext);
+                        previousContext,
+                        floats: floatsGoingOn);
 
                     // The column's durable identity, published beside the emitter's own record and
                     // truncated by the same two methods. The band bottom recorded here is the CONTEXT's
@@ -1404,8 +1413,8 @@ namespace PeachBrackets.Html.Dom
 
                 if (tooFewLines.Paragraphs.Count == 0)
                 {
-                    var isAlone = InnermostOf(carry) is InlineBreakToken;
-                    tooFewLines = (col - 1, [.. ended.Select(at => LinesToLeaveInTheColumnBefore(at, isAlone ? columnBefore : null, boxTop)).OfType<(CssBox, int)>()]);
+                    var alone = InnermostOf(carry);
+                    tooFewLines = (col - 1, [.. ended.Select(at => LinesToLeaveInTheColumnBefore(at, ReferenceEquals(at, alone) ? columnBefore : null, boxTop)).OfType<(CssBox, int)>()]);
                 }
 
                 columnBefore = held;
@@ -1484,15 +1493,34 @@ namespace PeachBrackets.Html.Dom
 
             static void AddStopped(BreakToken? token, List<InlineBreakToken> found)
             {
-                if (InnermostOf(token) is not { } innermost) return;
-                if (innermost is InlineBreakToken paragraph) found.Add(paragraph);
+                for (var link = token; link is not null; link = (link as BlockBreakToken)?.ChildToken)
+                {
+                    if (link is InlineBreakToken paragraph) found.Add(paragraph);
 
-                foreach (var flow in innermost.FanOutContinuations) AddStopped(flow, found);
+                    foreach (var flow in link.FanOutContinuations) AddStopped(flow, found);
+                }
             }
         }
 
         /// <summary>The height of the lines a column holds of the paragraph it went on with. Columns higher by that much hold the whole paragraph before the break.</summary>
         private static double HeightOfItsLastLines(InlineBreakToken wentOn) => (wentOn.Box.LineBoxes.Count - wentOn.CompletedLineCount) * wentOn.Box.ActualLineHeight;
+
+        /// <summary>
+        /// The floats of the container's formatting context that this column began with, and the ones that go on in the next. The box one of them is in may have ended in another
+        /// column. Any other float is with that box, or read where it is.
+        /// </summary>
+        private static List<CssBox> FloatsBesideTheBreaks(BreakToken? began, BreakToken? stopped)
+        {
+            var left = (stopped as BlockBreakToken)?.Floats?.Floats ?? [];
+            List<CssBox> floats = [.. left.Where(static floated => floated.From is not null).Select(static floated => floated.Box)];
+
+            if ((began as BlockBreakToken)?.Floats is { } first)
+            {
+                floats.AddRange(first.Floats.Select(static floated => floated.Box).Where(floated => !left.Any(next => ReferenceEquals(next.Box, floated))));
+            }
+
+            return floats;
+        }
 
         /// <summary>The last link of the chain a break is recorded in: the box that holds the break itself.</summary>
         private static BreakToken? InnermostOf(BreakToken? token)
@@ -1545,14 +1573,15 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private static IReadOnlySet<CssBox> ContinuingPast(BreakToken? token)
         {
-            if (token is not BlockBreakToken { ChildToken: not null } block) return NoBoxes;
+            if (token is null || token is BlockBreakToken { ChildToken: null, Floats: null }) return NoBoxes;
 
             var continuing = new HashSet<CssBox>();
-            Add(block.ChildToken);
+            Add(token);
+            continuing.Remove(token.Box);
 
             return continuing;
 
-            // The cells of a table row and the items of a flexbox or grid are parallel flows, each with a record of its own.
+            // The cells of a table row, the items of a flexbox or grid and the floats beside a block are parallel flows, each with a record of its own.
             void Add(BreakToken link)
             {
                 continuing.Add(link.Box);
@@ -1579,6 +1608,22 @@ namespace PeachBrackets.Html.Dom
                 yield return children[i];
             }
         }
+
+        /// <summary>How far down the lowest float among <paramref name="boxes"/> and inside them reaches, margin included.</summary>
+        private static double FurthestFloatIn(List<CssBox> boxes)
+        {
+            var furthest = double.MinValue;
+
+            foreach (var box in boxes)
+            {
+                if (box.DerivedStyle.ActualDisplay == Keywords.None) continue;
+                if (box.IsFloated) furthest = Math.Max(furthest, box.ActualBottom + box.ActualMarginBottom);
+                else if (!box.IsExcludedFromFlow) furthest = Math.Max(furthest, FurthestFloatIn(box.Boxes));
+            }
+
+            return furthest;
+        }
+
         /// <summary>
         /// How far down the lowest of <paramref name="floats"/> reaches as last laid out, margin included.
         /// </summary>
@@ -1668,10 +1713,14 @@ namespace PeachBrackets.Html.Dom
                         if (!link.OwesOnlyDeferredFloats) beyond.AddFrom(link.Box.Boxes, from);
 
                         // Floats the column could not hold, laid out here and again by the next column, which is the only one that
-                        // holds them.
-                        if (link.Box.DeferredFloats is { } deferred)
+                        // holds them, and what is left of the ones that go on there.
+                        if (link.Floats is { } floats)
                         {
-                            foreach (var floated in deferred) beyond.Add(floated);
+                            foreach (var (floated, goesOnFrom, _) in floats.Floats)
+                            {
+                                if (goesOnFrom is null) beyond.Add(floated);
+                                else AddBoxesBeyond(goesOnFrom, beyond);
+                            }
                         }
 
                         token = link.ChildToken;
@@ -1681,9 +1730,9 @@ namespace PeachBrackets.Html.Dom
                     case InlineBreakToken stoppedFlow:
                         // A floated child of the flow that stopped, placed on the line it discarded: laid out here, and
                         // again by the next column, which is the only one that holds it.
-                        if (stoppedFlow.Box.FloatsOfTheDiscardedLine is { } floats)
+                        if (stoppedFlow.Box.FloatsOfTheDiscardedLine is { } discarded)
                         {
-                            foreach (var floated in floats) beyond.Add(floated);
+                            foreach (var floated in discarded) beyond.Add(floated);
                         }
 
                         // And the floats and atomic inline boxes the flow has not reached: it stopped before them, so they still hold the
@@ -1966,7 +2015,8 @@ namespace PeachBrackets.Html.Dom
                 ResumeTopOverride = block.IsBreakBefore && outermost ? bandTop : null,
                 ChildToken = block.ChildToken is null
                     ? null
-                    : RestatedInTheNextColumn(block.ChildToken, bandTop, startSlot, outermost: false)
+                    : RestatedInTheNextColumn(block.ChildToken, bandTop, startSlot, outermost: false),
+                Floats = block.Floats?.Restated(from => RestatedInTheNextColumn(from, bandTop, startSlot, outermost: false))
             };
         }
 
@@ -2015,6 +2065,27 @@ namespace PeachBrackets.Html.Dom
                     ? container.PageTopOf(nextSlot)
                     : block.ResumeTopOverride
             };
+        }
+
+        /// <summary>The children of a run and the container's own floats among them, in the order of the document.</summary>
+        private static List<CssBox> ChildrenAndTheFloatsBeside(CssBox columnsBox, List<CssBox> children)
+        {
+            if (children.Count == 0) return children;
+
+            var from = columnsBox.Boxes.IndexOf(children[0]);
+            while (from > 0 && columnsBox.Boxes[from - 1].IsExcludedFromFlow) from--;
+
+            var inFlow = children.ToHashSet();
+            List<CssBox> found = [];
+
+            for (var i = from; i < columnsBox.Boxes.Count; i++)
+            {
+                var box = columnsBox.Boxes[i];
+                if (inFlow.Contains(box) || box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None) found.Add(box);
+                else if (!box.IsExcludedFromFlow && box.DerivedStyle.ActualDisplay != Keywords.None) break;
+            }
+
+            return found;
         }
 
         /// <summary>The height of the columns that hold the children in equal parts, laid out one below the other.</summary>

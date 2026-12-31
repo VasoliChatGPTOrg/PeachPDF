@@ -62,9 +62,10 @@ namespace PeachBrackets.Html.Fragmentation
     /// partially laid-out one must not.
     /// </param>
     /// <param name="OwesOnlyDeferredFloats">
-    /// whether every in-flow child was placed in the column that made this record and only the floats it deferred (<see cref="CssBox.DeferredFloats"/>) are owed to
+    /// whether every in-flow child was placed in the column that made this record and only the floats it deferred (<see cref="Floats"/>) are owed to
     /// the next one, so the children after the float in the source are not below the break.
     /// </param>
+    /// <param name="Floats">the floats before the break that the next column begins with, beside the child the record names</param>
     /// <param name="ResumeTopOverride">
     /// the document Y to place a break-before child at, when it is not simply the next fragmentainer's
     /// band top. Set by the margin-truncation and keep-with-next paths, which have already computed an
@@ -97,7 +98,41 @@ namespace PeachBrackets.Html.Fragmentation
         double? ResumeTopOverride,
         bool EscapesNestedFragmentainer = false,
         bool IsColumnSpanHandoff = false,
-        bool OwesOnlyDeferredFloats = false) : BreakToken(Box, ResumeSlotIndex);
+        bool OwesOnlyDeferredFloats = false,
+        FloatsOfTheNextColumn? Floats = null) : BreakToken(Box, ResumeSlotIndex)
+    {
+        /// <summary>The floats that go on in the next column, beside the child the record names.</summary>
+        internal override IReadOnlyList<BreakToken> FanOutContinuations =>
+            Floats is null ? [] : [.. Floats.Floats.Select(static floated => floated.From).OfType<BreakToken>()];
+    }
+
+    /// <summary>A float that the next column begins with.</summary>
+    /// <param name="Box">the float</param>
+    /// <param name="From">where it goes on, or null where nothing of it is in the column before</param>
+    /// <param name="InlineOffset">
+    /// how far the float is from the inline start of its formatting context, the same in every column, or, where nothing of it is in the column before, how far its containing
+    /// block is, which may have ended there
+    /// </param>
+    internal sealed record FloatOfTheNextColumn(CssBox Box, BreakToken? From, double InlineOffset);
+
+    /// <summary>The floats of a block that the next column begins with. Equal to another when it names the same ones at the same places.</summary>
+    internal sealed class FloatsOfTheNextColumn(IReadOnlyList<FloatOfTheNextColumn> floats) : IEquatable<FloatsOfTheNextColumn>
+    {
+        internal IReadOnlyList<FloatOfTheNextColumn> Floats { get; } = floats;
+
+        /// <summary>The same floats with the records of where they go on passed through <paramref name="restate"/>.</summary>
+        internal FloatsOfTheNextColumn Restated(Func<BreakToken, BreakToken> restate) =>
+            new([.. Floats.Select(floated => floated.From is null ? floated : floated with { From = restate(floated.From) })]);
+
+        /// <inheritdoc />
+        public bool Equals(FloatsOfTheNextColumn? other) => other is not null && Floats.SequenceEqual(other.Floats);
+
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => Equals(obj as FloatsOfTheNextColumn);
+
+        /// <inheritdoc />
+        public override int GetHashCode() => Floats.Count;
+    }
 
     /// <summary>
     /// A block container's inline flow stopped part-way through its content.

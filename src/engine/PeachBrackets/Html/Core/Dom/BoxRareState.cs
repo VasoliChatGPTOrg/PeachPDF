@@ -110,8 +110,8 @@ namespace PeachBrackets.Html.Dom
         internal Rect? EmptyInlineContainingBlock;
         internal Rect? FragmentContainingBlock;
         internal (double X, double Y)? KeptInlineStaticPosition;
-        internal List<CssBox>? DeferredFloats;
-        internal bool DeferredFloatsOnly;
+        internal List<PeachBrackets.Html.Fragmentation.FloatOfTheNextColumn>? FloatsOfTheNextColumn;
+        internal PaintPoint? PlaceInTheNextColumn;
         internal (double X, double Y)? InlineStaticPosition;
         internal double? StaticRightEdge;
         internal Rect? GridContainingArea;

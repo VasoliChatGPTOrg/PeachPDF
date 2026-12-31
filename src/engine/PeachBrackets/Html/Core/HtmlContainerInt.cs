@@ -4185,6 +4185,10 @@ namespace PeachBrackets.Html
         {
             switch (token)
             {
+                case BlockBreakToken { Floats: { } floats } beside:
+                    if (floats.Floats.Any(static floated => floated.From is not null && SlotNeutral(floated.From) is null)) return null;
+                    return SlotNeutral(beside with { Floats = null }) is BlockBreakToken alone ? alone with { Floats = floats.Restated(static from => SlotNeutral(from)!) } : null;
+
                 case BlockBreakToken block:
                     // ResumeTopOverride is the top of the fragmentainer it resumes in, as much a function of the slot as the slot is.
                     if (block.ChildToken is null) return block with { ResumeSlotIndex = 0, ResumeTopOverride = null };
@@ -4798,9 +4802,10 @@ namespace PeachBrackets.Html
             FragmentainerContext self,
             FragmentainerContext? parentContext,
             bool blockAxisIsHorizontal = false,
-            IReadOnlySet<CssBox>? continuedFrom = null) =>
+            IReadOnlySet<CssBox>? continuedFrom = null,
+            IReadOnlyList<CssBox>? floats = null) =>
             _emitter?.RecordCapturedInstance(
-                contextRoot, slot, band, inline, geometry, continuing, self, parentContext, blockAxisIsHorizontal, continuedFrom);
+                contextRoot, slot, band, inline, geometry, continuing, self, parentContext, blockAxisIsHorizontal, continuedFrom, floats);
 
         /// <summary>Whether <paramref name="contextRoot"/> has recorded columns in any slot.</summary>
         internal bool HoldsCapturedInstances(CssBox contextRoot) => _emitter?.OwnsCapturedInstances(contextRoot) ?? false;

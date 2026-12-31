@@ -85,7 +85,10 @@ namespace PeachBrackets.Html.Fragmentation
             foreach (var box in goingOn)
             {
                 box.Location = new PaintPoint(container.Location.X + distances.Items[box].Left, top);
-                if (HasAutoHeight(box)) box.Height = Keywords.Auto;
+                if (!HasAutoHeight(box)) continue;
+
+                box.Height = Keywords.Auto;
+                box.ActualBottom = top;
             }
         }
 

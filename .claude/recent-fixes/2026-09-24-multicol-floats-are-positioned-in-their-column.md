@@ -45,8 +45,8 @@ closed by the same change.
 
 ## Not done
 
-A float that does not fit at the foot of its column stays there
-([gap](../accepted-gaps/a-float-that-does-not-fit-in-its-column-overflows-it.md)); `float-reference: column`
+A float that does not fit at the foot of its column stayed there; it goes on in the next one since
+([entry](2026-12-31-floats-over-columns.md)). `float-reference: column`
 for page floats was still page-scoped here; it is column-scoped since ([entry](2026-09-24-column-scoped-page-floats.md)).
 
 Evidence: 10 geometry/paint tests in `MulticolFloatIntegrationTests` (the four defect shapes above, painted

@@ -265,6 +265,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// <param name="Self">See this type's own remarks on <see cref="Self"/>.</param>
         /// <param name="ParentContext">See this type's own remarks on <see cref="ParentContext"/>.</param>
         /// <param name="ContextRoot">The multi-column container this instance is a column of, when it is one.</param>
+        /// <param name="Floats">The floats this column shares with another one, which may be in a box that is not in it.</param>
         /// <param name="DetachedSourceRoot">
         /// Null for an ordinary multi-column capture, whose held children are found by filtering the
         /// container's own <see cref="CssBox.Boxes"/> through <see cref="BoxGeometrySnapshot.Holds"/> (its
@@ -281,7 +282,8 @@ namespace PeachBrackets.Html.Fragmentation
             FragmentainerContext Self,
             FragmentainerContext? ParentContext,
             CssBox? DetachedSourceRoot = null,
-            CssBox? ContextRoot = null);
+            CssBox? ContextRoot = null,
+            IReadOnlyList<CssBox>? Floats = null);
 
         /// <summary>
         /// A fragment before its first/last flags are known — which cannot be until every slot has been
@@ -1496,7 +1498,8 @@ namespace PeachBrackets.Html.Fragmentation
             FragmentainerContext self,
             FragmentainerContext? parentContext,
             bool blockAxisIsHorizontal = false,
-            IReadOnlySet<CssBox>? continuedFrom = null)
+            IReadOnlySet<CssBox>? continuedFrom = null,
+            IReadOnlyList<CssBox>? floats = null)
         {
             if (!_capturedInstances.TryGetValue((contextRoot, slot), out var fragmentainers))
             {
@@ -1522,7 +1525,8 @@ namespace PeachBrackets.Html.Fragmentation
                 continuedFrom ?? (fragmentainers.Count > 0 ? fragmentainers[^1].Continuing : NoBoxes),
                 self,
                 parentContext,
-                ContextRoot: contextRoot));
+                ContextRoot: contextRoot,
+                Floats: floats));
 
             // Which children this container yields, how many times, and against which geometry, are all
             // decided by the set of fragmentainers recorded for it - so an earlier "emitted nothing
@@ -3156,7 +3160,7 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// Walks a break-token chain, marking every box it names as continuing in <paramref name="slot"/>.
-        /// A <see cref="BlockBreakToken"/> chain is linear (box → its one continuing child → ...), but a
+        /// A <see cref="BlockBreakToken"/> chain is linear (box → its one continuing child → ...) but for the floats beside it, but a
         /// fan-out token (<see cref="TableBreakToken"/> and its <see cref="BreakToken.FanOutContinuations"/>
         /// siblings) names several §2.1 parallel flows at once — each is walked in turn, recursively, since
         /// a cell/item's own continuation can itself be a linear chain or a further fan-out (a table nested
@@ -3168,18 +3172,12 @@ namespace PeachBrackets.Html.Fragmentation
             {
                 into.Add((new FragmentKey(link.Box, 0), slot));
 
-                if (link is BlockBreakToken { ChildToken: { } child })
-                {
-                    link = child;
-                    continue;
-                }
-
                 foreach (var continuation in link.FanOutContinuations)
                 {
                     RecordChain(continuation, slot, into);
                 }
 
-                link = null;
+                link = (link as BlockBreakToken)?.ChildToken;
             }
         }
 
@@ -4535,6 +4533,11 @@ namespace PeachBrackets.Html.Fragmentation
                             if (fragmentainer.Geometry.Holds(childBox))
                                 yield return (childBox, fragmentainer.Geometry, fragmentainer, i + 1);
                         }
+
+                        foreach (var floated in fragmentainer.Floats ?? [])
+                        {
+                            if (!IsReachedFrom(box, floated, fragmentainer.Geometry)) yield return (floated, fragmentainer.Geometry, fragmentainer, i + 1);
+                        }
                     }
 
                     // A detached-source-root capture (a repeating <thead>/<tfoot>'s page instance) stands in
@@ -4602,8 +4605,8 @@ namespace PeachBrackets.Html.Fragmentation
 
                             // Inside an outer column the same container is walked once per outer column, and an in-flow
                             // child its inner columns here do not hold is in another outer column's: read live, it was
-                            // drawn again at its final position over the page's whole region.
-                            if (capture is not null && !childBox.IsExcludedFromFlow) continue;
+                            // drawn again at its final position over the page's whole region. So was a float that went from one inner column to the next.
+                            if (capture is not null && (!childBox.IsExcludedFromFlow || HeldByAny(allCaptures, childBox))) continue;
 
                             // Held by none of this slot's columns, so read live - which a long container pays for on
                             // every page, once per child, and recursing into each. A child that begins past the top of
@@ -4742,6 +4745,9 @@ namespace PeachBrackets.Html.Fragmentation
             CapturedInstance? capture)
         {
             if (childBox.IsFragmentWalkPlaceholder) return false;
+
+            // A column that goes on with a float states where the float is. The box it is in ended in an earlier one, and is read where it is.
+            if (snapshot is null && childBox.IsFloated && IsStatedByAColumn(childBox, slot.Index)) return false;
 
             // A per-visit skip, never a persisted mark: unlike the cursor above (and
             // CommitGeometricallySettledObservations' own "behind" proof), this makes no claim
@@ -5167,6 +5173,37 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             return slices;
+        }
+
+        private bool IsStatedByAColumn(CssBox floated, int slot)
+        {
+            if (_capturedInstances.Count == 0) return false;
+
+            var container = floated.ParentBox;
+            while (container is not null && !container.EstablishesMultiColumnContext) container = container.ParentBox;
+
+            if (container is null || !_capturedInstances.TryGetValue((container, slot), out var columns)) return false;
+
+            foreach (var column in columns)
+            {
+                foreach (var stated in column.Floats ?? [])
+                {
+                    if (ReferenceEquals(stated, floated)) return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Whether every box between <paramref name="box"/> and <paramref name="floated"/> is in the column, so that a walk down from the box comes to the float.</summary>
+        private static bool IsReachedFrom(CssBox box, CssBox floated, BoxGeometrySnapshot geometry)
+        {
+            for (var between = floated.ParentBox; between is not null && !ReferenceEquals(between, box); between = between.ParentBox)
+            {
+                if (!geometry.Holds(between)) return false;
+            }
+
+            return true;
         }
 
         private static bool HeldByAny(List<CapturedInstance> fragmentainers, CssBox box)
