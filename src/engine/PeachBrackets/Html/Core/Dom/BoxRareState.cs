@@ -69,8 +69,11 @@ namespace PeachBrackets.Html.Dom
         internal bool IsLegendInBorder;
         internal bool IsRowSpanningCell;
         internal bool IsReplacedBlockWrapper;
+        internal CssBox? BaselineItem;
         internal (double MinContent, double MaxContent)? ContributionOfAPercentageSizedElement;
         internal bool IsInlineBoxSplitByBlock;
+        internal bool HoldsTheBlocksOfAnInline;
+        internal (int Generation, double Width)? VerticalFlowWidth;
         internal Dictionary<int, double>? PageBreakBottoms;
         internal bool TableBrokeOutsideItsRowGaps;
         internal IPageGrid? SlicedRowGrid;

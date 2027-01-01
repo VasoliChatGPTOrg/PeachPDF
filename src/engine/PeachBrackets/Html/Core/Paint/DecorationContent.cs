@@ -310,7 +310,7 @@ namespace PeachBrackets.Html.Paint
 
                 if ((_skip & DecorationSkips.BoxDecoration) != 0) RecordBoxDecoration(fragment.Box, lineFragment.Rect, lineBox);
 
-                if (!contributesSpan) continue;
+                if (!contributesSpan || HoldsOnlyEmptyInlines(fragment)) continue;
 
                 AddSpan(lineBox, lineFragment.Rect);
             }
@@ -321,6 +321,22 @@ namespace PeachBrackets.Html.Paint
             {
                 Collect(child, contributesSpan && !hosted);
             }
+        }
+
+        /// <summary>Whether an inline box has no content for a decoration to be drawn along: it is there only for its own padding, border or margin.</summary>
+        private static bool HoldsOnlyEmptyInlines(BoxFragment fragment)
+        {
+            foreach (var word in fragment.Words)
+            {
+                if (word.Word is not CssRectWord { StandsForAnEmptyInline: true }) return false;
+            }
+
+            foreach (var child in fragment.Children)
+            {
+                if (!HoldsOnlyEmptyInlines(child)) return false;
+            }
+
+            return fragment.Words.Count + fragment.Children.Count > 0;
         }
 
         /// <summary>
@@ -348,7 +364,7 @@ namespace PeachBrackets.Html.Paint
         {
             foreach (var word in fragment.Words)
             {
-                if (word.Word is { IsLineBreak: false, Line: { } line }) AddSpan(line, word.Rect);
+                if (word.Word is { IsLineBreak: false, Line: { } line } and not CssRectWord { StandsForAnEmptyInline: true }) AddSpan(line, word.Rect);
             }
         }
 
@@ -374,7 +390,7 @@ namespace PeachBrackets.Html.Paint
                 // Only real glyph runs carry ink to skip. A line break has no geometry, and an image or
                 // a leader is not text the ink scanner can shape - a leader in particular is a tiled
                 // pattern whose painted extent is not its word's own string.
-                if (word.IsLineBreak || word.IsImage || word is CssRectLeader) continue;
+                if (word.IsLineBreak || word.IsImage || word is CssRectLeader or CssRectWord { StandsForAnEmptyInline: true }) continue;
 
                 _words[word] = new DecorationWord(wordFragment.Rect, word, fragment.Box);
             }

@@ -477,6 +477,7 @@ namespace PeachBrackets.Html.Dom
 
                 // Phase 9: assign final locations
                 AssignLocations(lines);
+                _flexBox.BaselineItem = BaselineItemOf(lines);
 
                 // Phase 10: update container size if auto.
                 // Use Max across all lines because wrap-reverse can make the last line have the smallest offset.
@@ -1388,6 +1389,17 @@ namespace PeachBrackets.Html.Dom
             }
 
             return offsets is null ? null : (offsets, above, below);
+        }
+
+        /// <summary>
+        /// The item the container takes its first baseline from (css-flexbox-1 section 8.5): in the line nearest to the start, one that is aligned by its baseline, or the one nearest
+        /// to the start. A reversed container begins with the last of them.
+        /// </summary>
+        private CssBox? BaselineItemOf(List<FlexLine> lines)
+        {
+            if (lines.Count == 0 || lines[_isWrapReverse ? ^1 : 0] is not { Items: { Count: > 0 } items } line) return null;
+
+            return (MeasureBaselineGroup(line) is { } group ? items.Find(group.Offsets.ContainsKey) : items[FlowIsReversed ? ^1 : 0])?.Box;
         }
 
         // ─── Phase 6: align-content ───────────────────────────────────────────────

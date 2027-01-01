@@ -85,6 +85,19 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
+        /// <summary>
+        /// The item the grid takes its first baseline from (css-grid-1 section 10.6): in the first row that holds one, an item that is aligned by its first
+        /// baseline, or the first in the order of the columns.
+        /// </summary>
+        private CssBox? BaselineItemOf(List<Placement> placements)
+        {
+            if (placements.Count == 0) return null;
+
+            var firstRow = placements.Min(p => p.RowStart);
+            var items = placements.Where(p => p.RowStart == firstRow).OrderBy(p => p.ColStart).ToList();
+            return (items.Find(p => BaselineKind(BlockAlignmentOf(p.Box)) is false) ?? items[0]).Box;
+        }
+
         /// <summary>The size a row needs for each baseline-sharing group in it: the furthest ascent plus the furthest descent among its items.</summary>
         private double BaselineGroupSize(IEnumerable<CssBox> items, bool last)
         {

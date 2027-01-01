@@ -253,13 +253,17 @@ public class InteractionStateTests
         Assert.Equal(255, (await PixelAtAsync(context, document, "link")).B);
     }
 
-    [Fact]
-    public async Task AHoverThatChangesTheLayoutOfABoxAfterTheLoadCorrectedIt_StillLoadsTheDocumentAgain()
+    // The edges of an inline around a block are in lines beside the block (CSS 2.1 section 9.2.1.1), and the box around the block never shows them.
+    [Theory]
+    [InlineData("padding-left: 30px")]
+    [InlineData("margin-right: 30px")]
+    [InlineData("border-left: 3px solid")]
+    public async Task AHoverThatChangesTheLayoutOfABoxAfterTheLoadCorrectedIt_StillLoadsTheDocumentAgain(string edge)
     {
         // The same box, but the hover itself changes its size: the corrected values it keeps must not hide that.
         var (_, document, measuring) = await LoadAsync(
             "<a id=link href='#'><div style='height: 40px'></div></a>",
-            "<style>a { background: rgb(0,0,255) } a:hover { background: rgb(255,0,0); padding-left: 30px }</style>");
+            "<style>a { background: rgb(0,0,255) } a:hover { background: rgb(255,0,0); " + edge + " }</style>");
         var (x, y) = Center(document, "link");
 
         var entered = await document.SetPointerStateAsync(0, x, y, pressed: false, measuring);

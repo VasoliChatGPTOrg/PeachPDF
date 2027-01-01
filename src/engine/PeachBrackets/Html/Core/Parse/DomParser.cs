@@ -348,6 +348,7 @@ namespace PeachBrackets.Html.Parse
             // still be merged into one it never saw. Before CorrectAnonymousTables, which only reshapes
             // table structure and has no bearing on inline text adjacency.
             CollapseWhitespaceAcrossInlineBoundaries(root);
+            GiveEmptyInlinesAPlace(root);
 
             CorrectAnonymousTables(root);
 
@@ -435,6 +436,7 @@ namespace PeachBrackets.Html.Parse
                     CorrectBlockInsideInline(child);
                     CorrectInlineBoxesParent(child);
                     CollapseWhitespaceAcrossInlineBoundaries(child);
+                    GiveEmptyInlinesAPlace(child);
                     CorrectAnonymousTables(child);
                 }
 
@@ -455,6 +457,7 @@ namespace PeachBrackets.Html.Parse
                     CorrectBlockInsideInline(child);
                     CorrectInlineBoxesParent(child);
                     CollapseWhitespaceAcrossInlineBoundaries(child);
+                    GiveEmptyInlinesAPlace(child);
                     CorrectAnonymousTables(child);
 
                     // Not just the foreignObject: an <svg> inside its HTML holds foreignObjects of its own.
@@ -2251,6 +2254,7 @@ namespace PeachBrackets.Html.Parse
             CorrectBlockInsideInline(owner);
             CorrectInlineBoxesParent(owner);
             CollapseWhitespaceAcrossInlineBoundaries(owner);
+            GiveEmptyInlinesAPlace(owner);
             CorrectAnonymousTables(owner);
             HoistNestedColumnSpanners(owner);
             CorrectForeignObjectContent(owner);
@@ -3987,18 +3991,7 @@ namespace PeachBrackets.Html.Parse
 
                 if (DomUtils.ContainsInlinesOnly(box) && !ContainsInlinesOnlyDeep(box, inspectInlineBlockFormattingContext))
                 {
-                    var tempRightBox = CorrectBlockInsideInlineImp(box);
-                    while (tempRightBox != null)
-                    {
-                        // loop on the created temp right box for the fixed box until no more need (optimization remove recursion)
-                        CssBox? newTempRightBox = null;
-                        if (DomUtils.ContainsInlinesOnly(tempRightBox) && !ContainsInlinesOnlyDeep(tempRightBox))
-                            newTempRightBox = CorrectBlockInsideInlineImp(tempRightBox);
-
-                        tempRightBox.ParentBox!.SetAllBoxes(tempRightBox);
-                        tempRightBox.ParentBox = null;
-                        tempRightBox = newTempRightBox;
-                    }
+                    new BlockInInlineSplitter(box).Split();
                 }
 
                 if (DomUtils.ContainsInlinesOnly(box))
@@ -4024,8 +4017,8 @@ namespace PeachBrackets.Html.Parse
         /// Continues block-in-inline normalization inside inline-block descendants without treating
         /// their contents as part of the surrounding inline formatting context. Atomic inlines are opaque
         /// to <see cref="ContainsInlinesOnlyDeep(CssBox, bool)"/> for their ancestors, but an inline-block
-        /// is itself a block container whose independent contents still need this normalization. The other
-        /// atomic displays keep their own flex/grid/table item-generation rules in charge.
+        /// is itself a block container whose independent contents still need this normalization, and so is each item
+        /// of an inline flex or grid container and each cell of an inline table.
         /// </summary>
         private static void CorrectBlockInsideInlineBlockFormattingContexts(CssBox box)
         {
@@ -4035,10 +4028,7 @@ namespace PeachBrackets.Html.Parse
 
                 if (IsAtomicInlineLevel(child))
                 {
-                    if (child.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable)
-                    {
-                        CorrectBlockInsideInline(child, inspectInlineBlockFormattingContext: true);
-                    }
+                    CorrectBlockInsideInline(child, inspectInlineBlockFormattingContext: true);
                 }
                 else if (child.IsInline)
                 {
@@ -4060,123 +4050,6 @@ namespace PeachBrackets.Html.Parse
                     // recursion's own (default-false) call for a plain block child.
                     CorrectBlockInsideInline(child);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Rearrange the DOM of the box to have block box with boxes before the inner block box and after.
-        /// </summary>
-        /// <param name="box">the box that has the problem</param>
-        private static CssBox? CorrectBlockInsideInlineImp(CssBox box)
-        {
-            if (box.DerivedStyle.ActualDisplay == Keywords.Inline)
-            {
-                box.IsInlineBoxSplitByBlock = true;
-                box.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block));
-            }
-
-            if (box.Boxes.Count > 1 || box.Boxes[0].Boxes.Count > 1)
-            {
-                var leftBlock = CssBox.CreateBlock(box);
-
-                while (ContainsInlinesOnlyDeep(box.Boxes[0]))
-                    box.Boxes[0].ParentBox = leftBlock;
-                leftBlock.SetBeforeBox(box.Boxes[0]);
-
-                var splitBox = box.Boxes[1];
-                splitBox.ParentBox = null;
-
-                CorrectBlockSplitBadBox(box, splitBox, leftBlock);
-
-                // remove block that did not get any inner elements
-                if (leftBlock.Boxes.Count < 1)
-                    leftBlock.ParentBox = null;
-
-                int minBoxes = leftBlock.ParentBox != null ? 2 : 1;
-                if (box.Boxes.Count <= minBoxes) return null;
-                // create temp box to handle the tail elements and then get them back so no deep hierarchy is created
-                var tempRightBox = CssBox.CreateBox(box, null, box.Boxes[minBoxes]);
-                while (box.Boxes.Count > minBoxes + 1)
-                    box.Boxes[minBoxes + 1].ParentBox = tempRightBox;
-
-                return tempRightBox;
-            }
-            else if (box.Boxes[0].DerivedStyle.ActualDisplay == Keywords.Inline)
-            {
-                box.Boxes[0].IsInlineBoxSplitByBlock = true;
-                box.Boxes[0].SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block));
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Split bad box that has inline and block boxes into two parts, the left - before the block box
-        /// and right - after the block box.
-        /// </summary>
-        /// <param name="parentBox">the parent box that has the problem</param>
-        /// <param name="badBox">the box to split into different boxes</param>
-        /// <param name="leftBlock">the left block box that is created for the split</param>
-        private static void CorrectBlockSplitBadBox(CssBox parentBox, CssBox badBox, CssBox leftBlock)
-        {
-            CssBox? leftbox = null;
-            // An absolutely positioned child goes to the left piece with the inline content around it
-            // rather than being taken as the block the inline is split at, so it stays inside the inline
-            // (and that inline stays its containing block).
-            while (badBox.Boxes[0].IsInline && ContainsInlinesOnlyDeep(badBox.Boxes[0])
-                   || badBox.Boxes[0].IsAbsolutelyPositioned)
-            {
-                if (leftbox == null)
-                {
-                    // if there is no elements in the left box there is no reason to keep it
-                    leftbox = CssBox.CreateBox(leftBlock, badBox.HtmlTag);
-                    leftbox.InheritStyle(badBox, true);
-                }
-                badBox.Boxes[0].ParentBox = leftbox;
-            }
-
-            var splitBox = badBox.Boxes[0];
-
-            // Only an inline is split. A block goes to the parent whole, whatever is wrong inside it: that is corrected where its own turn comes.
-            if (splitBox.IsInline && !ContainsInlinesOnlyDeep(splitBox))
-            {
-                CorrectBlockSplitBadBox(parentBox, splitBox, leftBlock);
-                splitBox.ParentBox = null;
-            }
-            else
-            {
-                splitBox.ParentBox = parentBox;
-            }
-
-            if (badBox.Boxes.Count > 0)
-            {
-                CssBox rightBox;
-                if (splitBox.ParentBox != null || parentBox.Boxes.Count < 3)
-                {
-                    rightBox = CssBox.CreateBox(parentBox, badBox.HtmlTag);
-                    rightBox.InheritStyle(badBox, true);
-                    rightBox.SplitInlineLeading = badBox.SplitInlineLeading ?? leftbox ?? leftBlock;
-
-                    // Right after the block that was split at, which is index 1 unless the recursion above already hoisted the block (and
-                    // its own pieces) into the parent: then the pieces are in source order after it and the right piece belongs at the end.
-                    if (parentBox.Boxes.Count > 2 && splitBox.ParentBox != null)
-                        rightBox.SetBeforeBox(parentBox.Boxes[1]);
-
-                    if (splitBox.ParentBox != null)
-                        splitBox.SetBeforeBox(rightBox);
-                }
-                else
-                {
-                    rightBox = parentBox.Boxes[2];
-                }
-
-                rightBox.SetAllBoxes(badBox);
-            }
-            else if (splitBox.ParentBox != null && parentBox.Boxes.Count > 1)
-            {
-                splitBox.SetBeforeBox(parentBox.Boxes[1]);
-                if (splitBox.HtmlTag is { Name: "br" } && (leftbox != null || leftBlock.Boxes.Count > 1))
-                    splitBox.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Inline, DisplayMode.Inline));
             }
         }
 
@@ -4359,15 +4232,11 @@ namespace PeachBrackets.Html.Parse
 
                 if (IsAtomicInlineLevel(child))
                 {
-                    // Flex/grid item generation and anonymous-table generation own the contents of
-                    // their respective formatting contexts. An inline-block is a block container whose mixed
-                    // children need CSS 2.1 §9.2.1.1 anonymous block wrappers here, and so is each cell of an
-                    // inline-table (a table-cell is a block container too): the walk reaches the cells through the
-                    // rows, as it does for a block-level table, where nothing wraps the cell's loose text otherwise.
-                    if (child.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable)
-                    {
-                        CorrectInlineBoxesParent(child);
-                    }
+                    // An inline-block is a block container whose mixed children need CSS 2.1 §9.2.1.1 anonymous block
+                    // wrappers here, and so is each cell of an inline-table and each item of an inline flex or grid
+                    // container: the walk reaches them through the rows and through the container, as it does for a
+                    // block-level table, flex or grid container, and nothing wraps their loose text otherwise.
+                    CorrectInlineBoxesParent(child);
                 }
                 else if (child.IsInline)
                 {

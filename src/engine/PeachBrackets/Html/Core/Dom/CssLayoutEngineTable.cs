@@ -797,7 +797,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private async ValueTask Layout(Canvas g)
         {
-            await MeasureWords(_tableBox, g);
+            await CssLayoutEngine.MeasureWords(_tableBox, g);
 
             // This engine may be run again over the same table - the per-page-width reflow loop,
             // ShrinkToFit, a §4.3 relocation - and it does not start from the markup unless the last run's
@@ -8246,22 +8246,6 @@ namespace PeachBrackets.Html.Dom
             }
 
             return remaining > 0 ? Math.Min(rowSpan, remaining) : rowSpan;
-        }
-
-        /// <summary>
-        /// Recursively measures words inside the box
-        /// </summary>
-        /// <param name="box">the box to measure</param>
-        /// <param name="g">Device to use</param>
-        private static async ValueTask MeasureWords(CssBox box, Canvas g)
-        {
-            foreach (var childBox in box.Boxes)
-            {
-                if (childBox.DerivedStyle.ActualDisplay == Keywords.None) continue;
-
-                await childBox.MeasureWordsSize(g);
-                await MeasureWords(childBox, g);
-            }
         }
 
         /// <summary>

@@ -711,6 +711,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     AlignRowBaselines(placements);
                     AlignColumnBaselines(inlineBaselineItems);
+                    _gridBox.BaselineItem = BaselineItemOf(placements);
                 }
 
                 // ── Container size when auto.

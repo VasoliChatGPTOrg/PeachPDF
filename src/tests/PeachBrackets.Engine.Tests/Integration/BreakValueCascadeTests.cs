@@ -71,8 +71,10 @@ namespace PeachBrackets.Engine.Tests.Integration
             });
         }
 
-        // DomParser's block-in-inline correction splits one element's box into several. Every resulting box
-        // represents the same <span>, so each has to carry the span's own resolved values.
+        // DomParser's block-in-inline correction splits one element's box into several. Every resulting inline box
+        // represents the same <span>, so each has to carry the span's own resolved values. The block box around the
+        // blocks between them does not: the break properties apply to block-level boxes (css-break-3 §3.1) and the
+        // span is none, so with the values on that box `break-before: page` would end the page in the middle of it.
         [Theory]
         [InlineData("break-inside: avoid", "avoid", "auto", "auto")]
         [InlineData("break-after: avoid", "auto", "auto", "avoid")]
@@ -84,10 +86,13 @@ namespace PeachBrackets.Engine.Tests.Integration
                 $"""<span style="{css}">before<div>block</div>after</span>""");
 
             var (root, _) = await LayoutHarness.LayoutAsync(html);
-            var spanBoxes = LayoutHarness.Descendants(root).Where(b => b.HtmlTag?.Name == "span").ToList();
+            var allBoxes = LayoutHarness.Descendants(root).Where(b => b.HtmlTag?.Name == "span").ToList();
+            var spanBoxes = allBoxes.Where(b => b.IsInline).ToList();
 
             // The correction really did split the span, rather than leaving a single box.
             Assert.True(spanBoxes.Count > 1, $"expected the span to be split, found {spanBoxes.Count} box(es)");
+            var aroundTheBlock = Assert.Single(allBoxes, b => !b.IsInline);
+            Assert.Equal(("auto", "auto", "auto"), (aroundTheBlock.BreakInside.ToString(), aroundTheBlock.BreakBefore.ToString(), aroundTheBlock.BreakAfter.ToString()));
 
             Assert.All(spanBoxes, b =>
             {

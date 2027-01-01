@@ -154,7 +154,8 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Whether this is the first word of an atomic inline-level box that has a space before it on its line. The word opens a line of its own, so nothing of
-        /// <see cref="PrecededByWordSeparator"/> is true of it, but the glyph of that space is drawn with it.
+        /// <see cref="PrecededByWordSeparator"/> is true of it, but the glyph of that space is drawn with it. So is it of the first word after an empty inline that the space stands before
+        /// (<c>a &lt;span class="blank"&gt;&lt;/span&gt;b</c>).
         /// </summary>
         internal bool FollowsASpaceBeforeItsBox { get; set; }
 

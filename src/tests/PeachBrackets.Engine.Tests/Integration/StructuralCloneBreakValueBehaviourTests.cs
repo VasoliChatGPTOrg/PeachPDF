@@ -82,7 +82,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.Equal(plainPages, forcedPages);
         }
 
-        // Both halves of the split-fragment story at once: every fragment now carries the span's own
+        // Both halves of the split-fragment story at once: every inline fragment carries the span's own
         // break-after (the storage fix), and an anonymous block still stands between the fragments and the
         // sibling that would read it - so DomUtils.GetPrecedingKeepWithNextRun sees "auto" regardless. That
         // second half is not a defect to fix here: the break properties do not apply to inline boxes, and
@@ -97,7 +97,7 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var (root, _) = await LayoutHarness.LayoutAsync(html, pageHeight: 200);
 
-            var spans = LayoutHarness.Descendants(root).Where(b => b.HtmlTag?.Name == "span").ToList();
+            var spans = LayoutHarness.Descendants(root).Where(b => b.HtmlTag?.Name == "span" && b.IsInline).ToList();
             Assert.True(spans.Count > 1, $"expected the span to be split, found {spans.Count} box(es)");
             Assert.All(spans, s => Assert.Equal(Keywords.Avoid, s.BreakAfter.ToString()));
 

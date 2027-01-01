@@ -94,7 +94,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             static string Html(string align) => LayoutHarness.Wrap(
                 "<div style='font-size:30pt'>Xg " +
                 $"<span id='c' style='display:inline-flex; vertical-align:{align}; width:40pt; height:12pt'>" +
-                "<div id='i' style='width:10pt; height:4pt'></div></span> Xg</div>");
+                // As tall as the container, whose baseline is the bottom of its first item (css-flexbox-1 §8.5), so that `bottom` moves it by the descent of the line.
+                "<div id='i' style='width:10pt; height:12pt'></div></span> Xg</div>");
 
             var (baselineRoot, _) = await LayoutHarness.LayoutAsync(Html("baseline"));
             var (root, _) = await LayoutHarness.LayoutAsync(Html("bottom"));

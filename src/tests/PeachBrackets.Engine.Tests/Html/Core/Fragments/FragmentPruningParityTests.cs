@@ -167,7 +167,7 @@ namespace PeachBrackets.Engine.Tests.Html.Core.Fragments
 
         private static void CollectWords(BoxFragment fragment, List<string> into)
         {
-            foreach (var w in fragment.Words) if (w.Word.Text is { } t) into.Add(t.Trim());
+            foreach (var w in fragment.Words) if (w.Word.Text is { Length: > 0 } t) into.Add(t.Trim());
             foreach (var c in fragment.Children) CollectWords(c, into);
         }
 

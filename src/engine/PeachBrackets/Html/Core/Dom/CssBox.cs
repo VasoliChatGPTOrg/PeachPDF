@@ -778,6 +778,12 @@ namespace PeachBrackets.Html.Dom
         internal bool IsReplacedBlockWrapper { get => _rare is null ? default(bool) : _rare.IsReplacedBlockWrapper; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsReplacedBlockWrapper = value; } }
 
         /// <summary>
+        /// The item of a flex or grid container whose first baseline is the container's own (css-flexbox-1 section 8.5, css-grid-1 section 10.6), as its
+        /// engine found it; null for any other box, and for a container with no item.
+        /// </summary>
+        internal CssBox? BaselineItem { get => _rare?.BaselineItem; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.BaselineItem = value; } }
+
+        /// <summary>
         /// Whether this was a <c>display: inline</c> box that <c>DomParser.CorrectBlockInsideInline</c> rewrote to
         /// <c>block</c> because it holds a block-level child. The rewrite is how this engine lays the split out; to
         /// the author it is still an inline box, which is what <see cref="DerivedStyle.IsTransformable"/> asks.
@@ -789,6 +795,18 @@ namespace PeachBrackets.Html.Dom
         internal TextOrigin? TextOrigin { get; set; }
 
         internal override bool IsInlineBoxSplitByBlock { get => _rare is null ? default(bool) : _rare.IsInlineBoxSplitByBlock; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.IsInlineBoxSplitByBlock = value; } }
+
+        /// <summary>
+        /// Whether this is the block box an inline element leaves around a run of blocks in it (CSS 2.1 section 9.2.1.1), which has nothing of the element's edges and background.
+        /// </summary>
+        internal bool HoldsTheBlocksOfAnInline { get => _rare is null ? default(bool) : _rare.HoldsTheBlocksOfAnInline; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare.HoldsTheBlocksOfAnInline = value; } }
+
+        /// <summary>The width of a box of vertical text, border box, as laying it out gave it in this layout, or null where it has not been measured (<c>CssLayoutEngine.MeasureVerticalFlow</c>).</summary>
+        internal double? VerticalFlowWidth
+        {
+            get => _rare?.VerticalFlowWidth is { } measured && measured.Generation == (HtmlContainer?.LayoutGeneration ?? 0) ? measured.Width : null;
+            set => (_rare ??= new BoxRareState()).VerticalFlowWidth = value is { } width ? (HtmlContainer?.LayoutGeneration ?? 0, width) : null;
+        }
 
         /// <summary>
         /// Whether this box declares any background of its own (a visible <c>background-color</c> and/or
@@ -11423,6 +11441,13 @@ namespace PeachBrackets.Html.Dom
                 maxSum += contained;
                 unbreakableRunWidth += contained;
             }
+            else if (box.VerticalFlowWidth is { } verticalFlow)
+            {
+                // Vertical text is as wide as its lines side by side, and that wide whatever the room is: nothing of it wraps to become narrower. Its padding and border were added above.
+                var content = verticalFlow - box.ActualPaddingLeft - box.ActualPaddingRight - box.ActualBorderLeftWidth - box.ActualBorderRightWidth;
+                maxSum += content;
+                unbreakableRunWidth += content;
+            }
             else if (IsFlexRow(box) && box.Boxes.Count > 0)
             {
                 double rowMax = 0, rowMin = 0;
@@ -11530,6 +11555,9 @@ namespace PeachBrackets.Html.Dom
                 // calculate the min and max sum for all the words in the box
                 foreach (var word in box.Words)
                 {
+                    // An empty inline is as wide as its edges, which are counted with the box.
+                    if (word is CssRectWord { StandsForAnEmptyInline: true }) continue;
+
                     // A <br> ends the line, so max-content is the WIDEST line either
                     // side of it, not their sum -- the same "widest line wins" rule the block
                     // boundary at the top of this function already applies, and the reason a
@@ -12157,7 +12185,7 @@ namespace PeachBrackets.Html.Dom
         /// <c>vertical-rl</c>, Left for <c>vertical-lr</c>), so continuing a fold across that boundary
         /// using one fixed physical side would silently mix up which margins are actually adjoining.
         /// </summary>
-        private bool HasDifferentWritingModeFromParent =>
+        internal bool HasDifferentWritingModeFromParent =>
             ParentBox is not null && WritingMode.Value != ParentBox.WritingMode.Value;
 
         /// <summary>

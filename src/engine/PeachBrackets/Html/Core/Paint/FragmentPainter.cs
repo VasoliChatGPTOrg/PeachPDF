@@ -162,6 +162,7 @@ namespace PeachBrackets.Html.Paint
 
         internal void Paint(Canvas g, FragmentainerFragment fragmentainer)
         {
+            _decorationsOfThePage.Clear();
             var pageClip = container.PageClipOverride ?? container.PageBoxRect;
 #if DEBUG
             TracePage(fragmentainer, pageClip);
@@ -1266,6 +1267,8 @@ namespace PeachBrackets.Html.Paint
                 if (legend is not null) g.PopClip();
                 if (geometry.NeedsClip) g.PopClip();
 
+                if (paintsDecorations && _decorationsOfThePage.Count > 0) DrawDecorationsOver(g, box, actualRect);
+
                 // Unlike backgrounds and borders, an outline spills outside the rectangle it is
                 // built from. Building it from the unbroken strip and then clipping it to this line
                 // makes the path and clip disagree by exactly that spill: the real outside edge is
@@ -1303,72 +1306,18 @@ namespace PeachBrackets.Html.Paint
                 PaintColumnRules(g, box, fragment.OriginY, clip, container.SnapBoxDecorationsToCssPixels);
             }
 
+            // Underlines and overlines lie below the text, a line-through above it and above everything else in the flow of the box (css-text-decor-4 §2.8).
+            var decoration = _textOnly || _flowPhase == FlowPhase.Backgrounds || box is CssBoxFormField || !DecorationsWorthCollecting(box)
+                ? null
+                : DecorationOf(g, fragment, clip);
+
+            if (decoration is not null)
+            {
+                _decorationsOfThePage[box] = decoration;
+                DrawDecoration(g, decoration, DecorationSide.BelowText);
+            }
+
             if (_flowPhase != FlowPhase.Backgrounds) PaintWords(g, box, fragment);
-
-            // A block container's own decoration area is one rectangle - its border box - which is the
-            // right area for its background and border but never for its text decoration: css-text-decor-3
-            // §2.4 propagates a block container's decoration to the anonymous inline box wrapping its
-            // in-flow inline content, so the line spans that content, not the box's full width. The
-            // per-line rectangles a line-hosted box carries already are that content, so only the
-            // one-rectangle (Line: null) case needs the content found for it. An atomic inline
-            // (inline-block, inline-table, inline-flex, inline-grid) is a block container too, though: its
-            // one rectangle is its border box on the *parent's* line, so it carries a line box and would
-            // otherwise be underlined across its whole content box, text or no text - an icon-only
-            // `a { display: inline-block }` drew a stray line over its own background. Its own text still
-            // gets §2.4's propagated decoration, which is why it takes the same path; an empty one finds
-            // no content and draws nothing. A form control draws no decoration either: a browser underlines
-            // the control's text, but a control's value is never page content here (the phantom word
-            // only gives it a size; the text a reader shows is the widget's own appearance stream), so
-            // there is no text for a line to sit under and a per-own-line one only ran across the empty
-            // box. The other replaced kinds (<img>, <svg>, <math>...) never
-            // reach this code, so they need no say here.
-            // The line is drawn, not text, so in a tagged document it is an artifact: the text it decorates is already content.
-            var decorationBuilder = _taggingSuppressed ? null : box.HtmlContainer?.StructureTagBuilder;
-            var decorationArtifact = _flowPhase != FlowPhase.Backgrounds && decorationBuilder is { IsInMarkedContent: false } && DecorationsWorthCollecting(box) ? decorationBuilder.OpenArtifact(g) : null;
-
-            if (_textOnly || _flowPhase == FlowPhase.Backgrounds)
-            {
-                // Text decorations (underline, line-through) are drawn shapes, not text, and are drawn with the text.
-            }
-            else if (box is CssBoxFormField)
-            {
-                // No text on the page to decorate - see above.
-            }
-            else if (lines is [{ Line: null }]
-                || (DecorationsWorthCollecting(box) && DomUtils.IsAtomicInline(box)))
-            {
-                PaintPropagatedDecoration(g, box, fragment, clip);
-            }
-            else
-            {
-                // The box's own per-line rectangles already are the decoration area, so no span has to be
-                // collected - but what those rectangles cover still decides where the line breaks: the
-                // atomic inlines inside it, which §2.4 does not decorate, and the glyph ink an underline
-                // or overline skips. Gathered once for the whole box rather than per line.
-                var content = DecorationsWorthCollecting(box)
-                    ? DecorationContent.Of(fragment, collectSpans: false, TextEmphasisGrammar.ParseSkip(fragment.Box.TextDecorationSkip))
-                    : null;
-
-                for (var i = 0; i < lines.Count; i++)
-                {
-                    var actualRect = lines[i].Rect;
-
-                    if (IsRectVisible(actualRect, clip))
-                    {
-                        // Text decoration is drawn over the rectangle itself, never the unbroken box: an
-                        // underline belongs to the line it underlines. Only whether to inset it by the box's own
-                        // padding and border is a §6.2 question, which is what the edge flags answer.
-                        var geometry = BoxDecorationGeometry.For(box, lines[i]);
-
-                        PaintDecoration(g, box, actualRect, geometry.HasLeftEdge, geometry.HasRightEdge,
-                            GetFirstLineStyleForRect(lines[i].Line), ownDecorationArea: true,
-                            content, lines[i].Line,
-                            content is null ? null : EllipsisCutOf(g, lines[i].Line));
-                    }
-                }
-            }
-
-            decorationArtifact?.Dispose();
 
             // Positive z-index layers are Appendix E step 9: over everything else this box paints - its
             // collapsed borders and marker below included - so they are set aside and painted last.
@@ -1398,11 +1347,16 @@ namespace PeachBrackets.Html.Paint
 
             foreach (var layerBoxes in layers)
             {
-                if (StackingOrder.LayerOf(layerBoxes[0]) > 0)
+                var layer = StackingOrder.LayerOf(layerBoxes[0]);
+                if (layer > 0)
                     (raisedLayers ??= []).Add(layerBoxes);
                 else
-                    PaintLayer(g, fragment, layerBoxes);
+                    PaintLayer(g, fragment, layerBoxes, layer == 0 ? decoration : null);
+
+                if (layer == 0) decoration = null;
             }
+
+            if (decoration is not null && !_stopped) DrawDecoration(g, decoration, DecorationSide.AboveText);
 
             _deferredClips = entryDeferred;
             if (held is not null) clipScope = PushClipsFor(g, fragment);
@@ -1502,7 +1456,7 @@ namespace PeachBrackets.Html.Paint
         /// The blocks are painted whole, one after the other, where that looks the same (see <see cref="ShowsTheOrderOfItsFlow"/>), and in two sweeps with the floats
         /// between them where it does not. A box inside the flow of <paramref name="parent"/>'s stacking context only passes on the sweep it is painted in.
         /// </remarks>
-        private void PaintLayer(Canvas g, BoxFragment parent, List<StackingOrder.StackingParticipant> layerBoxes)
+        private void PaintLayer(Canvas g, BoxFragment parent, List<StackingOrder.StackingParticipant> layerBoxes, BoxDecorationLines? decoration = null)
         {
             var inSweeps = !_textOnly && _flowPhase == FlowPhase.Both && layerBoxes.Exists(p => IsInTheFlow(p.Box))
                 && (ReferenceEquals(parent, _detachedRoot) || StackingOrder.OrdersItsOwnFlow(parent.Box)) && ShowsTheOrderOfItsFlow(parent);
@@ -1531,6 +1485,8 @@ namespace PeachBrackets.Html.Paint
             }
 
             if (inSweeps) PaintTheFlow(FlowPhase.Content);
+
+            if (decoration is not null && !_stopped) DrawDecoration(g, decoration, DecorationSide.AboveText);
 
             // CSS 2.1 Appendix E step 8 is one tree-order bucket for every positioned descendant at stack level 0. Splitting absolute/fixed/relative into separate
             // passes reorders otherwise-equal siblings by positioning scheme.

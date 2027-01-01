@@ -181,6 +181,12 @@ namespace PeachBrackets.Html.Dom
         public override bool HasSpaceAfter { get; }
 
         /// <summary>
+        /// Whether this word has no text and holds the place of an inline box with nothing in it: the box has edges along the line, which take room there and are
+        /// drawn (CSS 2.1 §9.4.2), so it stands on a line like a word and not like collapsed white space.
+        /// </summary>
+        internal bool StandsForAnEmptyInline { get; init; }
+
+        /// <summary>
         /// Gets a bool indicating if this word is composed only by spaces.
         /// Spaces include tabs and line breaks
         /// </summary>
@@ -188,6 +194,8 @@ namespace PeachBrackets.Html.Dom
         {
             get
             {
+                if (StandsForAnEmptyInline) return false;
+
                 foreach (var c in Text)
                 {
                     if (!char.IsWhiteSpace(c))

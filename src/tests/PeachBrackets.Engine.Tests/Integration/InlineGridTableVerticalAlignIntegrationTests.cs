@@ -17,7 +17,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             "inline-grid" => LayoutHarness.Wrap(
                 "<div style='font-size:30pt'>Xg " +
                 $"<span id='c' style='display:inline-grid; position:relative; vertical-align:{align}; width:40pt; height:12pt'>" +
-                "<div id='i' style='width:10pt; height:4pt'></div>" +
+                // As tall as the grid, whose baseline is the bottom of the first item (css-grid-2 §11.6), so that `bottom` and `text-bottom` move it.
+                "<div id='i' style='width:10pt; height:12pt'></div>" +
                 "<div id='o' style='position:absolute; top:5pt; left:7pt; width:10pt; height:4pt'></div>" +
                 "</span> Xg</div>"),
             _ => LayoutHarness.Wrap(

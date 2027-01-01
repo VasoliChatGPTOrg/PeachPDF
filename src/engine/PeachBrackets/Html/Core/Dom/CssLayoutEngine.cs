@@ -1512,7 +1512,7 @@ namespace PeachBrackets.Html.Dom
             // The box whose space stands before a word when the word before it does not carry one: the word's own, whose text begins with it, or one that holds nothing else.
             // There is none before the word that opens a column, where the space was removed (css-text-3 phase II).
             CssBox? BoxOfSpaceBefore(int index) =>
-                pendingWordSeparator || line.Words.TrueForAll(static w => w.IsLineBreak) ? null
+                pendingWordSeparator || line.Words.TrueForAll(static w => w.IsLineBreak || IsEmptyInline(w)) ? null
                 : words[index].HasSpaceBefore ? words[index].FirstLineStyle ?? words[index].OwnerBox
                 : inlineEvents.SeparatorBefore(index);
 
@@ -1573,11 +1573,11 @@ namespace PeachBrackets.Html.Dom
                 var wordRectInline = naturalWidth; // the word's own glyph footprint, no trailing space
                 var wordAdvance = naturalWidth + word.ActualWordSpacing; // + spacing, what the next word's placement clears
                 var wordBlock = naturalHeight; // natural line-height - the line's own cross-axis thickness
-                var previousWord = line.Words.Count > 0 ? line.Words[^1] : null;
+                var previousWord = LastContentWordOf(line, out var spaceBeforeEmptyInlines);
                 var isGraphemeBoundary = IsGraphemeBoundaryBefore(
                     previousWord, word, trailingRegionalIndicatorCount, trailingGraphemeContext);
                 var hasOrdinaryWrapBefore = HasOrdinaryWrapOpportunityBefore(
-                    previousWord, word, precedingRegionalIndicatorCount: trailingRegionalIndicatorCount,
+                    previousWord, word, spaceBeforeEmptyInlines, precedingRegionalIndicatorCount: trailingRegionalIndicatorCount,
                     precedingGraphemeContext: trailingGraphemeContext);
 
                 // white-space: nowrap/pre on word's own owning box must never register as "doesn't fit" -
@@ -1754,6 +1754,7 @@ namespace PeachBrackets.Html.Dom
                 // the separator still pending from the column before is not between two words of this one.
                 var wordOpensTheLine = line.Words.TrueForAll(w => w.IsLineBreak);
                 word.PrecededByWordSeparator = separatorBox is not null || (!wordOpensTheLine && pendingWordSeparator);
+                word.FollowsASpaceBeforeItsBox = spaceBeforeEmptyInlines && !startedNewLine && !IsEmptyInline(word);
                 word.WordSeparatorStyle = !word.PrecededByWordSeparator ? null : separatorBox ?? pendingWordSeparatorStyle;
                 pendingWordSeparator = word.HasSpaceAfter;
                 pendingWordSeparatorStyle = word.FirstLineStyle ?? word.OwnerBox;
@@ -2094,6 +2095,9 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         internal static void ShrinkAutoWidthTo(CssBox blockBox, WritingModeFrame frame, double contentBlockExtent)
         {
+            if (DomUtils.ContainsItsFloats(blockBox) || blockBox.HasDifferentWritingModeFromParent)
+                contentBlockExtent = Math.Max(contentBlockExtent, ReachOfItsFloats(blockBox, frame));
+
             // The content-box edge the block axis has reached, in the same physical coordinate
             // ToPhysical already anchors every word to - independent of which side is block-start.
             var contentFarEdgeX = frame.ToPhysical(0, contentBlockExtent).X;
@@ -2135,6 +2139,34 @@ namespace PeachBrackets.Html.Dom
             }
 
             PlaceShrunkBoxInItsContainer(blockBox, placedContentLeft);
+        }
+
+        /// <summary>
+        /// How far along the block axis the floats of the formatting context of <paramref name="box"/>, a box of vertical text, reach: the box is as wide as they need, as one of horizontal
+        /// text is as high (CSS 2.1 section 10.6.7). 0 when it holds none.
+        /// </summary>
+        private static double ReachOfItsFloats(CssBox box, WritingModeFrame frame)
+        {
+            var start = frame.ToPhysical(0, 0).X;
+            double reach = 0;
+
+            foreach (var child in box.Boxes)
+            {
+                if (child.DerivedStyle.ActualDisplay == Keywords.None || child.IsAbsolutelyPositioned || child.IsRunningPositioned) continue;
+
+                if (child.IsFloated)
+                {
+                    reach = Math.Max(reach, frame.BlockStartIsRight
+                        ? start - child.Location.X + child.ActualMarginLeft
+                        : child.ActualRight + child.ActualMarginRight - start);
+                }
+                else if (child.Boxes.Count > 0 && !DomUtils.ContainsItsFloats(child) && !child.HasDifferentWritingModeFromParent)
+                {
+                    reach = Math.Max(reach, ReachOfItsFloats(child, frame));
+                }
+            }
+
+            return reach;
         }
 
         /// <summary>
@@ -2736,6 +2768,7 @@ namespace PeachBrackets.Html.Dom
             for (var i = firstLine; i < blockBox.LineBoxes.Count; i++)
             {
                 var lineBox = blockBox.LineBoxes[i];
+                RemoveSpacesBeforeEmptyInlinesAtTheEnd(lineBox);
                 ApplyLeaderFill(lineBox);
                 ApplyEndHang(g, blockBox, lineBox, blockFinished);
                 ApplyHorizontalAlignment(lineBox, blockFinished);
@@ -3443,16 +3476,14 @@ namespace PeachBrackets.Html.Dom
             }
 
             // An auto margin of a grid item takes its share of the room in the item's area when the item is placed there, and is 0 until then.
-            if (IsGridItem(box)) return 0;
+            if (!TakesRoomWithAutoMargins(box, boxWidth)) return 0;
 
             // Exactly one auto margin: it takes whatever the other margin, the borders, the padding and
             // the width leave over (CSS 2.1 §10.3.3, "its used value follows from the equality"). Left at 0
             // this pinned `margin-left: auto` boxes - and so `<hr align=right>`'s mapping - to the start edge.
             if (box.MarginRight.Value.IsValue)
             {
-                return CanResolveASingleAutoMargin(box, boxWidth)
-                    ? ResolveSingleAutoHorizontalMargin(box, GetActualMarginRight(box, null, blockTop), blockTop, boxWidth)
-                    : 0;
+                return ResolveSingleAutoHorizontalMargin(box, GetActualMarginRight(box, null, blockTop), blockTop, boxWidth);
             }
 
             if (box.DerivedStyle.ActualDisplay.StartsWith("table-", StringComparison.Ordinal) && box.DerivedStyle.ActualDisplay != Keywords.TableCaption)
@@ -3478,8 +3509,6 @@ namespace PeachBrackets.Html.Dom
 
             return ResolveAutoHorizontalMargin(box, blockTop);
         }
-
-        private static bool IsGridItem(CssBox box) => box.ParentBox?.DerivedStyle.ActualDisplay is Keywords.Grid or Keywords.InlineGrid;
 
         /// <summary>
         /// The used <c>margin-left</c> or <c>margin-right</c> of an absolutely positioned box (CSS 2.1 section 10.3.7). A percentage refers to its containing
@@ -3545,13 +3574,11 @@ namespace PeachBrackets.Html.Dom
                 return CssValueParser.ParseLength(marginRight.Value!.Value, box.MarginPercentageBasis, box);
             }
 
-            if (IsGridItem(box)) return 0;
+            if (!TakesRoomWithAutoMargins(box, boxWidth)) return 0;
 
             if (box.MarginLeft.Value.IsValue)
             {
-                return CanResolveASingleAutoMargin(box, boxWidth)
-                    ? ResolveSingleAutoHorizontalMargin(box, GetActualMarginLeft(box, null, blockTop), blockTop, boxWidth)
-                    : 0;
+                return ResolveSingleAutoHorizontalMargin(box, GetActualMarginLeft(box, null, blockTop), blockTop, boxWidth);
             }
 
             if (box.DerivedStyle.ActualDisplay.StartsWith("table-", StringComparison.Ordinal) && box.DerivedStyle.ActualDisplay != Keywords.TableCaption)
@@ -3610,8 +3637,9 @@ namespace PeachBrackets.Html.Dom
             Math.Max(0, FreeInlineSpace(box, blockTop, usedWidth) - otherMargin);
 
         /// <summary>
-        /// Whether CSS 2.1 §10.3.3's "its used value follows from the equality" can be applied to
-        /// <paramref name="box"/> - which needs both a box the rule covers and a used width to subtract.
+        /// Whether the <c>auto</c> margins of <paramref name="box"/> take the room it leaves in its containing block (CSS 2.1 section 10.3.3),
+        /// which needs both a box the rule covers and a used width to subtract. Those of any other box are 0 (sections 10.3.1, 10.3.2, 10.3.5
+        /// and 10.3.9), or are given their room by the container of a flex or grid item.
         /// </summary>
         /// <remarks>
         /// <see cref="IsInFlowBlockLevel"/> answers it for a box that fills its containing block, because
@@ -3623,8 +3651,10 @@ namespace PeachBrackets.Html.Dom
         /// <c>inline-table</c> is inline-level, so its auto margins compute to 0. Applying the table engine's
         /// offset to any of those would move the table a second time.
         /// </remarks>
-        private static bool CanResolveASingleAutoMargin(CssBox box, double? usedWidth) =>
-            IsInFlowBlockLevel(box)
+        private static bool TakesRoomWithAutoMargins(CssBox box, double? usedWidth) =>
+            (box.ParentBox is { IsReplacedBlockWrapper: true } holder && IsInNormalFlow(holder) && !box.IsOutOfFlow)
+            || IsInFlowBlockLevel(box)
+            || (box.DerivedStyle.ActualDisplay is Keywords.TableCaption && IsInNormalFlow(box))
             || (usedWidth is not null && box.DerivedStyle.ActualDisplay is Keywords.Table && IsInNormalFlow(box));
 
         /// <summary>
@@ -3807,8 +3837,45 @@ namespace PeachBrackets.Html.Dom
                 if (childBox.DerivedStyle.ActualDisplay == Keywords.None) continue;
 
                 await childBox.MeasureWordsSize(g);
-                await MeasureWords(childBox, g);
+
+                if (SizesItsWidthByLayout(childBox)) await MeasureVerticalFlow(g, childBox);
+                else await MeasureWords(childBox, g);
             }
+        }
+
+        /// <summary>
+        /// Whether the width of <paramref name="box"/> is its block size: that of a box of vertical text whose width is <c>auto</c>. Its lines stack across the page, so how wide it is
+        /// follows from how its content is laid out and not from how long its text is (CSS Writing Modes 4 §7.3).
+        /// </summary>
+        private static bool SizesItsWidthByLayout(CssBox box) =>
+            box.WritingMode.Value.IsVertical() && box.Width == Keywords.Auto && box.DerivedStyle.ActualDisplay is not (Keywords.Inline or Keywords.None) && !box.IsLaidOutAsItsOwnWord && !box.IsImage
+            && box.DerivedStyle.ActualDisplay is not (Keywords.TableRow or Keywords.TableRowGroup or Keywords.TableHeaderGroup or Keywords.TableFooterGroup or Keywords.TableCell or Keywords.TableColumn
+                or Keywords.TableColumnGroup or Keywords.TableCaption)
+            && !(box.ParentBox is { } parent && parent.WritingMode.Value.IsVertical() && IsInFlowBlockLevel(box));
+
+        /// <summary>
+        /// Lays a box of vertical text out where its container begins, to learn how wide it is (<see cref="CssBox.VerticalFlowWidth"/>). Once for a layout: what it is laid out against does
+        /// not change within one.
+        /// </summary>
+        private static async ValueTask MeasureVerticalFlow(Canvas g, CssBox box)
+        {
+            if (box.ContainingBlock is not { } container || box.VerticalFlowWidth is not null) return;
+
+            var (location, right, bottom) = (box.Location, box.ActualRight, box.ActualBottom);
+
+            box.Location = new PaintPoint(container.ClientLeft, container.ClientTop);
+            box.ActualRight = box.Location.X + Math.Max(1, PageAwareWidthBasis(container, container.ClientTop));
+            box.ActualBottom = box.Location.Y;
+            box.RectanglesReset();
+
+            // What asks for it while the box is laid out gets the room there is.
+            box.VerticalFlowWidth = box.ActualRight - box.Location.X;
+            await LayoutContentUnbroken(g, box);
+            box.VerticalFlowWidth = box.ActualRight - box.Location.X;
+
+            box.Location = location;
+            box.ActualRight = right;
+            box.ActualBottom = bottom;
         }
 
         public static async ValueTask<double> GetFitContentWidth(Canvas g, CssBox box, double contentAreaWidth)
@@ -3842,7 +3909,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (box.IsLaidOutAsItsOwnWord) await box.MeasureWordsSize(g);
 
-            await MeasureWords(box, g);
+            if (SizesItsWidthByLayout(box)) await MeasureVerticalFlow(g, box);
+            else await MeasureWords(box, g);
         }
 
         /// <summary>
@@ -5848,7 +5916,7 @@ namespace PeachBrackets.Html.Dom
             // Source formatted across lines is what produces it: the newline between a `<br>` and the
             // element after it used to indent the whole line it opened by one space (issue #1087).
             if (opensHere && box.Text is { Length: > 0 } && string.IsNullOrWhiteSpace(box.Text) && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
-                && !IsAtLineStart(coordinates))
+                && !HoldsNoContentYet(coordinates))
             {
                 coordinates.CurrentX += box.ActualWordSpacing;
 
@@ -5973,7 +6041,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static async ValueTask FlowInlineFlexChild(Canvas g, CssBox b, CssLineBoxCoordinates coordinates)
         {
-            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !IsAtLineStart(coordinates);
+            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !HoldsNoContentYet(coordinates);
 
             // coordinates.CurrentX is already past the left margin+border+padding (leftSpacing was added
             // by the caller), so Location.X sits at the border-left edge (after margin).
@@ -6193,7 +6261,7 @@ namespace PeachBrackets.Html.Dom
                 return coordinates.CurrentY > originalY + 0.01 ? AtomicInlineLineFit.Wrapped : AtomicInlineLineFit.Fits;
             }
 
-            if (!blockPermitsWrap || IsAtLineStart(coordinates) || outerRight <= actualLimitRight + 0.01)
+            if (!blockPermitsWrap || HoldsNoContentYet(coordinates) || outerRight <= actualLimitRight + 0.01)
             {
                 return AtomicInlineLineFit.Fits;
             }
@@ -6259,7 +6327,7 @@ namespace PeachBrackets.Html.Dom
             // A speculative wrap may have rejected this box earlier in the same layout generation.
             // Reaching real placement is the authoritative point at which it becomes fragment-visible.
             b.AllowFragmentEmissionForCurrentLayout();
-            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !IsAtLineStart(coordinates);
+            b.IsPrecededByWordSeparator = coordinates.PendingWordSeparator && !HoldsNoContentYet(coordinates);
             if (b.IsRubyColumn && b.ActualMarginLeft < 0 && IsAtLineStart(coordinates))
             {
                 // Nothing on this line is there to hang over.
@@ -7938,12 +8006,53 @@ namespace PeachBrackets.Html.Dom
         /// <summary>What the content area of <paramref name="word"/> takes on the two sides of the baseline of a vertical line.</summary>
         private static LineBoxExtent OwnExtentInVerticalLine(CssRect word, double thickness, bool isCentral)
         {
+            if (word is CssRectAtomicInline { OwnerBox: var atomic } && VerticalBaselineOf(atomic) is { } own)
+            {
+                var above = atomic.ParentBox!.WritingMode.Value == WritingMode.SidewaysLr
+                    ? own - atomic.Location.X + atomic.ActualMarginLeft
+                    : atomic.ActualRight + atomic.ActualMarginRight - own;
+                return new LineBoxExtent(above, thickness - above);
+            }
+
             if (isCentral) return new LineBoxExtent(thickness / 2, thickness / 2);
             if (word.IsImage) return new LineBoxExtent(thickness, 0);
 
             var ascent = (word.FirstLineStyle ?? word.OwnerBox).ActualFont.Ascent;
 
             return new LineBoxExtent(ascent, thickness - ascent);
+        }
+
+        /// <summary>
+        /// Where the baseline of an atomic inline box of vertical text in a vertical line is, as physical X: that of the last line of an <c>inline-block</c> and of the first of a table, as
+        /// in a horizontal line (CSS 2.1 section 10.8.1). Null where it has none of its own, and the middle of its margin box stands for it.
+        /// </summary>
+        private static double? VerticalBaselineOf(CssBox box)
+        {
+            var takesTheFirst = box.DerivedStyle.ActualDisplay != Keywords.InlineBlock;
+            return box.IsRubyColumn || !takesTheFirst && box.Overflow.Value != Overflow.Visible || DomUtils.AppliesLayoutContainment(box) ? null : In(box, takesTheFirst);
+
+            static double? In(CssBox box, bool takesTheFirst)
+            {
+                if (!box.WritingMode.Value.IsVertical()) return null;
+
+                for (var i = 0; i < box.LineBoxes.Count; i++)
+                {
+                    var line = box.LineBoxes[takesTheFirst ? i : box.LineBoxes.Count - 1 - i];
+                    if (line.Words.Count == 0) continue;
+
+                    var startsAtRight = WritingModeFrame.For(box).BlockStartIsRight;
+                    var (left, right) = line.VerticalLineEdges(startsAtRight);
+                    return startsAtRight ? right - line.VerticalBaselineOffset : left + line.VerticalBaselineOffset;
+                }
+
+                for (var i = 0; i < box.Boxes.Count; i++)
+                {
+                    var child = box.Boxes[takesTheFirst ? i : box.Boxes.Count - 1 - i];
+                    if (!child.IsExcludedFromFlow && child.DerivedStyle.ActualDisplay != Keywords.None && !child.IsInline && In(child, takesTheFirst) is { } baseline) return baseline;
+                }
+
+                return null;
+            }
         }
 
         /// <summary>
@@ -7975,6 +8084,7 @@ namespace PeachBrackets.Html.Dom
 
             line.VerticalStartLeading = first;
             line.VerticalEndLeading = thickness - last;
+            line.VerticalBaselineOffset = overIsBlockStart ? baseline : thickness - baseline;
         }
 
         /// <summary>
@@ -9085,7 +9195,7 @@ namespace PeachBrackets.Html.Dom
                     // The flag itself is left alone: it also tells HasOrdinaryWrapOpportunityBefore below
                     // that a wrap opportunity exists before b's first word, which the space offers
                     // whether or not it is rendered.
-                    if (childHasLeadingWhitespace && !IsAtLineStart(coordinates))
+                    if (childHasLeadingWhitespace && !HoldsNoContentYet(coordinates))
                     {
                         coordinates.CurrentX += box.ActualWordSpacing;
                         coordinates.PendingWordSeparator = true;
@@ -9181,9 +9291,7 @@ namespace PeachBrackets.Html.Dom
                         // hyphenate-limit-zone (only bother when skipping the hyphen would otherwise
                         // leave more than the zone's worth of unfilled space on this line).
                         var availableWidth = actualLimitRight - coordinates.CurrentX - rightSpacing - clonedTrailing;
-                        var previousWord = coordinates.Line.Words.Count > 0
-                            ? coordinates.Line.Words[^1]
-                            : null;
+                        var previousWord = LastContentWordOf(coordinates.Line, out var spaceBeforeEmptyInlines);
                         // An atomic inline (an inline-block, an inline-table...) is flowed as a block of its own, so the line it sits on holds its rectangle
                         // and none of its words: with no word to look back at there was no wrap opportunity after it, and the word that followed stayed on
                         // the line past its end. Atomic inlines are treated as an object replacement character (CSS Text 3 §5.1), which allows a break
@@ -9191,7 +9299,7 @@ namespace PeachBrackets.Html.Dom
                         var hasOrdinaryWrapBefore = previousWord is null
                             ? !word.SuppressWrapBefore && !word.IsLineBreak && LineHoldsOnlyAnAtomicInline(coordinates.Line)
                             : HasOrdinaryWrapOpportunityBefore(
-                                previousWord, word, childHasLeadingWhitespace && wordIndex == 0,
+                                previousWord, word, spaceBeforeEmptyInlines || childHasLeadingWhitespace && wordIndex == 0,
                                 coordinates.TrailingRegionalIndicatorCount,
                                 coordinates.TrailingGraphemeContext);
                         var isGraphemeBoundary = IsGraphemeBoundaryBefore(
@@ -9460,6 +9568,7 @@ namespace PeachBrackets.Html.Dom
                         // answerable: afterwards the word is itself on the line and the answer is
                         // always "no". Consumed by the PrecededByWordSeparator assignment below.
                         var wordOpensTheLine = IsAtLineStart(coordinates);
+                        var lineHeldNoContent = HoldsNoContentYet(coordinates);
 
                         coordinates.Line.ReportExistanceOf(word);
                         (coordinates.TrailingRegionalIndicatorCount, coordinates.TrailingGraphemeContext) =
@@ -9548,8 +9657,8 @@ namespace PeachBrackets.Html.Dom
                         // `…<br>\nalpha…` no matter which line the word lands on, so suppressing the
                         // flow's own PendingWordSeparator alone still left text-align: justify an
                         // expansion point at the head of the line (issue #1087).
-                        word.FollowsASpaceBeforeItsBox = false;
-                        word.PrecededByWordSeparator = !wordOpensTheLine
+                        word.FollowsASpaceBeforeItsBox = spaceBeforeEmptyInlines && !wrapping && !IsEmptyInline(word);
+                        word.PrecededByWordSeparator = !wordOpensTheLine && !lineHeldNoContent
                             && (coordinates.PendingWordSeparator || word.HasSpaceBefore);
                         word.WordSeparatorStyle = !word.PrecededByWordSeparator ? null
                             : coordinates.PendingWordSeparator ? coordinates.PendingWordSeparatorStyle
@@ -10209,7 +10318,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool LineHoldsOnlyAnAtomicInline(CssLineBox line)
         {
-            if (line.Words.Count > 0) return false;
+            if (!line.Words.TrueForAll(IsEmptyInline)) return false;
 
             foreach (var box in line.Rectangles.Keys)
             {
@@ -10217,6 +10326,74 @@ namespace PeachBrackets.Html.Dom
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Whether the line has nothing on it yet that a space could stand after: only empty inlines, if anything. A collapsible space there is at the start of the line and is removed
+        /// (css-text-3 §4.1.2), which <see cref="IsAtLineStart"/> cannot say, since an empty inline with edges does take its place on the line.
+        /// </summary>
+        private static bool HoldsNoContentYet(CssLineBoxCoordinates coordinates)
+        {
+            if (coordinates.Line.Rectangles.Count > 0) return false;
+
+            var words = coordinates.Line.Words;
+            for (var i = words.Count - 1; i >= 0; i--)
+            {
+                if (!words[i].IsLineBreak && !IsEmptyInline(words[i])) return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>Whether <paramref name="word"/> only holds the place of an inline box with nothing in it (<see cref="CssRectWord.StandsForAnEmptyInline"/>).</summary>
+        private static bool IsEmptyInline(CssRect word) => word is CssRectWord { StandsForAnEmptyInline: true };
+
+        /// <summary>
+        /// The last word of <paramref name="line"/> that is not an empty inline: what decides whether the line may end before the next word, since the edges of an inline box add or remove no
+        /// place to break (css-text-3 §5.1). <paramref name="space"/> says whether a space stands between the two words although neither has it.
+        /// </summary>
+        private static CssRect? LastContentWordOf(CssLineBox line, out bool space)
+        {
+            space = false;
+            for (var i = line.Words.Count - 1; i >= 0; i--)
+            {
+                if (!IsEmptyInline(line.Words[i])) return line.Words[i];
+
+                space |= line.Words[i].PrecededByWordSeparator;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Takes back the spaces that only empty inlines follow on a line: they end the line, so they are removed (css-text-3 §4.1.2), and the empty inlines stand right after the text.
+        /// </summary>
+        private static void RemoveSpacesBeforeEmptyInlinesAtTheEnd(CssLineBox line)
+        {
+            if (line.Words.Count < 2 || !IsEmptyInline(line.Words[^1])) return;
+
+            // A box that stands on the line as a whole after them is content, so the line does not end in them.
+            var content = line.Words.FindLastIndex(static word => !IsEmptyInline(word));
+            foreach (var (box, rectangle) in line.Rectangles)
+            {
+                if (IsAtomicLineUnit(line, box) && (content < 0 || rectangle.Left >= line.Words[content].Left)) return;
+            }
+
+            if (content < 0) return;
+
+            var back = 0d;
+            for (var i = content + 1; i < line.Words.Count; i++)
+            {
+                var word = line.Words[i];
+                if (word.PrecededByWordSeparator)
+                {
+                    back += word.WordSeparatorStyle?.ActualWordSpacing ?? 0;
+                    word.PrecededByWordSeparator = false;
+                    word.WordSeparatorStyle = null;
+                }
+
+                word.Left -= back;
+            }
         }
 
         private static bool IsAtLineStart(CssLineBoxCoordinates coordinates)
@@ -10262,7 +10439,7 @@ namespace PeachBrackets.Html.Dom
             CssRect? previous, CssRect word, bool hasWhitespaceBefore = false,
             int precedingRegionalIndicatorCount = 0, string? precedingGraphemeContext = null)
         {
-            if (word.SuppressWrapBefore || previous is null || previous.IsLineBreak)
+            if (word.SuppressWrapBefore || previous is null || previous.IsLineBreak || IsEmptyInline(previous))
                 return false;
 
             // A ruby column of vertical text is a word of the line: its base says what may stand apart from it.
@@ -10434,6 +10611,8 @@ namespace PeachBrackets.Html.Dom
         private static (int RegionalIndicatorCount, string GraphemeContext) UpdateTrailingTextState(
             CssRect word, int regionalIndicatorCount, string graphemeContext)
         {
+            if (IsEmptyInline(word)) return (regionalIndicatorCount, graphemeContext);
+
             if (word is not CssRectWord textWord || string.IsNullOrEmpty(textWord.Text))
                 return (0, string.Empty);
 
@@ -11784,9 +11963,25 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static byte[] LevelsOf(List<LineItem> items, CssBox paragraph)
         {
+            var paragraphLevel = paragraph.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0;
             var levels = items.ConvertAll(static item => item.Level).ToArray();
             for (var i = items.Count - 1; i >= 0 && items[i].Word is { IsSpaces: true }; i--)
-                levels[i] = paragraph.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0;
+                levels[i] = paragraphLevel;
+
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (items[i].Word is not CssRectWord { StandsForAnEmptyInline: true } empty) continue;
+
+                // An empty inline has no character of its own, so it stands where the text on both sides of it runs the same way, in that text, and else on the side its own direction gives
+                // (UAX#9 N1 and N2).
+                var after = i + 1;
+                while (after < items.Count && items[after].Word is CssRectWord { StandsForAnEmptyInline: true }) after++;
+
+                var before = i > 0 ? levels[i - 1] : paragraphLevel;
+                var following = after < items.Count ? levels[after] : paragraphLevel;
+                var embedding = (byte)(paragraphLevel + ((empty.OwnerBox.Direction.Value == DirectionMode.Rtl ? 1 : 0) == paragraphLevel ? 0 : 1));
+                levels[i] = before % 2 == following % 2 ? Math.Min(before, following) : embedding;
+            }
 
             return levels;
         }
@@ -12852,9 +13047,14 @@ namespace PeachBrackets.Html.Dom
             return null;
         }
 
-        /// <summary>The baseline of the first line box in <paramref name="box"/>'s own normal flow, or null when it holds none: what an inline flex or grid container takes as its own.</summary>
+        /// <summary>
+        /// The baseline of the first line box in <paramref name="box"/>'s own normal flow, or null when it holds none. That of a flex or grid container is the one of
+        /// its <see cref="CssBox.BaselineItem"/>, and an item without a line has it at the bottom of its border box.
+        /// </summary>
         internal static double? FirstOwnLineBaselineOf(CssBox box)
         {
+            if (box.BaselineItem is { } item) return FirstOwnLineBaselineOf(item) ?? item.ActualBottom;
+
             foreach (var child in box.Boxes)
             {
                 if (child.DerivedStyle.ActualDisplay == Keywords.None) continue;

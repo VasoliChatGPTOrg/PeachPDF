@@ -266,12 +266,12 @@ namespace PeachBrackets.Html.TextGeometry
                 var (rect, box) = group.Entries[word];
                 var geometry = Measure(word, box, rect, frame);
                 var link = LinkOf(container, word.OwnerBox, linkCache);
-                var wantsSeparator = word.PrecededByWordSeparator && current.Any;
+                var wantsSeparator = word.DrawsASpaceBefore && current.Any;
 
                 if (current.Any && !string.Equals(link, current.Link, StringComparison.Ordinal))
                 {
                     // The space between a link and what follows it ends the run it follows.
-                    if (word.PrecededByWordSeparator && !current.EndsWithWhitespace && !char.IsWhiteSpace(geometry.Text[0]))
+                    if (word.DrawsASpaceBefore && !current.EndsWithWhitespace && !char.IsWhiteSpace(geometry.Text[0]))
                         current.AddSeparator(geometry.Starts[0]);
 
                     Flush();

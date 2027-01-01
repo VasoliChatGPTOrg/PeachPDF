@@ -904,7 +904,8 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var pieces = Descendants(root).Where(b => b.HtmlTag?.TryGetAttribute("id") == "s").ToList();
 
-            Assert.Equal(2, pieces.Count);
+            // The text before the block, the box around the block, and the text after it: a browser draws the outline around the block too.
+            Assert.Equal(3, pieces.Count);
             Assert.All(pieces, piece =>
             {
                 Assert.Equal(Ring, piece.ActualOutlineColor);

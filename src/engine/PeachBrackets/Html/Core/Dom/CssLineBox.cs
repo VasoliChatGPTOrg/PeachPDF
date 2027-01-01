@@ -57,6 +57,9 @@ namespace PeachBrackets.Html.Dom
         /// <inheritdoc cref="VerticalStartLeading"/>
         internal double VerticalEndLeading { get; set; }
 
+        /// <summary>For the same columns: how far the baseline the words share is from the block-start edge of the line box.</summary>
+        internal double VerticalBaselineOffset { get; set; }
+
         /// <summary>The left and right edge of the line box of a column of a vertical box, which has at least one word.</summary>
         internal (double Left, double Right) VerticalLineEdges(bool blockStartIsRight)
         {

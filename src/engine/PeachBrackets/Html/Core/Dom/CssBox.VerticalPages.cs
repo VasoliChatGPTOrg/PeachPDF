@@ -61,6 +61,18 @@ namespace PeachBrackets.Html.Dom
                 return;
             }
 
+            if (strips.Count < 2 && notes is null && !IsRootOrBodyOfTheDocument)
+            {
+                // All of it is on one page, where its columns stand beside each other now: it is as wide as they leave it, and stands where a box of that width does.
+                if (toStart != 0) OffsetLeft(-toStart);
+                CssLayoutEngine.ShrinkAutoWidthTo(this, frame, strips[0].Extent);
+                (clientLeft, clientRight) = (ClientLeft, ClientRight);
+                axis = new VerticalColumnFlow.BlockAxis(clientLeft, clientRight, frame.BlockStartIsRight);
+                root = ColumnsToCut is { } cut ? VerticalColumnFlow.BuildInColumns(this, axis, cut) : VerticalColumnFlow.Build(this, axis, FragmentationContext.Page);
+                (strips, _) = VerticalColumnFlow.PackAll(root, 1, available, balances: false);
+                available = clientRight - clientLeft;
+            }
+
             var holders = VerticalColumnFlow.HoldersOfColumns(root);
             var topsOfColumns = holders.ConvertAll(static holder => holder.Box.ClientTop);
 

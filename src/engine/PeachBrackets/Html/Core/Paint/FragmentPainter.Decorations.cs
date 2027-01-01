@@ -420,7 +420,7 @@ namespace PeachBrackets.Html.Paint
                 foreach (var wordFragment in f.Words)
                 {
                     var word = wordFragment.Word;
-                    if (word.IsLineBreak || word.IsImage || word is CssRectLeader) continue;
+                    if (word.IsLineBreak || word.IsImage || word is CssRectLeader or CssRectWord { StandsForAnEmptyInline: true }) continue;
 
                     var text = word.FirstLineText ?? word.Text;
                     if (string.IsNullOrEmpty(text)) continue;
@@ -509,7 +509,7 @@ namespace PeachBrackets.Html.Paint
                 foreach (var wordFragment in f.Words)
                 {
                     var word = wordFragment.Word;
-                    if (word.IsLineBreak || word.IsImage || word is CssRectLeader) continue;
+                    if (word.IsLineBreak || word.IsImage || word is CssRectLeader or CssRectWord { StandsForAnEmptyInline: true }) continue;
 
                     var text = word.FirstLineText ?? word.Text;
                     if (string.IsNullOrEmpty(text)) continue;
@@ -989,8 +989,84 @@ namespace PeachBrackets.Html.Paint
             return path;
         }
 
+        /// <summary>Which of a box's decoration lines are drawn.</summary>
+        private enum DecorationSide
+        {
+            /// <summary>All of them.</summary>
+            All,
+
+            /// <summary>Underlines and overlines, which are painted before the text.</summary>
+            BelowText,
+
+            /// <summary>A line-through, which is painted after it.</summary>
+            AboveText
+        }
+
+        /// <summary>One rectangle a decoration is drawn along, and the line box it belongs to.</summary>
+        private readonly record struct DecorationLine(Rect Rect, CssLineBox? Line, bool HasLeftEdge, bool HasRightEdge, CssBox? FirstLineStyle, EllipsisCut? Cut);
+
+        /// <summary>The text decoration of one fragment, ready to be drawn: it is drawn in two parts, and the lower one again over the backgrounds inside the box.</summary>
+        /// <param name="Fragment">the decorating box's fragment</param>
+        /// <param name="Content">what the lines cover: the atomic inlines they break around and the ink they skip</param>
+        /// <param name="Lines">the rectangles the lines are drawn along</param>
+        /// <param name="IsPropagated">whether the rectangles are those of the content of a block container (see <see cref="PropagatedLinesOf"/>), not the box's own</param>
+        private sealed record BoxDecorationLines(BoxFragment Fragment, DecorationContent Content, List<DecorationLine> Lines, bool IsPropagated);
+
+        /// <summary>The decorations drawn so far on the page being painted, by the box that declares them.</summary>
+        private readonly Dictionary<CssBox, BoxDecorationLines> _decorationsOfThePage = [];
+
         /// <summary>
-        /// Paints the text decoration of a box whose own decoration area is a single rectangle - its
+        /// Resolves where the decoration lines of <paramref name="fragment"/>'s box go.
+        /// </summary>
+        /// <remarks>
+        /// A block container's own decoration area is one rectangle - its border box - which is the
+        /// right area for its background and border but never for its text decoration: css-text-decor-3
+        /// §2.4 propagates a block container's decoration to the anonymous inline box wrapping its
+        /// in-flow inline content, so the line spans that content, not the box's full width. The
+        /// per-line rectangles a line-hosted box carries already are that content, so only the
+        /// one-rectangle (Line: null) case needs the content found for it. An atomic inline
+        /// (inline-block, inline-table, inline-flex, inline-grid) is a block container too, though: its
+        /// one rectangle is its border box on the *parent's* line, so it carries a line box and would
+        /// otherwise be underlined across its whole content box, text or no text - an icon-only
+        /// `a { display: inline-block }` drew a stray line over its own background. Its own text still
+        /// gets §2.4's propagated decoration, which is why it takes the same path; an empty one finds
+        /// no content and draws nothing. A form control draws no decoration either: a browser underlines
+        /// the control's text, but a control's value is never page content here (the phantom word
+        /// only gives it a size; the text a reader shows is the widget's own appearance stream), so
+        /// there is no text for a line to sit under and a per-own-line one only ran across the empty
+        /// box. The other replaced kinds (an image, an inline svg, math...) never
+        /// reach this code, so they need no say here.
+        /// </remarks>
+        private BoxDecorationLines DecorationOf(Canvas g, BoxFragment fragment, Rect clip)
+        {
+            var box = fragment.Box;
+            var lines = fragment.Lines;
+            var skip = TextEmphasisGrammar.ParseSkip(box.TextDecorationSkip);
+            if (lines is [{ Line: null }] || DomUtils.IsAtomicInline(box)) return PropagatedLinesOf(g, fragment, skip, clip);
+
+            // The box's own per-line rectangles already are the decoration area, so no span has to be
+            // collected - but what those rectangles cover still decides where the line breaks: the
+            // atomic inlines inside it, which §2.4 does not decorate, and the glyph ink an underline
+            // or overline skips. Gathered once for the whole box rather than per line.
+            var content = DecorationContent.Of(fragment, collectSpans: false, skip);
+            var drawn = new List<DecorationLine>(lines.Count);
+
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!IsRectVisible(lines[i].Rect, clip)) continue;
+
+                // Text decoration is drawn over the rectangle itself, never the unbroken box: an
+                // underline belongs to the line it underlines. Only whether to inset it by the box's own
+                // padding and border is a §6.2 question, which is what the edge flags answer.
+                var geometry = BoxDecorationGeometry.For(box, lines[i]);
+                drawn.Add(new DecorationLine(lines[i].Rect, lines[i].Line, geometry.HasLeftEdge, geometry.HasRightEdge, GetFirstLineStyleForRect(lines[i].Line), EllipsisCutOf(g, lines[i].Line)));
+            }
+
+            return new BoxDecorationLines(fragment, content, drawn, IsPropagated: false);
+        }
+
+        /// <summary>
+        /// Resolves the lines of the text decoration of a box whose own decoration area is a single rectangle - its
         /// border box - over the in-flow inline content that rectangle contains, one span per line box.
         /// </summary>
         /// <remarks>
@@ -1019,33 +1095,80 @@ namespace PeachBrackets.Html.Paint
         /// atomic inline reads as part of the space it occupies on the line.
         /// </para>
         /// </remarks>
-        private void PaintPropagatedDecoration(Canvas g, CssBox box, BoxFragment fragment, Rect clip)
+        private BoxDecorationLines PropagatedLinesOf(Canvas g, BoxFragment fragment, DecorationSkips skip, Rect clip)
         {
-            if (!DecorationsWorthCollecting(box)) return;
+            var content = DecorationContent.Of(fragment, collectSpans: true, skip);
+            var drawn = new List<DecorationLine>(content.Order.Count);
 
-            var content = DecorationContent.Of(fragment, collectSpans: true, TextEmphasisGrammar.ParseSkip(fragment.Box.TextDecorationSkip));
-
-            // The decoration is drawn here, with the decorating box, not with the inline content it
-            // covers - and the clip a fragment carries is its clipping *ancestor's*, so this box's own
-            // `overflow` clip is not in force yet. Without it a line under text the box clips away (a
-            // `white-space: nowrap; overflow: hidden` link) ran on past the box along the unclipped text.
-            var clipsPushed = DomUtils.ClipsItsOverflow(box) ? RenderUtils.TryPushOverflowClip(g, fragment, container.SnapBoxDecorationsToCssPixels) : 0;
-
-            foreach (var lineBox in content.Order)
+            foreach (var line in content.Order)
             {
-                var rect = content.SpanOf(lineBox);
-
-                if (IsRectVisible(rect, clip))
-                {
-                    PaintDecoration(g, box, rect, hasLeftEdge: false, hasRightEdge: false,
-                        GetFirstLineStyleForRect(lineBox), ownDecorationArea: false, content, lineBox,
-                        EllipsisCutOf(g, lineBox));
-                }
+                var rect = content.SpanOf(line);
+                if (IsRectVisible(rect, clip)) drawn.Add(new DecorationLine(rect, line, HasLeftEdge: false, HasRightEdge: false, GetFirstLineStyleForRect(line), EllipsisCutOf(g, line)));
             }
 
-            for (var i = 0; i < clipsPushed; i++)
-                g.PopClip();
+            return new BoxDecorationLines(fragment, content, drawn, IsPropagated: true);
         }
+
+        private void DrawDecoration(Canvas g, BoxDecorationLines decoration, DecorationSide side)
+        {
+            if (decoration.Lines.Count == 0) return;
+
+            var box = decoration.Fragment.Box;
+
+            // The line is drawn, not text, so in a tagged document it is an artifact: the text it decorates is already content.
+            using (OpenDecorationArtifact(g, box))
+            {
+                // The decoration is drawn here, with the decorating box, not with the inline content it
+                // covers - and the clip a fragment carries is its clipping *ancestor's*, so this box's own
+                // `overflow` clip is not in force yet. Without it a line under text the box clips away (a
+                // `white-space: nowrap; overflow: hidden` link) ran on past the box along the unclipped text.
+                var clipsPushed = decoration.IsPropagated && DomUtils.ClipsItsOverflow(box)
+                    ? RenderUtils.TryPushOverflowClip(g, decoration.Fragment, container.SnapBoxDecorationsToCssPixels)
+                    : 0;
+
+                foreach (var line in decoration.Lines) DrawDecorationLine(g, decoration, line, side);
+
+                for (var i = 0; i < clipsPushed; i++)
+                    g.PopClip();
+            }
+        }
+
+        private static void DrawDecorationLine(Canvas g, BoxDecorationLines decoration, DecorationLine line, DecorationSide side) =>
+            PaintDecoration(g, decoration.Fragment.Box, line.Rect, line.HasLeftEdge, line.HasRightEdge, line.FirstLineStyle, ownDecorationArea: !decoration.IsPropagated,
+                decoration.Content, line.Line, line.Cut, side);
+
+        /// <summary>
+        /// Draws the underlines and overlines of the boxes around <paramref name="box"/> again where its background and borders have just covered them.
+        /// </summary>
+        /// <remarks>
+        /// A decoration is drawn with the box that declares it, before what is inside that box, but css-text-decor-4 §2.8 places it over the backgrounds of everything it decorates: the
+        /// underline of <c>&lt;u&gt;a &lt;mark&gt;b&lt;/mark&gt;&lt;/u&gt;</c> crosses the highlighted word. What a decoration does not reach - an atomic inline, a float, an
+        /// absolutely positioned box - keeps its background clear of it (§2.4).
+        /// </remarks>
+        private void DrawDecorationsOver(Canvas g, CssBox box, Rect rect)
+        {
+            if (!CoversWhatIsBelow(box)) return;
+
+            for (var inner = box; inner.ParentBox is { } outer && !inner.IsFloated && !inner.IsAbsolutelyPositioned && !DomUtils.IsAtomicInline(inner); inner = outer)
+            {
+                if (!_decorationsOfThePage.TryGetValue(outer, out var decoration)) continue;
+
+                foreach (var line in decoration.Lines)
+                {
+                    if (!line.Rect.IntersectsWith(rect)) continue;
+
+                    using (OpenDecorationArtifact(g, outer))
+                    {
+                        g.PushClip(rect);
+                        DrawDecorationLine(g, decoration, line, DecorationSide.BelowText);
+                        g.PopClip();
+                    }
+                }
+            }
+        }
+
+        private static bool CoversWhatIsBelow(CssBox box) =>
+            HasBackground(box) || box.ActualBorderLeftWidth > 0 || box.ActualBorderTopWidth > 0 || box.ActualBorderRightWidth > 0 || box.ActualBorderBottomWidth > 0;
 
         /// <summary>
         /// Whether <paramref name="box"/> declares a <c>text-decoration-line</c> other than <c>none</c>.
@@ -1082,7 +1205,7 @@ namespace PeachBrackets.Html.Paint
         /// </param>
         /// <param name="ownDecorationArea">
         /// whether <paramref name="rectangle"/> is the box's own decoration area, and so is measured from
-        /// its border edges. False for a span <see cref="PaintPropagatedDecoration"/> found in a
+        /// its border edges. False for a span <see cref="PropagatedLinesOf"/> found in a
         /// descendant, which is inline content geometry already inside the box's padding - compensating
         /// for padding the rectangle never included would only displace the line.
         /// </param>
@@ -1098,9 +1221,10 @@ namespace PeachBrackets.Html.Paint
         /// ends there: it covers the kept text, not the ellipsis or the room left after it (css-text-decor-3
         /// §2 decorates the box's inline content, and the truncated part is no longer any of it).
         /// </param>
+        /// <param name="side">which of the lines to draw: those below the text, those above it, or all</param>
         private static void PaintDecoration(Canvas g, CssBox box, Rect rectangle, bool hasLeftEdge, bool hasRightEdge,
             CssBox? firstLineStyle = null, bool ownDecorationArea = true,
-            DecorationContent? content = null, CssLineBox? lineBox = null, EllipsisCut? ellipsisCut = null)
+            DecorationContent? content = null, CssLineBox? lineBox = null, EllipsisCut? ellipsisCut = null, DecorationSide side = DecorationSide.All)
         {
             // The `text-decoration` shorthand is expanded into these longhands by the CSS-OM (Layer A) before
             // it ever reaches the box, so the painter reads the longhands directly. text-decoration-line may
@@ -1376,6 +1500,8 @@ namespace PeachBrackets.Html.Paint
             // every keyword uniformly.
             foreach (var line in textDecorationLine.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
+                if (side is not DecorationSide.All && (side is DecorationSide.AboveText) != (line is Keywords.LineThrough)) continue;
+
                 double cross = line switch
                 {
                     Keywords.Underline => ResolveUnderlineCross(),

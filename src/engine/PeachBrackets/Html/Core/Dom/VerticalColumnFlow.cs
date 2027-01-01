@@ -689,8 +689,13 @@ namespace PeachBrackets.Html.Dom
             if (run.Count == 0) return available;
             if (Pack(run, available, 0, start: start).Count > count) return available;
 
+            // What orphans and widows keep together has room in a strip.
             var low = 0.0;
+            foreach (var kid in run) Visit(kid, node => low = Math.Max(low, LinesKeptTogether(node)));
+
             var high = available;
+            if (low >= high) return available;
+            if (low > 0 && Pack(run, low, 0, start: start).Count <= count) return low;
 
             for (var i = 0; i < 28 && high - low > 0.05; i++)
             {
@@ -700,6 +705,18 @@ namespace PeachBrackets.Html.Dom
             }
 
             return high;
+        }
+
+        /// <summary>How much of the block axis the largest group of lines of <paramref name="node"/> takes that a break may not part (css-break-3 §3.3): 0 where it holds none.</summary>
+        private static double LinesKeptTogether(Node node)
+        {
+            var lines = node.Kids;
+            if (lines.Count == 0 || lines[0].Line is null) return 0;
+
+            var (orphans, widows) = (node.Orphans, node.Widows);
+            return orphans + widows > lines.Count
+                ? lines[^1].End - lines[0].Start
+                : Math.Max(lines[orphans - 1].End - lines[0].Start, lines[^1].End - lines[^widows].Start);
         }
 
         private static void Visit(Node node, Action<Node> action)

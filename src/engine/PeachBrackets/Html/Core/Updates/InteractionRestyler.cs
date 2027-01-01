@@ -278,6 +278,10 @@ namespace PeachBrackets.Html.Updates
                             CssUtils.SetPropertyValue(deltaParser, box, name, value);
                     }
                 }
+
+                // The correction that made this box took the element's edges and background off it, and takes off those of the new state too. Edges that came or went stay to be
+                // seen below: they are in lines beside the block, which only loading the document again makes.
+                if (box.HoldsTheBlocksOfAnInline && HasTheSameEdges(underOldState, underNewState)) box.AdoptComputedStyle(DomParser.StyleAroundBlocks(box.ComputedStyle));
             }
 
             var extents = new Dictionary<CssBox, ExtentChange>();
@@ -520,6 +524,14 @@ namespace PeachBrackets.Html.Updates
             box.AdoptComputedStyle(own);
             return left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value)
                 && (leftCustom?.Count ?? 0) == (rightCustom?.Count ?? 0) && (leftCustom is null || leftCustom.All(pair => rightCustom!.TryGetValue(pair.Key, out var value) && value == pair.Value));
+        }
+
+        private static bool HasTheSameEdges(ComputedStyle before, ComputedStyle after)
+        {
+            var (old, now) = (before.Border, after.Border);
+            return EqualityComparer<BoxModelArea>.Default.Equals(before.BoxModel, after.BoxModel)
+                && old.BorderTopWidth == now.BorderTopWidth && old.BorderRightWidth == now.BorderRightWidth && old.BorderBottomWidth == now.BorderBottomWidth && old.BorderLeftWidth == now.BorderLeftWidth
+                && old.BorderTopStyle == now.BorderTopStyle && old.BorderRightStyle == now.BorderRightStyle && old.BorderBottomStyle == now.BorderBottomStyle && old.BorderLeftStyle == now.BorderLeftStyle;
         }
 
         // The style a box has after a change of state: the style the new state cascades to in every area that differs from what the old state cascades to,
