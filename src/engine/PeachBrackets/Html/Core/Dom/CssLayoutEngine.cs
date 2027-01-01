@@ -5209,6 +5209,10 @@ namespace PeachBrackets.Html.Dom
             // the next page added the strip it left at the foot, so the pinned bottom (and the overflow clip taken from
             // it) ended above its last lines. Each ancestor's height pass reached this box again and wrote the pinned
             // value back over the content's.
+            //
+            // On a page itself the row's own engine gives the item the height of its broken content (GrowCutLine,
+            // GrowCutItem, GrowCutRow) and moves what is below by as much. Grown here already, the item left those
+            // nothing to do, and the next row was printed over it.
             var neverShrinksBelowContent = box.IsTableCell
                 || box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
                 || HasAutomaticMinimumHeight(box)
@@ -5216,6 +5220,7 @@ namespace PeachBrackets.Html.Dom
                     && !(PreferredRatioOf(box) is not null && boxHeight is not null)
                     && !(box.HeightBeforeItemPin is { } authoredHeight && CssValueParser.IsValidLength(authoredHeight))
                     && !box.ShrunkByFlexBelowContent
+                    && box.HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: false, NestedInAColumn: false }
                     && Fragmentation.MonolithicContent.IsScrollContainer(box)
                     && !Fragmentation.MonolithicContent.IsMonolithic(box));
 

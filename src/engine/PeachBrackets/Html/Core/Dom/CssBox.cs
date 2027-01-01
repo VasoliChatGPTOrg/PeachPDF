@@ -3182,6 +3182,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private bool _isForcedBreak { get => _rare is null ? default(bool) : _rare._isForcedBreak; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare._isForcedBreak = value; } }
 
+        /// <summary>Whether the document forces a page break before this box, by a value of its own, of the box before it or of what it begins with.</summary>
+        internal bool BeginsBehindAForcedPageBreak => _isForcedBreak || BreakPropagation.ForcedBreakBeforeAt(this, FragmentationContext.Page) is not null;
+
         /// <summary>
         /// Set externally by <see cref="HtmlContainerInt.ResolveFootnotesForThisAttempt"/> when
         /// css-gcpm-3's <c>footnote-policy: block</c> requires a page break before this box (the
@@ -3716,6 +3719,22 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>The child the columns or the spanning box being filled begin with, when it follows a segment of this multi-column box on the same page.</summary>
         internal CssBox? ColumnSegmentHead;
+
+        /// <summary>Whether this child of a multi-column box is laid out in its columns, or across them, in the flow.</summary>
+        internal bool IsInTheFlowOfColumns =>
+            DerivedStyle.ActualDisplay != Keywords.None && !IsExcludedFromFlow && (HtmlTag != null || !IsSpaceOrEmpty);
+
+        /// <summary>Whether one of the children from <paramref name="start"/> up to <paramref name="end"/> takes room in the columns of this box, floats among them.</summary>
+        private bool HasColumnContentBetween(int start, int end)
+        {
+            for (var index = start; index < end; index++)
+            {
+                var child = Boxes[index];
+                if (child.IsInTheFlowOfColumns || child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None) return true;
+            }
+
+            return false;
+        }
 
         /// <summary>The layout generation a parent stated <see cref="_resumeTopOverride"/> in for a box not yet reached in it, so that the reset on the box's first pass of the generation keeps it.</summary>
         private int _resumeTopOverrideStatedIn = -1;
@@ -5953,7 +5972,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Where the content <paramref name="box"/> begins with, and may not be left without, ends: its first <c>orphans</c> lines (or, with <paramref name="withItsWidows"/>, all of them where too few would follow for <c>widows</c>), what is kept whole, and what a
         /// <c>break-after: avoid</c> keeps with either. A table begins with its first row, which its caption and its header stay with. Null where that is not known before
-        /// the content is laid out for real (a container with items of its own).
+        /// the content is laid out for real (a container with columns of its own).
         /// </summary>
         internal static double? BottomOfTheFirstContent(CssBox box, bool withItsWidows = true)
         {
@@ -5961,6 +5980,7 @@ namespace PeachBrackets.Html.Dom
                 return box.ActualBottom;
 
             if (box.DerivedStyle.ActualDisplay is Keywords.Table && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstRow(box);
+            if (box.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstItems(box, withItsWidows);
 
             if (box.WritingMode.Value.IsVertical() || box.EstablishesMultiColumnContext
                 || box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot or Keywords.TableCell or Keywords.Inline or Keywords.InlineBlock)) return null;
@@ -5998,6 +6018,26 @@ namespace PeachBrackets.Html.Dom
                 kept = BottomOfTheFirstContent(child, withItsWidows) ?? kept;
 
                 if (!BreakValues.AvoidsBreak(child.BreakAfter.Value, FragmentationContext.Page)) return kept;
+            }
+
+            return kept;
+        }
+
+        /// <summary>Where the first content of the topmost items of <paramref name="container"/> ends, a flexbox or a grid.</summary>
+        private static double? BottomOfTheFirstItems(CssBox container, bool withItsWidows)
+        {
+            var items = container.Boxes.FindAll(static item => item.DerivedStyle.ActualDisplay != Keywords.None && !item.IsOutOfFlow && !item.IsRunningPositioned);
+            if (items.Count == 0) return null;
+
+            var top = items.Min(static item => item.Location.Y);
+            double? kept = null;
+
+            foreach (var item in items)
+            {
+                if (item.Location.Y - top > HtmlContainerInt.PageBoundaryEpsilon) continue;
+
+                var bottom = BottomOfTheFirstContent(item, withItsWidows);
+                if (bottom > (kept ?? double.MinValue)) kept = bottom;
             }
 
             return kept;
@@ -6221,7 +6261,7 @@ namespace PeachBrackets.Html.Dom
             {
                 await LayoutTheFloatsOfTheColumnBefore(g, floatsOfTheColumnBefore);
 
-                if (resumeAt.OwesOnlyDeferredFloats) return StopsForTheFloatsAlone();
+                if (resumeAt.OwesOnlyDeferredFloats) return StopsForTheFloatsAlone() || StopsBeforeTheSpanBehind(start);
             }
 
             // An outside ::marker is not one of this box's block children: it is positioned beside the item's
@@ -6397,8 +6437,12 @@ namespace PeachBrackets.Html.Dom
                         && HtmlContainer is { IsFragmenting: true }
                         && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } spanContext
                         && ReferenceEquals(this, spanContext.ContextRoot)
-                        && childBox.ColumnSpan.Value == ColumnSpanMode.All)
+                        && childBox.ColumnSpan.Value == ColumnSpanMode.All
+                        && HasColumnContentBetween(start, i))
                     {
+                        // The floats the run left to the next column are before the span, too.
+                        if (StopsForTheFloatsAlone()) return true;
+
                         PendingBreakToken = new BlockBreakToken(
                             this, spanContext.SlotIndex, i, null, IsBreakBefore: true, null,
                             IsColumnSpanHandoff: true);
@@ -6463,11 +6507,13 @@ namespace PeachBrackets.Html.Dom
                     // continues - overwriting that here instead of falling through to the ordinary
                     // propagation arm below would silently drop everything from that point on, since
                     // nothing else carries the discarded record forward.
-                    if (i == start
-                        && i + 1 < Boxes.Count
-                        && EstablishesMultiColumnContext
+                    //
+                    // Boxes the columns know nothing of - not displayed, or out of the flow - do not count before the span nor behind it.
+                    if (EstablishesMultiColumnContext
                         && childBox.ColumnSpan.Value == ColumnSpanMode.All
                         && childBox.PendingBreakToken is null
+                        && !HasColumnContentBetween(start, i)
+                        && HasColumnContentBetween(i + 1, Boxes.Count)
                         && HtmlContainer is { IsFragmenting: true }
                         && HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } afterSpanContext
                         && ReferenceEquals(this, afterSpanContext.ContextRoot))

@@ -201,11 +201,7 @@ namespace PeachBrackets.Html.Dom
             var children = new List<CssBox>(columnsBox.Boxes.Count);
             foreach (var b in columnsBox.Boxes)
             {
-                if (b.DerivedStyle.ActualDisplay != Keywords.None && !b.IsExcludedFromFlow
-                    && (b.HtmlTag != null || !b.IsSpaceOrEmpty))
-                {
-                    children.Add(b);
-                }
+                if (b.IsInTheFlowOfColumns) children.Add(b);
             }
 
             // column-gap is shared with flex/grid (same CSS property, see CssBox.FlexColumnGap); its
@@ -257,6 +253,7 @@ namespace PeachBrackets.Html.Dom
             // this container's resolved (columnCount, columnWidth); a span is modeled as one column that
             // happens to be the whole container width, which gets its pagination/break-token/resume
             // handling for free rather than needing a second, separately-tested code path.
+            AddFloatsThatStandAlone(columnsBox, children);
             var segments = BuildSegments(children);
 
             var columnLeft = columnsBox.ClientLeft + floatInset;
@@ -327,11 +324,20 @@ namespace PeachBrackets.Html.Dom
                     return;
                 }
 
+                // Floats owed by themselves are of the run that left them, not of the spanning box behind it.
+                if (resume is BlockBreakToken { OwesOnlyDeferredFloats: true } owed && resumeIndex > 0 && resumeIndex < children.Count
+                    && children[resumeIndex].ColumnSpan.Value == ColumnSpanMode.All && !ReferenceEquals(children[resumeIndex], owed.Box.Boxes[owed.ResumeChildIndex])) resumeIndex--;
+
                 var foundAt = resumeIndex >= children.Count ? segments.Count - 1 : segments.FindIndex(s => s.Children.Contains(children[resumeIndex]));
                 if (foundAt >= 0) segmentStartIndex = foundAt;
 
                 // What begins on this page begins where the columns do: the page before did not know what is above them here, such as the header of a table.
-                if (resume is BlockBreakToken { IsBreakBefore: true } begun) resume = begun with { ResumeTopOverride = boxTop };
+                // Behind a page break the document forces it keeps its margin (css-break-3 section 5.2).
+                if (resume is BlockBreakToken { IsBreakBefore: true } begun)
+                {
+                    var margin = begun.EscapesNestedFragmentainer && ReferenceEquals(begun.Box, columnsBox) ? columnsBox.CollapsedMarginBefore(begun.Box.Boxes[begun.ResumeChildIndex], null) : 0;
+                    resume = begun with { ResumeTopOverride = boxTop + margin };
+                }
             }
 
             var ruleSegments = new List<(double X, double Top, double Bottom)>();
@@ -633,6 +639,67 @@ namespace PeachBrackets.Html.Dom
         private readonly record struct ColumnSegment(List<CssBox> Children, bool IsSpanning);
 
         /// <summary>
+        /// Adds to <paramref name="children"/> the floats with no other content beside them before, between or behind the boxes that span the columns: they are
+        /// a row of columns of their own there. Floats beside other content come with it.
+        /// </summary>
+        private static void AddFloatsThatStandAlone(CssBox columnsBox, List<CssBox> children)
+        {
+            if (!children.Exists(static child => child.ColumnSpan.Value == ColumnSpanMode.All) || !columnsBox.Boxes.Exists(static box => box.IsFloated)) return;
+
+            var beginsAt = 0;
+            var at = 0;
+            var floats = new List<CssBox>();
+
+            foreach (var box in columnsBox.Boxes)
+            {
+                if (at < children.Count && ReferenceEquals(box, children[at]))
+                {
+                    at++;
+                    if (box.ColumnSpan.Value != ColumnSpanMode.All) continue;
+
+                    if (beginsAt == at - 1)
+                    {
+                        children.InsertRange(beginsAt, floats);
+                        at += floats.Count;
+                    }
+
+                    floats.Clear();
+                    beginsAt = at;
+                }
+                else if (box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None)
+                {
+                    floats.Add(box);
+                }
+            }
+
+            if (beginsAt == at) children.AddRange(floats);
+        }
+
+        /// <summary>The floats among the children of <paramref name="columnsBox"/> that no spanning box parts from <paramref name="child"/>.</summary>
+        private static List<CssBox> FloatsOfTheRunOf(CssBox columnsBox, CssBox child)
+        {
+            var floats = new List<CssBox>();
+            var reachedTheRun = false;
+
+            foreach (var box in columnsBox.Boxes)
+            {
+                if (ReferenceEquals(box, child)) reachedTheRun = true;
+
+                if (box.IsInTheFlowOfColumns && box.ColumnSpan.Value == ColumnSpanMode.All)
+                {
+                    if (reachedTheRun) break;
+                    floats.Clear();
+                }
+                else if (box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None)
+                {
+                    floats.Add(box);
+                }
+            }
+
+            return floats;
+        }
+
+        /// <summary>
         /// Partitions <paramref name="children"/>, in document order, into alternating column runs and
         /// <c>column-span: all</c> singletons — css-multicol-1 §3's "the column-span property... breaks
         /// the column flow into segments". A leading or trailing span, or two spans with no run between
@@ -742,8 +809,8 @@ namespace PeachBrackets.Html.Dom
             double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer,
             double originalRight, int recordedBefore, bool heightCapped, CssBox? spanAfterTheRun)
         {
-            // The box the run ends before is reached by the fill of the run, too, and a page break forced before it is settled there. So are the container's own floats.
-            List<CssBox> reached = [.. children, .. columnsBox.Boxes.Where(static box => box.IsFloated && box.DerivedStyle.ActualDisplay != Keywords.None)];
+            // The box the run ends before is reached by the fill of the run, too, and a page break forced before it is settled there. So are the floats in the run.
+            List<CssBox> reached = [.. children, .. FloatsOfTheRunOf(columnsBox, children[0])];
             if (spanAfterTheRun is not null) reached.Add(spanAfterTheRun);
 
             // A float or inline-block container lays its content out apart from the page (CssLayoutEngine.LayoutContentUnbroken,
@@ -822,14 +889,7 @@ namespace PeachBrackets.Html.Dom
             // the text of an anonymous block is not one: it sits wherever the pass that last laid it out put it, which
             // after a measurement pass is far down a single column of all the text, and the text divides.
             var evenShare = resume is null ? EvenShareOf(children, boxTop, columnCount) : 0;
-            var floats = new List<CssBox>();
-            foreach (var b in columnsBox.Boxes)
-            {
-                if (b.IsFloated && b.DerivedStyle.ActualDisplay != Keywords.None)
-                {
-                    floats.Add(b);
-                }
-            }
+            var floats = FloatsOfTheRunOf(columnsBox, children[0]);
 
             var lineHeight = Math.Max(1, columnsBox.ActualLineHeight);
 
@@ -1035,6 +1095,9 @@ namespace PeachBrackets.Html.Dom
             // Balanced columns are as high as an even share of the content, the margins at both its ends included: what is in them can be lower.
             if (balances && resume is null && (carry is null || IsColumnSpanBoundary(carry))) contentBottom = Math.Max(contentBottom, boxTop + Math.Min(pageBudget, evenShare));
 
+            // A spanning box keeps clear of the floats in the columns above it; those at the end of the container are in its own height.
+            if (IsColumnSpanBoundary(carry)) contentBottom = Math.Max(contentBottom, FurthestFloatIn(ChildrenAndTheFloatsBeside(columnsBox, children)));
+
             // A container of a height of its own ends with that height, one that goes on on the next page with the page.
             var endsWithItsBand = carry is not null && !IsColumnSpanBoundary(carry) || target >= pageBudget && CssValueParser.IsValidLength(columnsBox.Height);
             htmlContainer.EndContinuingBoxesAtTheFoot(columnsBox, startSlot, recordedBefore, endsWithItsBand ? null : contentBottom);
@@ -1103,7 +1166,7 @@ namespace PeachBrackets.Html.Dom
             if (top <= htmlContainer.PageTopOf(startSlot) + HtmlContainerInt.PageBoundaryEpsilon) return null;
 
             // A page break forced before the text takes the container there without this.
-            if (LineRelocation.ForcedBreakBefore(children[0]) is not null) return null;
+            if (children[0].BeginsBehindAForcedPageBreak) return null;
 
             var floated = children.Find(static child => child.IsFloated);
             return CssBox.BottomOfTheFirstContent(children, floated) is { } bottom

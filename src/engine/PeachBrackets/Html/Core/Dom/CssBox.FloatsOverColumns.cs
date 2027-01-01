@@ -102,9 +102,25 @@ namespace PeachBrackets.Html.Dom
 
             if (floated.PendingBreakToken is not { } stopped)
             {
-                // A float with nothing above it, or one taller than any column, has nowhere better to be and stays.
-                if (!HasRoomAboveInThisFragmentainer(floated) || floated.ActualBottom + floated.ActualMarginBottom <= column.BandBottom
-                    || floated.ActualBottom - floated.Location.Y + floated.ActualMarginTop + floated.ActualMarginBottom > column.BandBottom - column.BandTop) return false;
+                if (floated.ActualBottom + floated.ActualMarginBottom <= column.BandBottom) return false;
+
+                // A float with nothing above it, or one taller than any column, has nowhere better to be and stays, unless the page cut the columns short and the next has room.
+                var height = floated.ActualBottom - floated.Location.Y + floated.ActualMarginTop + floated.ActualMarginBottom;
+                if (height > column.BandHeight)
+                {
+                    // It reaches below the columns, as far as the page does.
+                    var page = column.Container;
+                    if (column.NestedInAColumn || !page.HasRealPageGrid
+                        || floated.ActualBottom <= page.PageBottomOf(column.SlotIndex) - page.TotalBandEndReservationFor(column.SlotIndex) + HtmlContainerInt.PageBoundaryEpsilon) return false;
+
+                    // Balanced columns are made as high as it is, where the page has that room.
+                    column.HeightForItsFirstLines = System.Math.Max(column.HeightForItsFirstLines, height);
+                    if (!(height <= column.FreshPageBandHeight)) return false;
+                }
+                else if (!HasRoomAboveInThisFragmentainer(floated))
+                {
+                    return false;
+                }
 
                 LeaveToTheNextColumn(floated, from: null);
                 return true;
@@ -135,6 +151,21 @@ namespace PeachBrackets.Html.Dom
 
             PendingBreakToken = new BlockBreakToken(
                 this, column.SlotIndex, Boxes.IndexOf(last), null, IsBreakBefore: true, null, OwesOnlyDeferredFloats: true);
+            return true;
+        }
+
+        /// <summary>
+        /// Ends the columns before the box that spans them next behind the child at <paramref name="index"/>, where the floats the run before it left to this column were the last of
+        /// it. Returns whether there is such a box.
+        /// </summary>
+        private bool StopsBeforeTheSpanBehind(int index)
+        {
+            if (!EstablishesMultiColumnContext || HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: true } column || !ReferenceEquals(column.ContextRoot, this)) return false;
+
+            var span = Boxes.FindIndex(index + 1, static box => box.IsInTheFlowOfColumns && box.ColumnSpan.Value == ColumnSpanMode.All);
+            if (span < 0) return false;
+
+            PendingBreakToken = new BlockBreakToken(this, column.SlotIndex, span, null, IsBreakBefore: true, null, IsColumnSpanHandoff: true);
             return true;
         }
 
