@@ -128,7 +128,7 @@ namespace PeachBrackets.Html.Dom
 
                 cell.ActualBottom = bottom;
 
-                var share = cell.VerticalAlign.Value.Keyword switch { VerticalAlignment.Middle => gained / 2, VerticalAlignment.Bottom => gained, _ => 0 };
+                var share = cell.CellAlignment switch { VerticalAlignment.Middle => gained / 2, VerticalAlignment.Bottom => gained, _ => 0 };
                 if (share != 0) CssLayoutEngine.OffsetCellContent(cell, share, isVertical: false);
             }
         }

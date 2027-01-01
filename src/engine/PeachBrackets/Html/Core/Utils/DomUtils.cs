@@ -1489,6 +1489,7 @@ namespace PeachBrackets.Html.Utils
             if (box.Overflow.Value is not Overflow.Visible && !OverflowPropagatesToViewport(box)) return true;
             if (box.DerivedStyle.IsFlowRoot) return true;
             if (AppliesLayoutOrPaintContainment(box)) return true;
+            if (box.AlignContent.Value != AlignContent.Normal) return true;
 
             // The HTML rendering section gives a fieldset a formatting context of its own, and a button is one whatever its display
             // (a `display: block` button is not caught by the inline-block arm below).

@@ -44,10 +44,28 @@ namespace PeachBrackets.Html.Parse
         private static void BoxAdjust(CssBox box, List<CssBox>? displayContentsShells)
         {
             LegacyBox.Resolve(box);
+            SettleButtonDisplay(box);
             BlockifyPositionedBox(box);
             NormalizeFlexOrGridItem(box);
             NormalizeFixedInContainment(box);
             ResolveDisplayContents(box, displayContentsShells);
+        }
+
+        /// <summary>A <c>button</c> that is no flex or grid container and has a box is an <c>inline-block</c> in a line and a <c>flow-root</c> elsewhere (HTML Standard section 15.5.3).</summary>
+        private static void SettleButtonDisplay(CssBox box)
+        {
+            if (!box.IsButton) return;
+
+            switch (box.Display.Value)
+            {
+                case DisplayMode.Inline or DisplayMode.InlineTable:
+                    box.Display = CssProperty<DisplayMode>.FromValue(Keywords.InlineBlock, DisplayMode.InlineBlock);
+                    break;
+                case DisplayMode.Table or DisplayMode.TableCell or DisplayMode.TableRow or DisplayMode.TableRowGroup or DisplayMode.TableHeaderGroup or DisplayMode.TableFooterGroup
+                    or DisplayMode.TableCaption or DisplayMode.TableColumn or DisplayMode.TableColumnGroup or DisplayMode.ListItem:
+                    box.Display = CssProperty<DisplayMode>.FromValue(Keywords.Block, DisplayMode.Block);
+                    break;
+            }
         }
 
         /// <summary>

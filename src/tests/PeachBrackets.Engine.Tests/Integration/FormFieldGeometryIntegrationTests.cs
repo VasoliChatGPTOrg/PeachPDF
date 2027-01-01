@@ -34,7 +34,7 @@ namespace PeachBrackets.Engine.Tests.Integration
     public class FormFieldGeometryIntegrationTests
     {
         // UA default: 13px intrinsic content box (= 9.75pt at 1px = 0.75pt), zero padding, and a
-        // 0.75pt border on each side.
+        // 0.75pt border on each side. box-sizing applies to a stated size only, not to this one.
         const double UaCheckboxBorderBox = 13 * 0.75 + 0.75 * 2;
 
         [Theory]
@@ -51,14 +51,19 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Theory]
         [InlineData("checkbox")]
         [InlineData("radio")]
-        public async Task ExplicitlySizedCheckboxOrRadio_StaysSquare_AndAddsItsBordersToTheContentBox(string type)
+        public async Task ExplicitlySizedCheckboxOrRadio_StaysSquare_AndHoldsItsBorders(string type)
         {
-            // box-sizing is content-box, so the 40pt is the content box and each 0.75pt border is
-            // outside it. Both axes must pick up exactly one border on each side - no more, no less.
+            // The user agent style sheet of HTML section 15.3.10 gives both `box-sizing: border-box`, so the 40pt are the border box and each 0.75pt
+            // border is in it. This test said content-box until that rule was there. Both axes must count exactly one border on each side - no more, no less.
             var rect = await FieldRect($"<input id='f' type='{type}' name='f' style='width:40pt;height:40pt' />");
 
-            Assert.Equal(41.5, rect.Width, 0.01);
-            Assert.Equal(41.5, rect.Height, 0.01);
+            Assert.Equal(40, rect.Width, 0.01);
+            Assert.Equal(40, rect.Height, 0.01);
+
+            var contentBox = await FieldRect($"<input id='f' type='{type}' name='f' style='width:40pt;height:40pt;box-sizing:content-box' />");
+
+            Assert.Equal(41.5, contentBox.Width, 0.01);
+            Assert.Equal(41.5, contentBox.Height, 0.01);
         }
 
         [Fact]

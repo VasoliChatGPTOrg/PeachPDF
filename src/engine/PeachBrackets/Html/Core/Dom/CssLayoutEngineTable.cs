@@ -7589,7 +7589,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (cell is CssSpacingBox) continue;
                     if (GetRowSpan(cell) != 1) continue;
-                    if (cell.VerticalAlign.Value.Keyword != VerticalAlignment.Baseline) continue;
+                    if (cell.CellAlignment != VerticalAlignment.Baseline) continue;
                     if (cursor.FinishedOnAnEarlierPass(cell)) continue;
                     if (stoppedCells.Contains(cell) || cursor.ResumedFromAnEarlierPass(cell)) continue;
 
@@ -7736,7 +7736,7 @@ namespace PeachBrackets.Html.Dom
                     if (_isVertical) cell.ActualRight = rowMaxBottom;
                     else cell.ActualBottom = bottomHere;
 
-                    if (!rowGoesOn || cell.VerticalAlign.Value.Keyword is VerticalAlignment.Baseline)
+                    if (!rowGoesOn || cell.CellAlignment is VerticalAlignment.Baseline)
                         CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, rowBaselineAscent, IsMovedWithItsGroup(row));
                 }
             }
@@ -8047,7 +8047,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             // The rows it spans are on more pages than one: its content stays at its top (see RowAtTheFoot).
-            var staysAtTheTop = rowGoesOn && cell.VerticalAlign.Value.Keyword is not VerticalAlignment.Baseline;
+            var staysAtTheTop = rowGoesOn && cell.CellAlignment is not VerticalAlignment.Baseline;
             var applied = staysAtTheTop || _spansCutByAColumn.Contains(cell) ? 0d : CssLayoutEngine.ApplyCellVerticalAlignment(g, cell, _isVertical, staysWhole: cell.ParentBox is { } row && IsMovedWithItsGroup(row));
 
             cursor.RecordForeignWrite(cell, previousBottom, applied);
@@ -8314,7 +8314,7 @@ namespace PeachBrackets.Html.Dom
             // uses via AbsolutePaddingBoxWidth. This method bypasses GetBoxWidth entirely (a table's
             // width has its own column-width-driven resolution), so it needs that basis directly.
             var containingBlockInlineSize = _isVertical
-                ? CssLayoutEngine.ResolveDefiniteHeightValue(_tableBox.ContainingBlock) ?? _tableBox.ContainingBlock.Size.Height
+                ? CssLayoutEngine.ContentHeightOf(_tableBox.ContainingBlock)
                 : _tableBox.Position.Value is PositionMode.Absolute
                     ? CssBox.AbsoluteContainingBlockWidth(DomUtils.GetNearestPositionedAncestor(_tableBox))
                     : CssLayoutEngine.PageAwareWidthBasis(_tableBox.ContainingBlock, _tableBox.ClientTop);

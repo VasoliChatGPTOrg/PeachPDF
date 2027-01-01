@@ -43,6 +43,7 @@ namespace PeachBrackets.Html
             dir, menu, pre,
             listing, xmp,
             details, summary, legend,
+            plaintext, dialog,
             hr               { display: block }
             /* HTML Standard 15.5.4: the first summary child of a details is a list item with a disclosure marker. */
             details > summary:first-of-type
@@ -62,6 +63,11 @@ namespace PeachBrackets.Html
             /* The spec also gives [hidden=until-found i]:not(embed) content-visibility: hidden, which
                PeachPDF has no property for: until-found content stays visible, which is what a static
                page wants. */
+            /* Nothing opens a dialog or a popover on a page, so one without `open` is not there (HTML Standard 15.3.3). */
+            dialog:not([open]), [popover]:not(dialog[open])
+                            { display: none }
+            dialog          { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em;
+                              background-color: white; color: black }
             embed           { display: inline-block }
             embed[hidden]   { display: inline; height: 0; width: 0 }
             input[type=hidden i]
@@ -106,7 +112,8 @@ namespace PeachBrackets.Html
             var, address    { font-style: italic }
             pre, tt, code,
             kbd, samp,
-            listing, xmp    { font-family: monospace }
+            listing, xmp,
+            plaintext       { font-family: monospace }
             math            { font-family: math; math-style: compact; direction: ltr; text-indent: 0; letter-spacing: normal; line-height: normal; word-spacing: normal; font-style: normal; font-weight: normal }
             math[display="block" i] { math-style: normal; display: block; text-align: center }
             math[display="inline" i] { math-style: compact }
@@ -124,9 +131,14 @@ namespace PeachBrackets.Html
             math, math *    { writing-mode: horizontal-tb !important }
             math *          { float: none }
             pre, listing,
-            xmp             { white-space: pre }
+            xmp, plaintext  { white-space: pre }
+            pre[wrap]       { white-space: pre-wrap }
+            /* HTML Standard 15.3.10: the text of a control does not take the spacing, the case and the indent of the text around it. */
             button, textarea,
-            input, select   { display: inline-block; line-height: normal }
+            input, select   { display: inline-block; line-height: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none }
+            textarea, input,
+            select          { text-align: start }
+            button          { border: 0.75pt solid black }
             big             { font-size: 1.2em }
             small, sub, sup { font-size: .83em }
             rt              { font-size: 50%; line-height: 1; text-align: center; text-indent: 0; white-space: nowrap; text-emphasis: none }
@@ -136,7 +148,7 @@ namespace PeachBrackets.Html
                so a document written against today's (padding-ignored) behavior keeps it. A `display:
                table` element with no author box-sizing stays content-box, the CSS Sizing 3 default -
                this rule matches only the element, never the computed display value. */
-            table           { border-spacing: 2px; box-sizing: border-box; }
+            table           { border-spacing: 2px; border-collapse: separate; box-sizing: border-box; text-indent: 0; }
             thead, tbody,
             tfoot, tr       { vertical-align: middle }
             td, th          { vertical-align: inherit }
@@ -242,6 +254,8 @@ namespace PeachBrackets.Html
             :focus          { outline: thin dotted invert }
             
             /* Begin bidirectionality settings (do not change) */
+            bdo             { unicode-bidi: isolate-override }
+            bdi, output     { unicode-bidi: isolate }
             BDO[DIR="ltr"]  { direction: ltr; unicode-bidi: isolate-override }
             BDO[DIR="rtl"]  { direction: rtl; unicode-bidi: isolate-override }
 
@@ -282,9 +296,9 @@ namespace PeachBrackets.Html
             table           { border-color: gray; }
             thead, tbody,
             tfoot, tr       { border-color: inherit; }
-            pre, listing,
-            xmp             { font-size: 10pt; margin: 1em 0 }
 
+            pre, listing,
+            xmp, plaintext  { font-size: 10pt; margin: 1em 0 }
             /* Default -peachpdf-pdf-tag-type mapping (used only when tagged PDF output is
                enabled; harmless no-op otherwise). Author stylesheets may override any of
                these, or set -peachpdf-pdf-tag-type: none to suppress tagging entirely. */
@@ -366,13 +380,21 @@ namespace PeachBrackets.Html
             textarea        { border: 0.75pt solid black; background-color: white; padding: 1pt 2pt; font-family: monospace; }
             input::placeholder,
             textarea::placeholder { color: #7f7f7f; }
+            input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i], [type=color i], [type=search i]), select,
+            button          { box-sizing: border-box }
+            button, input:is([type=submit i], [type=reset i], [type=button i])
+                            { background-color: #efefef; padding: 1px 6px; text-align: center }
+            input:is([type=range i], [type=file i], [type=image i])
+                            { border: none; background: none; padding: 0 }
+            input[type=range i] { margin: 2px }
             input[type=checkbox],
             input[type=radio] { padding: 0; margin: 3px 3px 3px 4px; }
 
             /* A progress bar and a meter are drawn by the renderer (MeterFragmentPainter) at the size the HTML standard's rendering section gives
-               them: ten ems wide and one tall, sitting a little below the baseline. Their content is fallback text for a UA that cannot draw them,
+               them: ten ems wide, or five for a meter, and one tall, sitting a little below the baseline. Their content is fallback text for a UA that cannot draw them,
                so it is not painted. */
             progress, meter { display: inline-block; width: 10em; height: 1em; vertical-align: -0.2em; box-sizing: border-box; }
+            meter           { width: 5em; }
 
             /* A details element that is not open shows only its first summary. The rest of it is hidden by the content box DomParser puts around it
                (WrapDetailsContents), not by a rule here: the HTML Standard hides it with content-visibility: hidden, which an author's display cannot undo, and a

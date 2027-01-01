@@ -11,8 +11,7 @@ namespace PeachBrackets.Html.Dom
     /// ordinary inline-block flow every <see cref="CssBox"/> gets from the UA stylesheet's
     /// <c>input, select { display: inline-block }</c> rule, but - like <see cref="CssBoxImage"/> -
     /// it owns a phantom <c>Words</c> entry so <see cref="CssLayoutEngine.MeasureIntrinsicSize"/>
-    /// gives it a sane default size (a real browser's own UA default for an unstyled text input/select,
-    /// or a small square for a checkbox/radio) when the author sets no explicit CSS width/height -
+    /// gives it a sane default size (<see cref="NaturalSize"/>) when the author sets no explicit CSS width/height -
     /// without this, an empty, content-less inline-block box resolves to zero size regardless of any
     /// explicit width/height, since (unlike a block-level box) inline-block sizing for a box with no
     /// words is otherwise never driven through the width/height-resolving codepath at all.
@@ -46,53 +45,61 @@ namespace PeachBrackets.Html.Dom
         /// <summary>Whether this is a <c>&lt;textarea&gt;</c>, a multi-line text control whose text is its value rather than flowed content.</summary>
         internal bool IsTextArea => HtmlTag?.Name.Equals("textarea", System.StringComparison.OrdinalIgnoreCase) == true;
 
-        // The size HTML gives a text area with no CSS size: cols (20) characters wide and rows (2) lines tall, in CSS pixels.
-        private (double Width, double Height) TextAreaSize(Canvas g)
+        /// <summary>The state of the <c>type</c> attribute of an <c>input</c>, "text" where it names none.</summary>
+        internal string InputType => GetAttribute("type", "text").Trim().ToLowerInvariant() is { Length: > 0 } type ? type : "text";
+
+        /// <summary>Whether this is a <c>select</c> that shows its options as a list and not only the chosen one (HTML Standard section 15.5.16).</summary>
+        internal bool IsListBox => IsSelect && (HtmlTag!.HasAttribute("multiple") || PositiveInt("size", 1) > 1);
+
+        private bool IsSelect => HtmlTag?.Name.Equals("select", System.StringComparison.OrdinalIgnoreCase) == true;
+
+        /// <summary>What a button input says.</summary>
+        internal string ButtonLabel => GetAttribute("value", string.Empty) is { Length: > 0 } label ? label
+            : InputType switch { "submit" => "Submit", "reset" => "Reset", _ => string.Empty };
+
+        /// <summary>
+        /// The content size of a control without a CSS size, in CSS pixels: as many characters or lines of its font as its attributes ask for (HTML Standard sections 15.5.6, 15.5.16 and
+        /// 15.5.17), or the text it shows.
+        /// </summary>
+        private (double Width, double Height) NaturalSize(Canvas g)
         {
             var unit = (HtmlContainer?.RenderContext?.LayoutUnitsPerPoint ?? 1.0) * 0.75;
-            var cols = PositiveInt("cols", 20);
-            var rows = PositiveInt("rows", 2);
-            var font = ActualFont;
-            var characterWidth = g.MeasureString("0", font).Width / unit;
-            return (cols * characterWidth, rows * font.Height / unit);
+            var line = ActualFont.Height / unit;
+
+            if (IsTextArea) return (PositiveInt("cols", 20) * WidthOf("0"), PositiveInt("rows", 2) * line);
+
+            if (IsSelect)
+            {
+                var widest = 0d;
+                foreach (var option in FormFieldMapper.Classify(this).Options ?? []) widest = System.Math.Max(widest, WidthOf(option.Label));
+
+                return IsListBox ? (widest, PositiveInt("size", 4) * line) : (widest + line, line);
+            }
+
+            return InputType switch
+            {
+                "checkbox" or "radio" => (13, 13),
+                "submit" or "reset" or "button" => (WidthOf(ButtonLabel), line),
+                "file" => (WidthOf(Paint.Content.ScreenFormControlPainter.FileButtonLabel + Paint.Content.ScreenFormControlPainter.FileLabel(string.Empty)) + 16, line),
+                "range" => (129, 16),
+                "color" => (44, 23),
+                "image" => (20, 20),
+                "date" or "time" or "datetime-local" or "month" or "week" => (WidthOf(Paint.Content.ScreenFormControlPainter.DateTimeHint(InputType)), line),
+                _ => (PositiveInt("size", 20) * WidthOf("0"), line),
+            };
+
+            double WidthOf(string text) => g.MeasureString(text, ActualFont).Width / unit;
         }
 
         private int PositiveInt(string attribute, int fallback) =>
             int.TryParse(GetAttribute(attribute, string.Empty), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n > 0 ? n : fallback;
 
-        // The input types whose control is one line of text in a box (HTML "The input element as a text entry widget"); every other type is a button, a glyph,
-        // a picker or a file chooser, which keep the replaced element's bottom-margin-edge baseline.
-        private static readonly string[] TextEntryTypes = ["text", "search", "tel", "url", "email", "password", "number"];
-
         /// <summary>
-        /// Whether the control is one line of text, so its baseline is that line's rather than its bottom margin edge: a text entry input, or a drop-down
+        /// Whether the control is one line of text, so its baseline is that line's rather than its bottom margin edge: a text entry input, a button, a file chooser or a drop-down
         /// <c>&lt;select&gt;</c> (a list box shows several lines and a <c>&lt;textarea&gt;</c> is not one). HTML renders these as an <c>inline-block</c> "depicting
         /// a one-line text control", and CSS 2.1 section 10.8.1 puts an inline-block's baseline on its last line box, which here is that line of text.
         /// </summary>
-        internal bool HasTextLineBaseline
-        {
-            get
-            {
-                if (HtmlTag is not { } tag) return false;
-
-                if (tag.Name.Equals("select", System.StringComparison.OrdinalIgnoreCase))
-                    return !tag.HasAttribute("multiple") && !(int.TryParse(GetAttribute("size", string.Empty), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size) && size > 1);
-
-                if (!tag.Name.Equals("input", System.StringComparison.OrdinalIgnoreCase)) return false;
-
-                var type = GetAttribute("type", "text").Trim();
-                if (type.Length == 0) return true;
-                foreach (var known in TextEntryTypes)
-                    if (known.Equals(type, System.StringComparison.OrdinalIgnoreCase)) return true;
-
-                // An unknown type falls back to the Text state.
-                return !IsKnownNonTextType(type);
-            }
-        }
-
-        private static bool IsKnownNonTextType(string type) =>
-            type.ToLowerInvariant() is "hidden" or "checkbox" or "radio" or "submit" or "reset" or "button" or "image" or "file" or "range" or "color"
-                or "date" or "month" or "week" or "time" or "datetime-local";
+        internal bool HasTextLineBaseline => IsSelect ? !IsListBox : !IsTextArea && InputType is not ("hidden" or "checkbox" or "radio" or "range" or "color" or "image");
 
         /// <summary>
         /// How far below the top of the border box <paramref name="borderBoxHeight"/> tall the baseline of the control's line of text is: the line is
@@ -118,11 +125,7 @@ namespace PeachBrackets.Html.Dom
 
             // Asked each time, as for a picture: a flex or grid container states the width of its items after they were measured.
 
-            var kind = FormFieldMapper.Classify(this).Kind;
-            var (intrinsicWidth, intrinsicHeight) = kind is FormFieldKind.Checkbox or FormFieldKind.Radio
-                ? (13.0, 13.0)
-                : IsTextArea ? TextAreaSize(g) : (170.0, 20.0);
-
+            var (intrinsicWidth, intrinsicHeight) = NaturalSize(g);
             CssLayoutEngine.MeasureIntrinsicSize(_word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio: false);
             return ValueTask.CompletedTask;
         }

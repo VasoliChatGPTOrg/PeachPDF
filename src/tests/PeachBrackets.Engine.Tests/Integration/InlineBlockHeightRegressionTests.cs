@@ -340,7 +340,7 @@ body { font: 9pt Arial, sans-serif; margin: 0 }
             const string html = @"<!DOCTYPE html>
 <html>
 <body style='margin: 0'>
-<button class='btn' style='padding: 0 0 30pt 0'>Go</button>
+<button class='btn' style='padding: 0 0 30pt 0; border: 0'>Go</button>
 </body>
 </html>";
 

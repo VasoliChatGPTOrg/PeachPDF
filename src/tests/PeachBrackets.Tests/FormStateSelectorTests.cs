@@ -46,7 +46,8 @@ public class FormStateSelectorTests
         Assert.True(IsRed(Middle(page, "a")));
         Assert.False(IsRed(Middle(page, "b")));
         var cb = page.Document.GetElementBounds("c")!.Value;
-        Assert.True(IsRed(TestDocument.Pixel(page.Canvas, (int)(cb.X + (cb.Width / 2)), (int)(cb.Y + (cb.Height * 0.12)))));
+        // Between the ring, the 5pt border drawn around the edge of the 20pt the control is high (its border is part of them, HTML section 15.3.10), and the dot.
+        Assert.True(IsRed(TestDocument.Pixel(page.Canvas, (int)(cb.X + (cb.Width / 2)), (int)(cb.Y + (cb.Height * 0.2)))));
         Assert.False(IsRed(Middle(page, "d")));
         Assert.False(IsRed(Middle(page, "e")));
     }

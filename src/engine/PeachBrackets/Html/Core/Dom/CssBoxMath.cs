@@ -177,8 +177,8 @@ namespace PeachBrackets.Html.Dom
                 var naturalWidth = AppliesSizeContainmentInAxis(widthAxis: true) ? ContainIntrinsicLength(widthAxis: true) ?? 0 : layout.InlineSize;
                 var naturalHeight = AppliesSizeContainmentInAxis(widthAxis: false) ? ContainIntrinsicLength(widthAxis: false) ?? 0 : layout.Ascent + layout.Descent;
 
-                _mathWord.Width = ResolveAxis(new CssLength(Width), naturalWidth, ContainingBlock.Size.Width, pixelsPerPoint);
-                _mathWord.Height = ResolveAxis(new CssLength(Height), naturalHeight, ContainingBlock.Size.Height, pixelsPerPoint);
+                _mathWord.Width = ResolveAxis(new CssLength(Width), naturalWidth, ContainingBlock.AvailableWidth, pixelsPerPoint);
+                _mathWord.Height = ResolveAxis(new CssLength(Height), naturalHeight, CssLayoutEngine.ContentHeightOf(ContainingBlock), pixelsPerPoint);
             }
         }
 

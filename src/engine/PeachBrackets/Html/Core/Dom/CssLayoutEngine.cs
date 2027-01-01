@@ -391,7 +391,7 @@ namespace PeachBrackets.Html.Dom
         private static double PercentageBasisWidth(CssBox box) =>
             PositionedBoxOf(box) is { } positioned
                 ? ContainingWidthOfPositioned(positioned, null)
-                : ContainerOfAReplacedElement(box).Size.Width;
+                : ContainerOfAReplacedElement(box).AvailableWidth;
 
         /// <summary>The height counterpart of <see cref="PercentageBasisWidth"/>, or null when the containing block's height is not definite.</summary>
         private static double? PercentageBasisHeight(CssBox box)
@@ -400,7 +400,7 @@ namespace PeachBrackets.Html.Dom
                 return ContainingHeightOfPositioned(positioned);
 
             var container = ContainerOfAReplacedElement(box);
-            return IsHeightDefinite(container) ? ResolveDefiniteHeightValue(container) ?? container.Size.Height : null;
+            return IsHeightDefinite(container) ? ContentHeightOf(container) : null;
         }
 
         /// <summary>The containing block of a replaced element in the flow: not the block the parser put around a block-level one, which is sized by the element.</summary>
@@ -423,7 +423,7 @@ namespace PeachBrackets.Html.Dom
         private static double ContainingWidthOfPositioned(CssBox box, double? blockTop) =>
             box.Position.Value is PositionMode.Fixed && box.HtmlContainer is { } container
                 ? container.PageContentRightOf(blockTop ?? box.Location.Y) - container.MarginLeft
-                : AbsolutePaddingBoxWidth(box) ?? PercentageBase(box).Size.Width;
+                : AbsolutePaddingBoxWidth(box) ?? PercentageBase(box).AvailableWidth;
 
         /// <summary>
         /// The inline size of the containing block of an absolutely positioned <paramref name="box"/>, which the percentages of its margins and padding refer to
@@ -439,7 +439,7 @@ namespace PeachBrackets.Html.Dom
                 return container.FirstPageBandHeight ?? 0;
 
             var containingBlock = PercentageHeightBase(box);
-            return AbsolutePaddingBoxHeight(box) ?? ResolveDefiniteHeightValue(containingBlock) ?? containingBlock.Size.Height;
+            return AbsolutePaddingBoxHeight(box) ?? ContentHeightOf(containingBlock);
         }
 
         /// <summary>
@@ -1081,8 +1081,11 @@ namespace PeachBrackets.Html.Dom
                 ? flowTop + extent.Height
                 : double.MinValue;
 
-            foreach (var rect in line.Rectangles.Values)
+            foreach (var (box, rect) in line.Rectangles)
             {
+                // An inline-block the lines are in is registered on its first one with its border box, which is not something on the line.
+                if (ReferenceEquals(box, line.OwnerBox)) continue;
+
                 top = Math.Min(top, rect.Top);
                 bottom = Math.Max(bottom, rect.Bottom);
             }
@@ -3174,7 +3177,7 @@ namespace PeachBrackets.Html.Dom
             // CSS 2.1 §17.5.3: a table cell's vertical-align only recognizes this keyword subset - a
             // length/percentage (issue #603's own grammar addition) has no meaning here and falls to the
             // same no-op default as sub/super/text-top/text-bottom/PeachBaselineMiddle already do.
-            var cellKeyword = cell.VerticalAlign.Value.Keyword;
+            var cellKeyword = cell.CellAlignment;
 
             if (cellKeyword == VerticalAlignment.Baseline)
             {
@@ -3392,12 +3395,16 @@ namespace PeachBrackets.Html.Dom
             // (CSS 2.1 §10.8.1), which its LineBottom, the lowest of its words' rectangles, does not.
             foreach (var line in cell.LineBoxes)
             {
-                var lineBottom = line.BaselineY is { } baseline && line.BaselineExtent is { } extent
-                    ? baseline + extent.BelowBaseline
-                    : line.LineBottom > line.LineTop ? line.LineBottom : double.NegativeInfinity;
+                // The lowest word of the line is part of the line whatever the strut says: a fallback font's glyphs can reach below it. An inline-block is on its own lines as well,
+                // with the whole of its border box, which is not content.
+                var lowest = double.NegativeInfinity;
+                foreach (var (box, rect) in line.Rectangles)
+                {
+                    if (!ReferenceEquals(box, cell)) lowest = Math.Max(lowest, rect.Bottom);
+                }
 
-                // The lowest word of the line is part of the line whatever the strut says: a fallback font's glyphs can reach below it.
-                if (line.LineBottom > line.LineTop) lineBottom = Math.Max(lineBottom, line.LineBottom);
+                var lineBottom = lowest > line.LineTop ? lowest : double.NegativeInfinity;
+                if (line.BaselineY is { } baseline && line.BaselineExtent is { } extent) lineBottom = Math.Max(lineBottom, baseline + extent.BelowBaseline);
 
                 bottom = Math.Max(bottom, lineBottom);
             }
@@ -3433,6 +3440,39 @@ namespace PeachBrackets.Html.Dom
 
             Visit(box);
             return room;
+        }
+
+        /// <summary>
+        /// Moves the content of a block container down in the height it has to spare, where <c>align-content</c> says so (css-align-3 section 5.1.1); a <c>button</c> has its content in the
+        /// middle unless it says something else. A box that goes on over the foot of a page has no height to spare, like a cell.
+        /// </summary>
+        internal static void AlignBlockContent(CssBox box)
+        {
+            if (box.AlignContent.Value == AlignContent.Normal && !box.IsButton || box.EstablishesMultiColumnContext || box.WritingMode.Value.IsVertical()
+                || box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.InlineBlock or Keywords.ListItem or Keywords.TableCaption) && !box.DerivedStyle.IsFlowRoot)
+            {
+                return;
+            }
+
+            var bottom = CellContentBottom(box);
+            if (double.IsNegativeInfinity(bottom)) return;
+
+            var free = box.ClientBottom - bottom;
+            var alignment = box.AlignContent.Value == AlignContent.Normal ? Keywords.Center : box.AlignContent.ToString();
+
+            // Content with no room for it begins at the top: a block container aligns safely unless it is told otherwise.
+            if (free < 0 && !alignment.StartsWith(Keywords.Unsafe, StringComparison.OrdinalIgnoreCase)) return;
+
+            var dist = CssLayoutEngineFlex.ContentDistribution(alignment, free, 1, false).Start;
+            if (Math.Abs(dist) < 0.001) return;
+
+            if (box.HtmlContainer is { HasRealPageGrid: true } html)
+            {
+                if (bottom > html.PageBottomOf(html.SlotStartingAt(box.ClientTop)) + 0.01) return;
+                if (dist > 0) dist = Math.Min(dist, RoomAboveTheNextFoot(box, html));
+            }
+
+            OffsetCellContent(box, dist, isVertical: false);
         }
 
         /// <summary>
@@ -4448,17 +4488,21 @@ namespace PeachBrackets.Html.Dom
 
             // Apply max-width constraint (before min-width, so min wins on conflict per CSS 2.1 §10.4).
             // Basis is page-aware (issue #199) via PageAwareWidthBasis, same as the explicit-width branch
-            // above.
+            // above, and for a positioned box the one that has: its positioned ancestor (CSS 2.1 section 10.1).
+            double LimitWidthBasis() => box.Position.Value is PositionMode.Absolute or PositionMode.Fixed
+                ? ContainingWidthOfPositioned(box, blockTop)
+                : PageAwareWidthBasis(box.ContainingBlock, blockTop ?? box.Location.Y);
+
             if (CssValueParser.IsValidLength(box.MaxWidth))
             {
-                var maxW = CssValueParser.ParseLength(box.MaxWidth, PageAwareWidthBasis(box.ContainingBlock, blockTop ?? box.Location.Y), box);
+                var maxW = CssValueParser.ParseLength(box.MaxWidth, LimitWidthBasis(), box);
                 width = Math.Min(width, maxW);
             }
 
             // Apply min-width constraint
             if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth))
             {
-                var minW = CssValueParser.ParseLength(box.MinWidth, PageAwareWidthBasis(box.ContainingBlock, blockTop ?? box.Location.Y), box);
+                var minW = CssValueParser.ParseLength(box.MinWidth, LimitWidthBasis(), box);
                 width = Math.Max(width, minW);
             }
 
@@ -4668,7 +4712,7 @@ namespace PeachBrackets.Html.Dom
                 || IsHeightDefinite(heightCb);
             var heightBasis = isFixedToPage
                 ? box.HtmlContainer!.FirstPageBandHeight ?? 0
-                : AbsolutePaddingBoxHeight(box) ?? ResolveDefiniteHeightValue(heightCb) ?? heightCb.Size.Height;
+                : AbsolutePaddingBoxHeight(box) ?? ContentHeightOf(heightCb);
 
             // CSS 2.1 §10.6.3: a definite (non-auto) `height` is the used height regardless of
             // content - content taller than it overflows past ActualBottom (clipped or not per
@@ -4792,7 +4836,7 @@ namespace PeachBrackets.Html.Dom
         /// </returns>
         public static double? GetBoxWidth(CssBox box)
         {
-            var basis = PercentageBase(box).Size.Width;
+            var basis = PercentageBase(box).AvailableWidth;
 
             var hasExplicitWidth = CssValueParser.IsValidLength(box.Width);
             var hasExplicitMinWidth = box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth);
@@ -4993,7 +5037,7 @@ namespace PeachBrackets.Html.Dom
                 PositionMode.Fixed when box.HtmlContainer is not null
                     => box.HtmlContainer.FirstPageBandHeight,
                 PositionMode.Absolute => null,
-                _ => ResolveDefiniteHeightValue(PercentageHeightBase(box)),
+                _ => DefiniteContentHeightOf(PercentageHeightBase(box)),
             };
 
             double? declared = null;
@@ -5061,6 +5105,18 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// The height of the content box of <paramref name="block"/>, which the percentages of what is in it refer to (CSS 2.1 section 10.1), where it is known before its content is
+        /// laid out (<see cref="ResolveDefiniteHeightValue"/>, which gives the height of its border box).
+        /// </summary>
+        internal static double? DefiniteContentHeightOf(CssBox block) => ResolveDefiniteHeightValue(block) is { } height ? WithoutVerticalEdges(block, height) : null;
+
+        /// <summary><see cref="DefiniteContentHeightOf"/>, or the height the content box has now where that says nothing.</summary>
+        internal static double ContentHeightOf(CssBox block) => DefiniteContentHeightOf(block) ?? WithoutVerticalEdges(block, block.ActualBoxSizingHeight);
+
+        private static double WithoutVerticalEdges(CssBox block, double height) =>
+            Math.Max(0, height - block.ActualBorderTopWidth - block.ActualPaddingTop - block.ActualPaddingBottom - block.ActualBorderBottomWidth);
+
+        /// <summary>
         /// Computes a box's box-sizing-box width from its <c>aspect-ratio</c> and its definite used height —
         /// the height→width counterpart of <see cref="TryGetAspectRatioHeight"/>. Applies only where the width
         /// would otherwise be shrink-to-fit (an absolutely-positioned auto-width box): a normal-flow block's
@@ -5083,7 +5139,7 @@ namespace PeachBrackets.Html.Dom
             List<Token> tokens = pooledTokens;
             if (!AspectRatioGrammar.TryParse(tokens, out var ratio) || ratio is not (> 0)) return false;
 
-            var boxSizingHeight = CssValueParser.ParseLength(box.Height, PercentageBase(box).Size.Height, box);
+            var boxSizingHeight = CssValueParser.ParseLength(box.Height, ContentHeightOf(PercentageBase(box)), box);
             if (boxSizingHeight <= 0) return false;
 
             width = boxSizingHeight * ratio.Value;
@@ -5112,7 +5168,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!box.WritingMode.Value.IsVertical() || !TryGetAspectRatioWidth(box, out width)) return false;
 
-            var basis = PercentageBase(box).Size.Width;
+            var basis = PercentageBase(box).AvailableWidth;
 
             if (CssValueParser.IsValidLength(box.MaxWidth))
                 width = Math.Min(width, CssValueParser.ParseLength(box.MaxWidth, basis, box));
@@ -5241,7 +5297,7 @@ namespace PeachBrackets.Html.Dom
 
                 if (CssValueParser.IsValidLength(box.MinHeight) && (IsHeightDefinite(box.ContainingBlock) || !CssValueParser.DependsOnPercentage(box.MinHeight)))
                 {
-                    var minHeightBasis = ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height;
+                    var minHeightBasis = ContentHeightOf(box.ContainingBlock);
                     box.ActualBottom = Math.Max(box.ActualBottom,
                         box.Location.Y + CssValueParser.ParseLength(box.MinHeight, minHeightBasis, box) + box.ActualBoxSizeIncludedHeight);
                 }
@@ -5310,7 +5366,7 @@ namespace PeachBrackets.Html.Dom
                     if (CssValueParser.IsValidLength(box.MinHeight) &&
                         (isContainingBlockHeightDefinite || !CssValueParser.DependsOnPercentage(box.MinHeight)))
                     {
-                        var minHeightBasis = ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height;
+                        var minHeightBasis = ContentHeightOf(box.ContainingBlock);
                         var minHeight = CssValueParser.ParseLength(box.MinHeight, minHeightBasis, box) + box.ActualBoxSizeIncludedHeight;
                         var minBottom = box.Location.Y + minHeight;
 
@@ -5384,7 +5440,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!IsHeightDefinite(box.ContainingBlock) && CssValueParser.DependsOnPercentage(box.MaxHeight)) return null;
 
-            var maxHeightBasis = ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height;
+            var maxHeightBasis = ContentHeightOf(box.ContainingBlock);
 
             return CssValueParser.ParseLength(box.MaxHeight, maxHeightBasis, box) + box.ActualBoxSizeIncludedHeight;
         }
@@ -5928,7 +5984,7 @@ namespace PeachBrackets.Html.Dom
                 (!CssValueParser.DependsOnPercentage(box.Height) || IsHeightDefinite(box.ContainingBlock)))
             {
                 var basis = CssValueParser.DependsOnPercentage(box.Height)
-                    ? ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height
+                    ? ContentHeightOf(box.ContainingBlock)
                     : 0; // unused by ParseLength for a non-percentage length
                 declared = CssValueParser.ParseLength(box.Height, basis, box) + box.ActualBoxSizeIncludedHeight;
             }
@@ -5937,7 +5993,7 @@ namespace PeachBrackets.Html.Dom
                 (!CssValueParser.DependsOnPercentage(box.MinHeight) || IsHeightDefinite(box.ContainingBlock)))
             {
                 var basis = CssValueParser.DependsOnPercentage(box.MinHeight)
-                    ? ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height
+                    ? ContentHeightOf(box.ContainingBlock)
                     : 0;
                 var minHeight = CssValueParser.ParseLength(box.MinHeight, basis, box) + box.ActualBoxSizeIncludedHeight;
                 declared = declared is { } d ? Math.Max(d, minHeight) : minHeight;
@@ -13322,7 +13378,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     if (!cell.IsTableCell) continue;
 
-                    if (cell.VerticalAlign.Value.Keyword is not (VerticalAlignment.Top or VerticalAlignment.Middle or VerticalAlignment.Bottom))
+                    if (cell.CellAlignment is not (VerticalAlignment.Top or VerticalAlignment.Middle or VerticalAlignment.Bottom))
                         aligned = Math.Max(aligned ?? double.MinValue, cell.Location.Y + CellBaselineInfo(cell).Ascent);
 
                     lowest = Math.Max(lowest ?? double.MinValue, cell.ActualBottom - cell.ActualBorderBottomWidth - cell.ActualPaddingBottom);
@@ -13592,6 +13648,7 @@ namespace PeachBrackets.Html.Dom
             // The one line that holds a picture laid out for itself (a float, display: block) is not a line of text; the indent is only inherited from the text around it.
             if (blockBox.IsReplacedBlockWrapper || blockBox.IsImage) return 0;
 
+            isFirstLine = isFirstLine && !GoesOnWithTheLinesOfItsParent(blockBox);
             var selected = isFirstLine || (blockBox.ActualTextIndentEachLine && followsForcedBreak);
             var indent = (blockBox.ActualTextIndentHanging ? !selected : selected) ? blockBox.ActualTextIndent : 0d;
 
@@ -13600,6 +13657,24 @@ namespace PeachBrackets.Html.Dom
             // advance does - the line begins that far outside the content box and gains the same width.
             // Only the block's true first line, so a resumed fragment's opening line does not hang again.
             return isFirstLine ? indent - blockBox.HangingFirstWidth : indent;
+        }
+
+        /// <summary>
+        /// Whether the lines in <paramref name="box"/> are those of its parent after a block in it, so that its first one is not a first line: "the first line of an anonymous
+        /// block box is only affected if it is the first child of its parent block container" (css-text-3 section 8.1). The items of a flex or grid container are not such
+        /// boxes, and what follows a <c>summary</c> or a <c>legend</c> is in a box of its own (HTML sections 15.5.5 and 15.3.12).
+        /// </summary>
+        private static bool GoesOnWithTheLinesOfItsParent(CssBox box)
+        {
+            if (box.TextIndent == "0" && box.HangingFirstWidth == 0) return false;
+
+            while (box is { IsAnonymousBox: true, ParentBox: { } parent } && parent.DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.InlineFlex or Keywords.Grid or Keywords.InlineGrid))
+            {
+                if (DomUtils.GetPreviousSibling(box, false) is { } before) return !before.IsLegendInBorder && before.HtmlTag?.Name.Equals("summary", StringComparison.OrdinalIgnoreCase) is not true;
+                box = parent;
+            }
+
+            return false;
         }
 
         /// <summary>The outermost inline box above <paramref name="box"/> (or itself) that is a nowrap run, below <paramref name="blockBox"/>.</summary>

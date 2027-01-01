@@ -1369,7 +1369,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!IsTableCell && CssValueParser.IsValidLength(MaxHeight) && (isContainingBlockHeightDefinite || !CssValueParser.DependsOnPercentage(MaxHeight)))
             {
-                var maxHeightBasis = CssLayoutEngine.ResolveDefiniteHeightValue(ContainingBlock) ?? ContainingBlock.Size.Height;
+                var maxHeightBasis = CssLayoutEngine.ContentHeightOf(ContainingBlock);
                 var maxHeight = CssValueParser.ParseLength(MaxHeight, maxHeightBasis, this) + ActualBoxSizeIncludedHeight;
 
                 if (height > maxHeight)
@@ -1378,7 +1378,7 @@ namespace PeachBrackets.Html.Dom
 
                     if (CssValueParser.IsValidLength(MinHeight) && (isContainingBlockHeightDefinite || !CssValueParser.DependsOnPercentage(MinHeight)))
                     {
-                        var minHeightBasis = CssLayoutEngine.ResolveDefiniteHeightValue(ContainingBlock) ?? ContainingBlock.Size.Height;
+                        var minHeightBasis = CssLayoutEngine.ContentHeightOf(ContainingBlock);
                         var minHeight = CssValueParser.ParseLength(MinHeight, minHeightBasis, this) + ActualBoxSizeIncludedHeight;
                         if (height < minHeight) height = minHeight;
                     }
@@ -7194,7 +7194,7 @@ namespace PeachBrackets.Html.Dom
             && OverflowKeepsFlow
             && BlockEndPadding < 0.1
             && BlockEndBorderWidth < 0.1
-            && (!CssValueParser.IsValidLength(MinWidth) || CssValueParser.ParseLength(MinWidth, ContainingBlock.Size.Width, this) <= 0);
+            && (!CssValueParser.IsValidLength(MinWidth) || CssValueParser.ParseLength(MinWidth, ContainingBlock.AvailableWidth, this) <= 0);
 
         /// <summary>
         /// <see cref="FoldOwnAdjoiningBlockEndMargins"/> along the block axis of vertical text: the margin of this box at <paramref name="endSide"/> and those of the last children
@@ -8705,6 +8705,22 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Where this table cell has its content in the height of its row: where <c>align-content</c> says, and where <c>vertical-align</c> does when that is <c>normal</c>
+        /// (css-align-3 section 5.1.1).
+        /// </summary>
+        internal VerticalAlignment? CellAlignment => AlignContent.Value switch
+        {
+            Css.AlignContent.Normal => VerticalAlign.Value.Keyword,
+            Css.AlignContent.Center or Css.AlignContent.SpaceAround or Css.AlignContent.SpaceEvenly => VerticalAlignment.Middle,
+            Css.AlignContent.End or Css.AlignContent.FlexEnd => VerticalAlignment.Bottom,
+            Css.AlignContent.Baseline => VerticalAlignment.Baseline,
+            _ => VerticalAlignment.Top
+        };
+
+        /// <summary>Whether this is the box of a <c>button</c>, which is as wide as its content whatever its display and has that content in the middle of its height (HTML Standard section 15.5.3).</summary>
+        internal bool IsButton => HtmlTag is { } tag && tag.Name.Equals("button", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// Whether this is the block the parser put around an absolutely positioned <c>&lt;img&gt;</c> or inline <c>&lt;svg&gt;</c>: it has the element's
         /// position, offsets and margins, and its size is the element's (<c>DomParser.WrapPositionedReplacedElement</c>).
         /// </summary>
@@ -8830,11 +8846,7 @@ namespace PeachBrackets.Html.Dom
                     : null;
             }
 
-            var block = box.ContainingBlock;
-            if (CssLayoutEngine.ResolveDefiniteHeightValue(block) is not { } height) return null;
-
-            return Math.Max(0, height - block.ActualBorderTopWidth - block.ActualBorderBottomWidth
-                               - block.ActualPaddingTop - block.ActualPaddingBottom);
+            return CssLayoutEngine.DefiniteContentHeightOf(box.ContainingBlock);
         }
 
         /// <summary>
@@ -9356,7 +9368,7 @@ namespace PeachBrackets.Html.Dom
 
             if (child.Top.Value.Value is null && child.Bottom.Value.Value is null)
             {
-                if (frame.InlineStartIsBottom) place.BottomEdge = Math.Max(ClientBottom, ClientTop + (CssLayoutEngine.ResolveDefiniteHeightValue(this) ?? 0) - ActualBoxSizeIncludedHeight);
+                if (frame.InlineStartIsBottom) place.BottomEdge = Math.Max(ClientBottom, ClientTop + (CssLayoutEngine.DefiniteContentHeightOf(this) ?? 0));
                 else place.Top = ClientTop;
             }
 
@@ -9516,6 +9528,7 @@ namespace PeachBrackets.Html.Dom
         {
             ApplyTextBoxTrim();
             CssLayoutEngine.ApplyHeight(this);
+            CssLayoutEngine.AlignBlockContent(this);
             ApplyBlockStep();
 
             if (_pendingCrossAxisRtlReflection is { Count: > 0 } stackedChildren)
@@ -10187,9 +10200,9 @@ namespace PeachBrackets.Html.Dom
                 else if (Words.Count == 0)
                 {
                     var w = CssValueParser.IsValidLength(Width)
-                        ? CssValueParser.ParseLength(Width, ContainingBlock?.Size.Width ?? 0, this) : 20;
+                        ? CssValueParser.ParseLength(Width, ContainingBlock?.AvailableWidth ?? 0, this) : 20;
                     var h = CssValueParser.IsValidLength(Height)
-                        ? CssValueParser.ParseLength(Height, ContainingBlock?.Size.Height ?? 0, this) : w;
+                        ? CssValueParser.ParseLength(Height, ContainingBlock is { } block ? CssLayoutEngine.ContentHeightOf(block) : 0, this) : w;
                     Words.Add(new CssRectImage(this) { Width = w, Height = h });
                 }
             }
@@ -12746,7 +12759,7 @@ namespace PeachBrackets.Html.Dom
             && ActualBorderBottomWidth < 0.1
             && (MinHeight == Keywords.Auto
                 || (CssValueParser.IsValidLength(MinHeight)
-                    && CssValueParser.ParseLength(MinHeight, ContainingBlock.Size.Height, this) <= 0));
+                    && CssValueParser.ParseLength(MinHeight, CssLayoutEngine.ContentHeightOf(ContainingBlock), this) <= 0));
 
         /// <summary>
         /// Whether this box's <c>height</c> is <c>auto</c> for §8.3.1's block-end collapsing question.
@@ -12937,7 +12950,7 @@ namespace PeachBrackets.Html.Dom
 
             var minHeightZero = MinHeight == Keywords.Auto ||
                 (CssValueParser.IsValidLength(MinHeight) &&
-                 CssValueParser.ParseLength(MinHeight, ContainingBlock.Size.Height, this) <= 0);
+                 CssValueParser.ParseLength(MinHeight, CssLayoutEngine.ContentHeightOf(ContainingBlock), this) <= 0);
             if (!minHeightZero) return false;
 
             // Any other root of a formatting context of its own (a table, a table cell, an inline-block, a flex or grid item) contains its

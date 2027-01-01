@@ -428,10 +428,10 @@ namespace PeachBrackets.Html.Dom
             // a line of its own (an absolutely positioned or flex-item <img>, which is blockified) is not,
             // and bubbling its word's rectangle into an inline-level parent — an inline-flex container —
             // gave that container a stray second rectangle at the image's position.
-            // Nor does the box these lines are in hand them on: an inline-block is on its parent's line as one box.
-            if (!ReferenceEquals(box, OwnerBox) && box.IsInline && box.ParentBox is { IsInline: true })
+            // Nor does the box these lines are in hand them on, or have one here: an inline-block is on its parent's line as one box.
+            if (!ReferenceEquals(box, OwnerBox) && box.IsInline && box.ParentBox is { IsInline: true } parent && !ReferenceEquals(parent, OwnerBox))
             {
-                UpdateRectangle(box.ParentBox, x, y, r, b);
+                UpdateRectangle(parent, x, y, r, b);
             }
         }
 

@@ -69,10 +69,7 @@ namespace PeachBrackets.Html.Paint.Content
             else if (type is "button" or "submit" or "reset")
             {
                 Chrome(g, box, rect);
-                var label = box.GetAttribute("value", string.Empty);
-                if (label.Length == 0)
-                    label = type switch { "submit" => "Submit", "reset" => "Reset", _ => string.Empty };
-                PaintText(g, box, rect, label, centered: true, box.ActualColor, disabled);
+                PaintText(g, box, rect, box.ButtonLabel, centered: true, box.ActualColor, disabled);
             }
             else if (type == "range")
             {
@@ -358,6 +355,9 @@ namespace PeachBrackets.Html.Paint.Content
         /// <summary>The attribute a host's choice of files is kept in (the names, one to a line); see <see cref="HtmlDocument.SetFileNames"/>.</summary>
         internal const string ChosenFilesAttribute = "peachpdf-chosen-files";
 
+        /// <summary>What the button of a file input says.</summary>
+        internal const string FileButtonLabel = "Choose File";
+
         /// <summary>What a file input shows beside its button: "No file chosen", the name of the one file, or the number of files.</summary>
         internal static string FileLabel(string chosen)
         {
@@ -377,13 +377,12 @@ namespace PeachBrackets.Html.Paint.Content
                 return;
 
             var font = box.ActualFont;
-            const string label = "Choose File";
-            var buttonWidth = Math.Min(g.MeasureString(label, font).Width + 8, content.Width);
+            var buttonWidth = Math.Min(g.MeasureString(FileButtonLabel, font).Width + 8, content.Width);
             using (var fill = g.GetSolidBrush(PaintColor.FromArgb(255, 239, 239, 239)))
                 g.DrawRectangle(fill, content.X, content.Y, buttonWidth, content.Height);
 
             PaintText(g, box, new Rect(rect.X, rect.Y, buttonWidth + box.ActualBorderLeftWidth + box.ActualPaddingLeft + box.ActualBorderRightWidth + box.ActualPaddingRight, rect.Height),
-                label, centered: true, box.ActualColor, disabled);
+                FileButtonLabel, centered: true, box.ActualColor, disabled);
 
             var restX = content.X + buttonWidth + 6;
             if (restX < content.X + content.Width)
@@ -418,8 +417,38 @@ namespace PeachBrackets.Html.Paint.Content
             g.PopClip();
         }
 
-        private static void PaintSelect(Canvas g, CssBox box, Rect rect)
+        // The options of a list box one below the other, the chosen ones on grey, as many as it has room for.
+        private static void PaintOptions(Canvas g, CssBox box, Rect rect, IReadOnlyList<FormFieldOption> options)
         {
+            var content = ContentRect(box, rect);
+            if (content is not { Width: > 0, Height: > 0 }) return;
+
+            var font = box.ActualFont;
+            g.PushClip(content);
+            for (var i = 0; i < options.Count && i * font.Height < content.Height; i++)
+            {
+                var top = content.Y + (i * font.Height);
+                if (options[i].Selected)
+                {
+                    using var chosen = g.GetSolidBrush(PaintColor.FromArgb(255, 206, 206, 206));
+                    g.DrawRectangle(chosen, content.X, top, content.Width, font.Height);
+                }
+
+                g.DrawString(options[i].Label, font, box.HtmlTag!.HasAttribute("disabled") ? Dimmed(box.ActualColor) : box.ActualColor, new PaintPoint(content.X, top),
+                    new Size(content.Width, font.Height), fontPalette: box.ActualFontPalette, features: box.ActualTextShapingFeatures);
+            }
+
+            g.PopClip();
+        }
+
+        private static void PaintSelect(Canvas g, CssBoxFormField box, Rect rect)
+        {
+            if (box.IsListBox)
+            {
+                PaintOptions(g, box, rect, FormFieldMapper.Classify(box).Options ?? []);
+                return;
+            }
+
             var content = ContentRect(box, rect);
             var arrowWidth = Math.Min(content.Height, content.Width / 3);
             var classification = FormFieldMapper.Classify(box);

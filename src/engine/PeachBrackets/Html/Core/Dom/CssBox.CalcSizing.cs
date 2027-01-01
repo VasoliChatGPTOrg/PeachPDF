@@ -114,6 +114,10 @@ namespace PeachBrackets.Html.Dom
         internal void ResolveCalcSizes()
         {
             RestoreCalcSizes();
+
+            // A button that is a block of its own is as wide as its content (HTML Standard section 15.5.3).
+            if (IsButton && Width == Keywords.Auto && _calcSizeResolutions?.Exists(static each => each.Slot == 0) != true && CssLayoutEngine.IsInFlowBlockLevel(this)) Width = Keywords.FitContent;
+
             if (!CalcSizeValue.IsCalcSize(Width) && !CalcSizeValue.IsCalcSize(MinWidth) && !CalcSizeValue.IsCalcSize(MaxWidth)
                 && !CalcSizeValue.IsCalcSize(Height) && !CalcSizeValue.IsCalcSize(MinHeight) && !CalcSizeValue.IsCalcSize(MaxHeight))
             {
