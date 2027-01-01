@@ -20,7 +20,7 @@ namespace PeachBrackets.Engine.Tests.TestSupport
         private const string Style = """
             body,p,h3,ul{margin:0} h3{font:inherit;break-after:avoid} ul{list-style:none;padding:0 0 0 20px} table{border-collapse:collapse;width:100%} td{padding:0;vertical-align:top}
             .whole{break-inside:avoid} .label{position:absolute;margin-left:80px} .tint{background:#cfc} .pad{padding:4px} .stack{display:flex;flex-direction:column} .wrap{flex-wrap:wrap}
-            .row{display:flex} .row>*{flex:1} .grid{display:grid;grid-template-columns:1fr 1fr} .cols{columns:2;column-gap:0} .gap{margin-top:8px} .inset{padding-top:8px}
+            .row{display:flex} .row>*{flex:1} .grid{display:grid;grid-template-columns:1fr 1fr} .cols{columns:2;column-gap:0} .gap{margin-top:8px} .inset{padding-top:8px} .span{column-span:all} .three{columns:3;column-gap:0}
             """;
 
         private const double Margin = 15;

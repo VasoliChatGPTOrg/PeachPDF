@@ -5925,6 +5925,20 @@ namespace PeachBrackets.Html.Dom
         internal static int OrphansOf(CssBox box) =>
             Math.Max(int.TryParse(box.Orphans, out var orphans) && orphans > 1 ? orphans : 1, LinesBesideTheInitialOf(box));
 
+        /// <summary>The least of this box that can stay below a heading: all of it where it avoids a break inside it, the lines it has to keep together, or those of the first box in it.</summary>
+        internal double HeightOfWhatItBeginsWith
+        {
+            get
+            {
+                if (UndividedHeight is { } undivided) return undivided;
+
+                var edge = ActualBorderTopWidth + ActualPaddingTop;
+                return BreakPropagation.FirstInFlowChild(this) is { PlacesItselfAsBlockBox: true } first
+                    ? edge + first.HeightOfWhatItBeginsWith
+                    : edge + OrphansOf(this) * ActualLineHeight;
+            }
+        }
+
         /// <summary>
         /// The height the lines <paramref name="box"/> has to keep together take. Those it kept say their own, which an annotation or a picture makes higher than the
         /// line height, and the ones that found no room are taken to be as high as the highest of them.
@@ -13774,10 +13788,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool BeginsWithATableWithoutRows(BreakToken? token)
         {
-            while (token is BlockBreakToken { IsBreakBefore: false } link && link.Box.Boxes.FindIndex(box => !box.IsExcludedFromFlow) == link.ResumeChildIndex)
-            {
-                token = link.ChildToken;
-            }
+            while (token is BlockBreakToken link && StopsInItsFirstChild(link)) token = link.ChildToken;
 
             return token is TableBreakToken { HasNoRowYet: true };
         }
@@ -13787,10 +13798,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool BeginsWithItemsThatAllGoOn(BreakToken? token)
         {
-            while (token is BlockBreakToken { IsBreakBefore: false } link && link.Box.Boxes.FindIndex(box => !box.IsExcludedFromFlow) == link.ResumeChildIndex)
-            {
-                token = link.ChildToken;
-            }
+            while (token is BlockBreakToken link && StopsInItsFirstChild(link)) token = link.ChildToken;
 
             return token switch
             {
@@ -13799,6 +13807,11 @@ namespace PeachBrackets.Html.Dom
                 _ => false
             };
         }
+
+        /// <summary>Whether the box that stopped at <paramref name="token"/> stopped inside the first of its children in flow. The marker of a list item is none of them.</summary>
+        private static bool StopsInItsFirstChild(BlockBreakToken token) =>
+            !token.IsBreakBefore && token.ResumeChildIndex < token.Box.Boxes.Count
+            && ReferenceEquals(BreakPropagation.FirstInFlowChild(token.Box), token.Box.Boxes[token.ResumeChildIndex]);
 
         /// <summary>Whether <paramref name="token"/> stops at a break the document asks for, which a box that may not be broken has all the same.</summary>
         private static bool EndsAtAForcedPageBreak(BreakToken token)

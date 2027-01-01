@@ -270,7 +270,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// the caption a forced break-before/after should actually be read from and propagated on behalf of.
         /// So is the anonymous block around boxes that are out of the flow, a date in the margin of a block for one: it has no content of its own.
         /// </remarks>
-        private static bool IsInFlow(CssBox box) =>
+        internal static bool IsInFlow(CssBox box) =>
             box.DerivedStyle.ActualDisplay != Keywords.None
             && box.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed or PositionMode.Running)
             && !box.IsFloated

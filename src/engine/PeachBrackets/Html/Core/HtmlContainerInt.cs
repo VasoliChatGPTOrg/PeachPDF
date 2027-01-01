@@ -6582,9 +6582,12 @@ namespace PeachBrackets.Html
         /// value - unpaginated/measurement passes use a <c>double.MaxValue</c> sentinel and must guard
         /// around this the same way existing raw-<c>PageSize.Height</c> call sites already do.
         /// </summary>
-        internal int PageIndexOf(double y) => UseVariablePageGeometry
-            ? PageGeometry.PageIndexOf(y)
-            : (int)((y - MarginTop) / PageSize.Height);
+        internal int PageIndexOf(double y)
+        {
+            if (UndividedPage is { } undivided) return undivided.Slot;
+
+            return UseVariablePageGeometry ? PageGeometry.PageIndexOf(y) : (int)((y - MarginTop) / PageSize.Height);
+        }
 
         /// <summary>
         /// The pagination slot a <b>top</b> edge at <paramref name="y"/> starts in.
@@ -6708,9 +6711,19 @@ namespace PeachBrackets.Html
         /// The document Y-coordinate of the content-top of pagination slot <paramref name="pageIndex"/>,
         /// per the same shifted-grid convention as <see cref="PageIndexOf"/> - the inverse operation.
         /// </summary>
-        internal double PageTopOf(int pageIndex) => UseVariablePageGeometry
-            ? PageGeometry.GetPage(pageIndex).Top
-            : pageIndex * PageSize.Height + MarginTop;
+        internal double PageTopOf(int pageIndex)
+        {
+            if (UndividedPage is { } undivided) return undivided.Top + (pageIndex - undivided.Slot) * ContinuousBandPoints;
+
+            return UseVariablePageGeometry ? PageGeometry.GetPage(pageIndex).Top : pageIndex * PageSize.Height + MarginTop;
+        }
+
+        /// <summary>
+        /// The page that stands for every page while the columns of a container laid out apart from them are filled: one in a float or an inline-block, or in a flex or grid
+        /// item while that is measured where it does not stay. Its columns break at their own ends. The foot of the page that happens to run through it says nothing about
+        /// them: a line or a paragraph moved below it there made the container higher than it is, or lower than what it holds.
+        /// </summary>
+        internal (int Slot, double Top)? UndividedPage { get; set; }
 
         /// <summary>The box whose width is being measured from its content, the outermost one where boxes in it are measured for that; null at any other time.</summary>
         internal CssBox? SizedToItsContent { get; set; }
@@ -6857,9 +6870,12 @@ namespace PeachBrackets.Html
         /// so per-page <c>@page</c> margin geometry has a single seam to vary it through. Same
         /// sentinel caveat as <see cref="PageIndexOf"/>.
         /// </summary>
-        internal double PageBandHeightOf(int pageIndex) => UseVariablePageGeometry
-            ? PageGeometry.GetPage(pageIndex).BandHeight
-            : PageSize.Height;
+        internal double PageBandHeightOf(int pageIndex)
+        {
+            if (UndividedPage is not null) return ContinuousBandPoints;
+
+            return UseVariablePageGeometry ? PageGeometry.GetPage(pageIndex).BandHeight : PageSize.Height;
+        }
 
         /// <summary>
         /// The whole page box's height — the sheet, its margins included — in layout space.

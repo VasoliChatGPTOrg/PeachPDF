@@ -40,7 +40,7 @@ namespace PeachBrackets.Html.Dom
     /// a resumed column starts at the same <c>ResumeContentTop</c> a resumed page would.
     /// </para>
     /// </remarks>
-    internal static class CssLayoutEngineColumns
+    internal static partial class CssLayoutEngineColumns
     {
         /// <summary>
         /// The empty answer to both "which boxes continue past this column" and "which boxes is this column
@@ -329,6 +329,9 @@ namespace PeachBrackets.Html.Dom
 
                 var foundAt = resumeIndex >= children.Count ? segments.Count - 1 : segments.FindIndex(s => s.Children.Contains(children[resumeIndex]));
                 if (foundAt >= 0) segmentStartIndex = foundAt;
+
+                // What begins on this page begins where the columns do: the page before did not know what is above them here, such as the header of a table.
+                if (resume is BlockBreakToken { IsBreakBefore: true } begun) resume = begun with { ResumeTopOverride = boxTop };
             }
 
             var ruleSegments = new List<(double X, double Top, double Bottom)>();
@@ -434,7 +437,7 @@ namespace PeachBrackets.Html.Dom
                     (carry, contentBottom, filledColumns, _, _) = await FillColumns(
                         g, columnsBox, segment.Children, segmentStartAt, boxTop, pageBudget, columnLeft,
                         spanPitch, containerWidth, containerWidth, spanColumnCount, startSlot,
-                        htmlContainer, []);
+                        htmlContainer, [], null);
                 }
                 else
                 {
@@ -480,6 +483,10 @@ namespace PeachBrackets.Html.Dom
                             contentBottomOverall = spans.ContentBottom;
                             boxTop = spans.Top;
                             htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, spans.Recorded);
+
+                            // Where the container begins with it, nothing of the container is left here either.
+                            if (resume is null && spans.Index == 0 && columnsBox.GoesToTheNextPageWhole(startSlot, segmentTop)) return;
+
                             carry = new BlockBreakToken(
                                 columnsBox, startSlot, columnsBox.Boxes.IndexOf(segments[spans.Index].Children[0]), null, IsBreakBefore: true, null);
                         }
@@ -1058,7 +1065,8 @@ namespace PeachBrackets.Html.Dom
                 while (true)
                 {
                     var filled = await FillColumns(g, columnsBox, children, startAt, boxTop, height, columnLeft, pitch,
-                        columnWidth, containerWidth, columnCount, startSlot, htmlContainer, mostLines);
+                        columnWidth, containerWidth, columnCount, startSlot, htmlContainer, mostLines,
+                        height >= pageBudget && !heightCapped ? HigherColumnsOnTheNextPage(resume, pageBudget, startSlot, htmlContainer) : null);
 
                     onThePageBefore = filled.TooFewLines.Column < 0 ? filled.TooFewLines.Paragraphs : [];
 
@@ -1320,7 +1328,8 @@ namespace PeachBrackets.Html.Dom
         private static async ValueTask<(BreakToken? Carry, double ContentBottom, int FilledColumns, double HeightForLines, (int Column, List<(CssBox Paragraph, int Lines)> Paragraphs) TooFewLines)> FillColumns(
             Canvas g, CssBox columnsBox, List<CssBox> children, BreakToken? resume,
             double boxTop, double target, double columnLeft, double pitch, double columnWidth,
-            double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer, Dictionary<int, Dictionary<CssBox, int>> mostLines)
+            double containerWidth, int columnCount, int startSlot, HtmlContainerInt htmlContainer, Dictionary<int, Dictionary<CssBox, int>> mostLines,
+            double? higherOnTheNextPage)
         {
             BoxGeometrySnapshot? columnBefore = null;
             (int Column, List<(CssBox Paragraph, int Lines)> Paragraphs) tooFewLines = (-1, []);
@@ -1379,7 +1388,7 @@ namespace PeachBrackets.Html.Dom
 
                 // A band that ends where the page does, with the page's foot reservations taken off, was cut
                 // by the page rather than chosen by this container: a fresh page would give it more.
-                if (htmlContainer.HasRealPageGrid
+                if (htmlContainer.HasRealPageGrid && inheritsSuppression
                     && boxTop + target >= htmlContainer.PageBottomOf(startSlot)
                         - htmlContainer.TotalBandEndReservationFor(startSlot) - 0.01)
                 {
@@ -1391,6 +1400,8 @@ namespace PeachBrackets.Html.Dom
                 column.MostLines = mostLines.GetValueOrDefault(col);
 
                 var previousContext = htmlContainer.EnterNestedFragmentainer(column);
+                var outerPage = htmlContainer.UndividedPage;
+                if (!inheritsSuppression) htmlContainer.UndividedPage ??= (startSlot, htmlContainer.PageTopOf(startSlot));
 
                 bool stopped;
                 BoxGeometrySnapshot held;
@@ -1415,6 +1426,14 @@ namespace PeachBrackets.Html.Dom
                     markedAtColumnStart = MarkColumnStart(carry);
 
                     stopped = await columnsBox.FillFragmentainerWithBlockChildren(g, carry);
+
+                    // The columns before it have what this page has room for, and what this one begins with stays in one piece on the next.
+                    if (col > 0 && stopped && higherOnTheNextPage is { } higher && HoldsOnlyWhatGoesOnWhole(carry, columnsBox.PendingBreakToken, boxTop, higher))
+                    {
+                        columnsBox.TakePendingBreakToken();
+                        PassRewind.RollBackTo(carry, children, rearm: true);
+                        break;
+                    }
 
                     // A child the fill decided to break *before* was laid out here and is about to be
                     // laid out again in the next column, so its geometry is not this column's.
@@ -1484,11 +1503,13 @@ namespace PeachBrackets.Html.Dom
                     }
 
                     htmlContainer.LeaveNestedFragmentainer(previousContext);
+                    htmlContainer.UndividedPage = outerPage;
                     PlaceColumn(columnsBox, columnLeft, containerWidth);
                 }
 
                 filledColumns = col + 1;
                 heightForLines = Math.Max(heightForLines, column.HeightForItsFirstLines);
+                if (stopped) heightForLines = Math.Max(heightForLines, HeightForWhatItsHeadingsAreOf(carry, columnsBox.PendingBreakToken, boxTop, target));
 
                 var ended = ParagraphsEndedTooSoon(carry, stopped ? columnsBox.PendingBreakToken : null);
 
