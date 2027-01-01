@@ -147,6 +147,7 @@ namespace PeachBrackets.Html.Fragmentation
         internal static void UnpinIfPinned(CssBox box)
         {
             box.MeasuredLowerThanItsContent = null;
+            box.EndOfItsColumns = null;
             if (!box.ItemContentSizeEverPinned) return;
 
             box.Width = box.WidthBeforeItemPin ?? Keywords.Auto;
@@ -216,6 +217,8 @@ namespace PeachBrackets.Html.Fragmentation
 
         private static double ContentBottomOf(CssBox box)
         {
+            if (box.EndOfItsColumns is { } endOfTheColumns) return endOfTheColumns;
+
             var bottom = double.MinValue;
             foreach (var line in box.LineBoxes)
             {

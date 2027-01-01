@@ -88,6 +88,12 @@ namespace PeachBrackets.Html.Fragmentation
         internal IReadOnlyList<CssBox> KeepWithNextRun { get; private init; } = [];
 
         /// <summary>
+        /// The box inside the sibling before all of these that is to begin the next page with them, a heading at the end of a section, or null. That sibling is laid out already, so
+        /// only the pass that placed the box can take the break; where it does not run again, the rest of the decision holds.
+        /// </summary>
+        internal CssBox? HeadInTheBoxBefore { get; private init; }
+
+        /// <summary>
         /// Which of §4.3's tiers this decision settled at — how much of what was asked for it could keep.
         /// See <see cref="BreakRelaxation"/> for the ladder.
         /// </summary>
@@ -174,7 +180,24 @@ namespace PeachBrackets.Html.Fragmentation
             var (run, _, trimmed) = TravellingRun(
                 subject, subject.Location.Y, ownPageTop, subjectExtent, destinationBand);
 
-            if (run.Count == 0) return withTheContainer;
+            if (run.Count == 0) return withTheContainer with { HeadInTheBoxBefore = HeadAbove(subject) };
+
+            // A run that begins its own container has that container's break point before it (section 3.1), so the container goes too, with the run above it.
+            while (BreakPropagation.AnchorForBreakBefore(run[0]) is var outer && !ReferenceEquals(outer, run[0])
+                   && outer.Location.Y >= ownPageTop - HtmlContainerInt.PageBoundaryEpsilon
+                   && CanTravelTo(outer, box.ActualBottom - outer.Location.Y, destinationBand))
+            {
+                subject = outer;
+                (run, _, trimmed) = TravellingRun(subject, subject.Location.Y, ownPageTop, box.ActualBottom - subject.Location.Y, destinationBand);
+
+                if (run.Count == 0)
+                {
+                    return alone with
+                    {
+                        BeforeBox = subject, Subject = subject, Reason = EarlyBreakReason.KeepWithNext, Relaxation = BreakRelaxation.None, HeadInTheBoxBefore = HeadAbove(subject)
+                    };
+                }
+            }
 
             // The retained run's own top lands where this box would have gone alone; the box follows at
             // its original distance below it, so the spacing inside the group is preserved.
@@ -184,9 +207,26 @@ namespace PeachBrackets.Html.Fragmentation
                 Subject = subject,
                 KeepWithNextRun = run,
                 Reason = EarlyBreakReason.KeepWithNext,
-                Relaxation = trimmed ? BreakRelaxation.RunTrimmed : BreakRelaxation.None
+                Relaxation = trimmed ? BreakRelaxation.RunTrimmed : BreakRelaxation.None,
+                HeadInTheBoxBefore = trimmed ? null : HeadAbove(run[0])
             };
+
+            CssBox? HeadAbove(CssBox first) => HeadAtTheEndOfTheBoxBefore(first, ownPageTop, box.ActualBottom, destinationBand);
         }
+
+        /// <summary>
+        /// The heading at the end of the box before <paramref name="first"/> that is to begin the next page with it (see <see cref="HeadInTheBoxBefore"/>), or null.
+        /// </summary>
+        /// <param name="first">the box the break would fall before</param>
+        /// <param name="ownPageTop">the content top of the page being left</param>
+        /// <param name="bottom">where what has to find room below the heading ends on that page</param>
+        /// <param name="room">the height there is for both on the next one</param>
+        internal static CssBox? HeadAtTheEndOfTheBoxBefore(CssBox first, double ownPageTop, double bottom, double room) =>
+            DomUtils.GetPreviousSibling(first, false) is { } above && BreakPropagation.HeadAtTheEndOf(above, first, FragmentationContext.Page) is { } head
+            && head.Location.Y >= ownPageTop - HtmlContainerInt.PageBoundaryEpsilon && !BeginsThePage(head, ownPageTop)
+            && bottom - head.Location.Y <= room
+                ? head
+                : null;
 
         /// <summary>
         /// The most of <paramref name="subject"/>'s preceding keep-with-next run that can travel with it
@@ -309,14 +349,24 @@ namespace PeachBrackets.Html.Fragmentation
         {
             for (var inner = box; inner.ParentBox is { } parent; inner = parent)
             {
+                // Items and cells stand beside each other, and items in an order of their own.
+                var display = parent.DerivedStyle.ActualDisplay;
+                var placesItems = display is Keywords.Flex or Keywords.Grid or Keywords.TableRow;
                 foreach (var sibling in parent.Boxes)
                 {
-                    if (ReferenceEquals(sibling, inner)) break;
+                    if (ReferenceEquals(sibling, inner))
+                    {
+                        if (placesItems) continue;
+                        break;
+                    }
+
                     if (sibling.DerivedStyle.ActualDisplay is Keywords.None || (sibling.IsOutOfFlow && !sibling.IsFloated)) continue;
+                    if (placesItems && sibling.Location.Y > inner.Location.Y - HtmlContainerInt.PageBoundaryEpsilon) continue;
                     if (sibling.ActualBottom > pageTop + HtmlContainerInt.PageBoundaryEpsilon) return false;
                 }
 
-                if (parent.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem)) return false;
+                if (display is Keywords.TableRow or Keywords.TableCell or Keywords.TableRowGroup or Keywords.Table) continue;
+                if (!placesItems && display is not (Keywords.Block or Keywords.ListItem)) return false;
                 if (parent.Location.Y >= pageTop && (parent.ActualBorderTopWidth > 0 || (parent.ActualPaddingTop > 0 && parent.HasOwnBackground))) return false;
             }
 

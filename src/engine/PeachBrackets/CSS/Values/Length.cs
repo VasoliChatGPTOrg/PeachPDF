@@ -649,13 +649,13 @@ namespace PeachBrackets.Css
 
         public override string ToString()
         {
-            var unit = Value == 0f ? string.Empty : UnitString;
+            var unit = Value == 0f && Type is not Unit.Percent ? string.Empty : UnitString;
             return string.Concat(Value.ToString(), unit);
         }
 
         public string ToString(string format, IFormatProvider formatProvider)
         {
-            var unit = Value == 0f ? string.Empty : UnitString;
+            var unit = Value == 0f && Type is not Unit.Percent ? string.Empty : UnitString;
             return string.Concat(Value.ToString(format, formatProvider), unit);
         }
     }

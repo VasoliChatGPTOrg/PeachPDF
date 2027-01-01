@@ -41,20 +41,52 @@ namespace PeachBrackets.Html.Dom
 
             var height = ClientTop - Location.Y + bottom - top;
             var pageTop = container.PageTopOf(slot);
-            var (run, extraAbove, _) = EarlyBreak.TravellingRun(this, Location.Y, pageTop, height, container.PageBandHeightOf(slot + 1));
+            var (run, _, _) = EarlyBreak.TravellingRun(this, Location.Y, pageTop, height, container.PageBandHeightOf(slot + 1));
 
+            if (TakesTheHeadingAtTheEndOfTheBoxBefore(run.Count > 0 ? run[0] : this, slot, Location.Y + height)) return true;
             if (run.Count == 0) return false;
 
-            if (IsLaidOutAgainWithTheRunAboveIt)
+            RequestBreakBefore(container.PageTopOf(slot + 1));
+            return true;
+        }
+
+        /// <summary>
+        /// Has the pass run again that placed a heading at the end of the box before <paramref name="first"/>, which is this box or the run above it that goes to the page after
+        /// <paramref name="slot"/> with it, for the heading to begin that page. This box then only ends the pass.
+        /// </summary>
+        internal bool TakesTheHeadingAtTheEndOfTheBoxBefore(CssBox first, int slot, double bottomOfTheFirstContent)
+        {
+            if (HtmlContainer is not { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } } container) return false;
+
+            var top = container.PageTopOf(slot + 1);
+            if (EarlyBreak.HeadAtTheEndOfTheBoxBefore(first, container.PageTopOf(slot), bottomOfTheFirstContent, container.PageBandHeightOf(slot + 1)) is not { } head
+                || !container.RequestPassRewind(head, top))
             {
-                RequestBreakBefore(container.PageTopOf(slot + 1));
-                return true;
+                return false;
             }
 
-            var offset = container.PageTopOf(slot + 1) - Location.Y + extraAbove;
-            foreach (var member in run) member.OffsetTop(offset);
+            RequestBreakBefore(top);
+            return true;
+        }
 
-            StartAgainAt(Location.Y + offset);
+        /// <summary>
+        /// Sends this multi-column container from the foot of page <paramref name="slot"/> to the next, where there is room for what it begins with, which ends at
+        /// <paramref name="bottomOfTheFirstContent"/>: with the boxes above it that stay with it, and the containers it begins.
+        /// </summary>
+        /// <returns>Whether it goes there as a box. One that an engine of its own places goes on there instead.</returns>
+        internal bool GoesToTheNextPageWhole(int slot, double bottomOfTheFirstContent)
+        {
+            if (PositionAssignedByEngine || IsPartOfAVerticalFlow || !PlacesItselfAsBlockBox) return false;
+
+            ActualBottom = bottomOfTheFirstContent;
+            var top = HtmlContainer!.PageTopOf(slot + 1);
+
+            if (TakesTheHeadingAtTheEndOfTheBoxBefore(this, slot, bottomOfTheFirstContent)) return true;
+
+            if (IsLaidOutAgainWithTheRunAboveIt) RequestBreakBefore(top);
+            else if (EarlyBreak.Discover(this, top, EarlyBreakReason.KeepWithNext) is var decision && ReferenceEquals(decision.BeforeBox, this)) StartAgainAt(top);
+            else TakeEarlyBreak(decision);
+
             return true;
         }
     }

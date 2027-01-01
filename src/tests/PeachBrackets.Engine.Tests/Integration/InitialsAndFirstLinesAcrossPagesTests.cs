@@ -163,7 +163,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task AParagraphStartsAColumnWithItsFirstLine(string css)
         {
             const string first = "three four five six seven eight nine";
-            var drawn = await Draw(css, $"{Filler(52)}<div style='columns:2;column-gap:10pt'><p>Tone {first}</p><p>Kten</p></div>");
+            // One line is enough at the foot of the page: with the orphans of two, for which there is no room, the whole container begins on the next page.
+            var drawn = await Draw("p{orphans:1;widows:1}" + css, $"{Filler(52)}<div style='columns:2;column-gap:10pt'><p>Tone {first}</p><p>Kten</p></div>");
 
             var word = drawn.Single(d => d.Text is "Kten" or "ten");
             Assert.Equal(1, word.Page);

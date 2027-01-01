@@ -58,7 +58,7 @@ namespace PeachBrackets.Engine.Tests.CSS
 
         [Fact]
         public void APositionOmittedInOneLayer_IsTheInitialPositionThere() =>
-            Assert.Equal(["center, 0 0"], Expand("background: url(a.png) center, url(b.png)", "background-position"));
+            Assert.Equal(["center, 0% 0%"], Expand("background: url(a.png) center, url(b.png)", "background-position"));
 
         [Theory]
         [InlineData("url(a.png), url(b.png)")]

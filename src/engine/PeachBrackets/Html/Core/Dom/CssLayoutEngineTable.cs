@@ -4369,8 +4369,18 @@ namespace PeachBrackets.Html.Dom
                 return startY;
             }
 
+            // A table that was put at the top of the next page for an avoid it cannot keep left the heading above it where it is: they have no room together.
+            var offset = CalculatePageBreakOffset(container, tableTop, slot);
+            var withTheHeadingsAbove = !_tableBox.HasGivenUpItsAvoid || offset > HtmlContainerInt.PageBoundaryEpsilon;
+
+            if (withTheHeadingsAbove && _enclosingGrid is null && _tableBox.TakesTheHeadingAtTheEndOfTheBoxBefore(_tableBox, slot, tableTop + height))
+            {
+                PutHeaderFooterBackInTree();
+                return startY;
+            }
+
             // The next pass lays out a heading above it again, which may have stood beside a float here.
-            if (_enclosingGrid is null && _tableBox.IsLaidOutAgainWithTheRunAboveIt
+            if (withTheHeadingsAbove && _enclosingGrid is null && _tableBox.IsLaidOutAgainWithTheRunAboveIt
                 && EarlyBreak.TravellingRun(_tableBox, tableTop, pages.PageTopOf(slot), height, pages.PageBandHeightOf(slot) - RepeatedFooterHeight).Run.Count > 0)
             {
                 PutHeaderFooterBackInTree();
@@ -4378,8 +4388,8 @@ namespace PeachBrackets.Html.Dom
                 return startY;
             }
 
-            var offset = PullKeepWithNextRun(container, tableTop, CalculatePageBreakOffset(container, tableTop, slot), slot,
-                pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
+            if (withTheHeadingsAbove)
+                offset = PullKeepWithNextRun(container, tableTop, offset, slot, pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
 
             // OffsetTop and not a new Location: the page name the table registered moves with it before the rows are divided over pages (issue #149). The captions
             // are children of the table, the header is detached from it.
@@ -6649,6 +6659,8 @@ namespace PeachBrackets.Html.Dom
             var room = pages.PageBandHeightOf(slot) - RepeatedFooterHeight;
 
             PutHeaderFooterBackInTree();
+
+            if (_tableBox.TakesTheHeadingAtTheEndOfTheBoxBefore(_tableBox, slot, tableTop + height)) return;
 
             if (_tableBox.IsLaidOutAgainWithTheRunAboveIt && EarlyBreak.TravellingRun(_tableBox, tableTop, pages.PageTopOf(slot), height, room).Run.Count > 0)
             {

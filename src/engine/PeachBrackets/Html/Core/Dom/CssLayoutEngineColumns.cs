@@ -446,6 +446,8 @@ namespace PeachBrackets.Html.Dom
                         htmlContainer, originalRight, recordedSoFar, cappedByHeight,
                         segIndex + 1 < segments.Count ? segments[segIndex + 1].Children[0] : null);
 
+                    if (filledColumns == WentToTheNextPage) return;
+
                     ruleSegments.AddRange(runRuleSegments);
                 }
 
@@ -519,6 +521,7 @@ namespace PeachBrackets.Html.Dom
             // the end of instead (css-break-3 §5.5; box-decoration-break: slice).
             columnsBox.ActualBottom = Math.Max(boxTop, contentBottomOverall)
                 + (carry is null ? columnsBox.ActualPaddingBottom + columnsBox.ActualBorderBottomWidth : 0);
+            if (columnsBox.ItemContentSizeEverPinned) columnsBox.EndOfItsColumns = columnsBox.ActualBottom;
 
             // The column loop narrowed the container to one column at a time, and the shared child loop
             // walks every box - so an out-of-flow child resolved its position against a *column*. The
@@ -783,6 +786,15 @@ namespace PeachBrackets.Html.Dom
                 htmlContainer.ActualSize = actualSizeBeforeVirtualPass;
 
                 columnsBox.ActualRight = originalRight;
+
+                if (BeginsOnTheNextPage(columnsBox, children, boxTop, startSlot, htmlContainer) is { } firstBottom)
+                {
+                    if (columnsBox.ColumnSegmentHead is null && columnsBox.GoesToTheNextPageWhole(startSlot, firstBottom)) return (null, boxTop, WentToTheNextPage, []);
+
+                    PassRewind.RollBackTo(resume, reached, rearm: true);
+                    var first = columnsBox.Boxes.IndexOf(children[0]);
+                    return (new BlockBreakToken(columnsBox, startSlot, first, null, IsBreakBefore: true, null), boxTop, 0, []);
+                }
             }
 
             // column-fill: balance (the default) aims for equal-height columns rather than filling each
@@ -1064,6 +1076,33 @@ namespace PeachBrackets.Html.Dom
             bool HoldsAFloat() => floats.Count > 0 || children.Exists(HasAFloat);
 
             static bool HasAFloat(CssBox box) => box.IsFloated || box.Boxes.Exists(HasAFloat);
+        }
+
+        /// <summary>Stands for the number of columns filled where the container is to be laid out again on the next page.</summary>
+        private const int WentToTheNextPage = -1;
+
+        /// <summary>
+        /// Whether the first column has no room at the foot of its page for what the text begins with (a heading and the lines it stays with, the first
+        /// <c>orphans</c> lines), and the next page has. Left there, it began with less than that, or stayed empty and the text began in the second column.
+        /// </summary>
+        /// <returns>Where that content ends, when it goes to the next page; else null.</returns>
+        private static double? BeginsOnTheNextPage(CssBox columnsBox, List<CssBox> children, double boxTop, int startSlot, HtmlContainerInt htmlContainer)
+        {
+            if (!htmlContainer.HasRealPageGrid || htmlContainer.CurrentFragmentainer is not { IsFragmenting: true, HasOwnBand: false } || RootsItsOwnFormattingContext(columnsBox, htmlContainer)) return null;
+
+            // At the top of a page there is no better place.
+            var top = columnsBox.ColumnSegmentHead is null ? columnsBox.Location.Y : boxTop;
+            if (top <= htmlContainer.PageTopOf(startSlot) + HtmlContainerInt.PageBoundaryEpsilon) return null;
+
+            // A page break forced before the text takes the container there without this.
+            if (LineRelocation.ForcedBreakBefore(children[0]) is not null) return null;
+
+            var floated = children.Find(static child => child.IsFloated);
+            return CssBox.BottomOfTheFirstContent(children, floated) is { } bottom
+                && bottom > htmlContainer.PageBottomOf(startSlot) - htmlContainer.TotalBandEndReservationFor(startSlot) + HtmlContainerInt.PageBoundaryEpsilon
+                && bottom - top <= htmlContainer.PageBandHeightOf(startSlot + 1)
+                ? bottom
+                : null;
         }
 
         /// <summary>How many overflow columns a container makes at most, which stops content that cannot be divided (a box taller than the column) from making them for ever.</summary>
@@ -1394,9 +1433,12 @@ namespace PeachBrackets.Html.Dom
                         : double.NegativeInfinity;
 
                     var floatsGoingOn = FloatsBesideTheBreaks(carry, columnsBox.PendingBreakToken);
-                    columnBottom = Math.Max(MaxBottomOf(children, placedBelow, beyond, settledAbove, out var measured), MaxBottomOf(floatsGoingOn, floatsGoingOn.Count, beyond, double.NegativeInfinity, out _));
+                    // A column balanced to its words may end with the last of them; the line goes on below it, as far as the page or the outer column does.
+                    var foot = previousContext is { HasOwnBand: true } outer ? outer.BandBottom
+                        : htmlContainer.HasRealPageGrid ? htmlContainer.PageBottomOf(startSlot) - htmlContainer.TotalBandEndReservationFor(startSlot)
+                        : double.PositiveInfinity;
+                    columnBottom = Math.Max(MaxBottomOf(children, placedBelow, beyond, settledAbove, foot, out var measured), MaxBottomOf(floatsGoingOn, floatsGoingOn.Count, beyond, double.NegativeInfinity, foot, out _));
                     htmlContainer.RecordColumnBottomMeasure(measured);
-
 
                     // This column's geometry, handed over while the boxes still hold it. A child
                     // continuing into the next column is laid out again there, at that column's own
@@ -1806,7 +1848,7 @@ namespace PeachBrackets.Html.Dom
             var beyond = new BoxesBeyondColumn();
             AddBoxesBeyond(token, beyond);
 
-            return DeepestBottomOf(box, beyond);
+            return DeepestBottomOf(box, beyond, foot: double.NegativeInfinity);
         }
 
         private static void AddBoxesBeyond(BreakToken? token, BoxesBeyondColumn beyond)
@@ -1949,7 +1991,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
         }
-        private static double MaxBottomOf(List<CssBox> children, int limit, BoxesBeyondColumn beyond, double settledAbove, out int measured)
+        private static double MaxBottomOf(List<CssBox> children, int limit, BoxesBeyondColumn beyond, double settledAbove, double foot, out int measured)
         {
             var bottom = double.MinValue;
             measured = 0;
@@ -1962,7 +2004,7 @@ namespace PeachBrackets.Html.Dom
                 if (child.PlacesItselfAsBlockBox && child.ActualBottom < settledAbove) continue;
 
                 measured++;
-                bottom = Math.Max(bottom, DeepestBottomOf(child, beyond));
+                bottom = Math.Max(bottom, DeepestBottomOf(child, beyond, foot));
             }
 
             return bottom is double.MinValue ? 0 : bottom;
@@ -1992,13 +2034,14 @@ namespace PeachBrackets.Html.Dom
         /// finished with, so asking one how far down it reaches names the wrong box.
         /// </para>
         /// </remarks>
-        private static double DeepestBottomOf(CssBox box, BoxesBeyondColumn beyond)
+        private static double DeepestBottomOf(CssBox box, BoxesBeyondColumn beyond, double foot)
         {
             var bottom = box.PlacesItselfAsBlockBox ? box.ActualBottom : double.MinValue;
 
             foreach (var line in box.LineBoxes)
             {
-                bottom = Math.Max(bottom, line.LineBottom);
+                // The letters end above the line they stand on, where it is higher than they are. At the foot of the column that part of the line is cut off.
+                bottom = Math.Max(bottom, Math.Max(line.LineBottom, Math.Min(foot, line.LineTop + (line.BaselineExtent?.Height ?? 0))));
             }
 
             foreach (var childBox in box.Boxes)
@@ -2006,7 +2049,7 @@ namespace PeachBrackets.Html.Dom
                 // The placeholder of a spanning cell is a child of the table as well as of its row, and says nothing the cell does not.
                 if (childBox is CssSpacingBox || beyond.Contains(childBox)) continue;
 
-                bottom = Math.Max(bottom, DeepestBottomOf(childBox, beyond));
+                bottom = Math.Max(bottom, DeepestBottomOf(childBox, beyond, foot));
             }
 
             return bottom;

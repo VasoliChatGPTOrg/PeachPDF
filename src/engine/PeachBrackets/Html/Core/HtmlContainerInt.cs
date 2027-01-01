@@ -3035,6 +3035,7 @@ namespace PeachBrackets.Html
 
             // A fresh layout starts with every correction available (once per head, once per box); the one this continues has spent some.
             _passesRewoundFor.Clear();
+            _movedInAPass.Clear();
             Root.RearmBreakDecisions();
             _widowsRewinds.Clear();
             _runPullRewind = null;
@@ -3854,6 +3855,7 @@ namespace PeachBrackets.Html
                 _passEntries.Clear();
                 _passEntrySet.Clear();
                 _passesRewoundFor.Clear();
+                _movedInAPass.Clear();
                 _passInvalidations.Clear();
                 _floatsOverPages.Clear();
             }
@@ -4164,6 +4166,51 @@ namespace PeachBrackets.Html
         }
 
         /// <summary>
+        /// Notes that the pass that runs, which went on with <paramref name="box"/>, lays it out from its start at <paramref name="top"/> instead. A later correction that
+        /// runs the pass again has to begin there too: what the pass before held of the box has been taken back.
+        /// </summary>
+        internal void BeginsAgainInThisPass(CssBox box, double top)
+        {
+            if (_passEntries.Count == 0 || _passEntries[^1] is not { Token: { } entered } entry || BeginningAt(entered) is not { } token) return;
+
+            _passEntries[^1] = (entry.Slot, token);
+            _passEntrySet.Add((entry.Slot, token));
+
+            BreakToken? BeginningAt(BreakToken from) => from switch
+            {
+                BlockBreakToken { ChildToken: { } child } block when child.Box == box => block with { ChildToken = null, IsBreakBefore = true, ResumeTopOverride = top },
+                BlockBreakToken { ChildToken: { } child } block => BeginningAt(child) is { } changed ? block with { ChildToken = changed } : null,
+                TableBreakToken table => Changed(table.UnfinishedCells, cell => cell.Token, (cell, changed) => cell with { Token = changed }) is { } cells
+                    ? table with { UnfinishedCells = cells }
+                    : null,
+                FlexBreakToken flex => Changed(flex.UnfinishedItems, item => item.Token, (item, changed) => item with { Token = changed }) is { } items
+                    ? flex with { UnfinishedItems = items }
+                    : null,
+                FlexColumnBreakToken flex => Changed(flex.UnfinishedLines, line => line.ItemToken, (line, changed) => line with { ItemToken = changed }) is { } lines
+                    ? flex with { UnfinishedLines = lines }
+                    : null,
+                GridBreakToken grid => Changed(grid.UnfinishedItems, item => item.Token, (item, changed) => item with { Token = changed }) is { } items
+                    ? grid with { UnfinishedItems = items }
+                    : null,
+                _ => null
+            };
+
+            IReadOnlyList<T>? Changed<T>(IReadOnlyList<T> parts, Func<T, BreakToken?> tokenOf, Func<T, BreakToken, T> with)
+            {
+                for (var i = 0; i < parts.Count; i++)
+                {
+                    if (tokenOf(parts[i]) is not { } part || BeginningAt(part) is not { } changed) continue;
+
+                    T[] result = [.. parts];
+                    result[i] = with(parts[i], changed);
+                    return result;
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Forgets every pass entry from <paramref name="index"/> on, because those passes are about to
         /// run again and the record of them describes a layout that no longer exists.
         /// </summary>
@@ -4307,11 +4354,37 @@ namespace PeachBrackets.Html
         /// </summary>
         private (CssBox Head, double Top)? _runPullRewind;
 
+        /// <summary>Whether an earlier pass runs again once this one ends, so that nothing this one still places stays where it is.</summary>
+        internal bool RunsAnEarlierPassAgain => _runPullRewind is not null;
+
         /// <summary>
         /// The boxes already rewound to in this layout — one rewind per head, so a run that keeps reaching
         /// the same conclusion cannot cycle.
         /// </summary>
         private readonly HashSet<CssBox> _passesRewoundFor = [with(ReferenceEqualityComparer.Instance)];
+
+        /// <summary>
+        /// The boxes that a correction put at the top of a page, each with that place and the pass that laid it out there. A pass that runs again for a later correction has to put
+        /// them there again: each of them asks for it once only. One without a place asks again itself.
+        /// </summary>
+        private readonly List<(CssBox Box, double? Top, int Pass)> _movedInAPass = [];
+
+        /// <summary>Notes that <paramref name="box"/> gave up its <c>avoid</c> and goes to the next page in the pass that runs.</summary>
+        internal void NoteThatItGaveUpItsAvoid(CssBox box) => _movedInAPass.Add((box, null, CurrentPassIndex));
+
+        /// <summary>Repeats in the pass at <paramref name="entry"/>, which is about to run again for <paramref name="head"/>, what was moved in it before.</summary>
+        private void RepeatTheMovesOfPass(int entry, CssBox? head)
+        {
+            _movedInAPass.RemoveAll(moved => moved.Pass > entry);
+
+            foreach (var (box, top, pass) in _movedInAPass)
+            {
+                if (pass != entry) continue;
+
+                if (top is not { } place) box.AsksForItsAvoidAgain();
+                else if (head is null || !DomUtils.IsSelfOrDescendantOf(box, head)) box.BeginAtInThePassRunAgain(place);
+            }
+        }
 
         /// <summary>
         /// Records a request to re-enter the pass that placed <paramref name="head"/>, so a keep-with-next
@@ -4405,7 +4478,9 @@ namespace PeachBrackets.Html
             slot = rewoundSlot;
             token = rewoundToken;
 
-            pull.Head.ResumeAt(null, pull.Top);
+            RepeatTheMovesOfPass(entry, pull.Head);
+            _movedInAPass.Add((pull.Head, pull.Top, entry));
+            pull.Head.BeginAtInThePassRunAgain(pull.Top);
             return true;
         }
 
@@ -4496,10 +4571,12 @@ namespace PeachBrackets.Html
         /// </remarks>
         private bool TryRewindForWidows(ref BreakToken? token)
         {
-            if (RebuildForWidows(token) is not { } rebuilt) return false;
+            // As it was entered, or as a box that began again in it has changed that since (BeginsAgainInThisPass).
+            if (RebuildForWidows(_passEntries[CurrentPassIndex].Token) is not { } rebuilt) return false;
 
             ForgetRecordedByPassesFrom(CurrentPassIndex);
             PassRewind.RollBackTo(rebuilt, Root!.Boxes);
+            RepeatTheMovesOfPass(CurrentPassIndex, head: null);
             TruncatePassEntries(CurrentPassIndex);
 
             token = rebuilt;

@@ -153,6 +153,7 @@ namespace PeachBrackets.Html.Dom
         internal bool _pendingVerticalInlineFinalize;
         internal bool _earlyBreakTaken;
         internal bool _avoidRelaxed;
+        internal double? _placeInThePassRunAgain;
         internal bool _orphansBreakTaken;
         internal EarlyBreak? _requestedChildRestart;
         internal bool _canRestartChildLoop;
@@ -163,6 +164,7 @@ namespace PeachBrackets.Html.Dom
         internal bool ItemContentSizeEverPinned;
         internal bool ShrunkByFlexBelowContent;
         internal bool? MeasuredLowerThanItsContent;
+        internal double? EndOfItsColumns;
         internal string? WidthBeforeItemPin;
         internal string? HeightBeforeItemPin;
         internal bool _resumingIntoTheNextFragmentainer;

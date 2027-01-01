@@ -347,6 +347,7 @@ namespace PeachBrackets.Html
                 ancestor.ActualBottom = ancestor.Location.Y;
 
             _passesRewoundFor.Clear();
+            _movedInAPass.Clear();
             Root.RearmBreakDecisions();
             _widowsRewinds.Clear();
             _runPullRewind = null;

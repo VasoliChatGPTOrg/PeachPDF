@@ -242,15 +242,15 @@ namespace PeachBrackets.Html.Utils
                 var prev = GetPreviousSibling(current, false);
                 var floatsBetween = 0;
 
-                // A float between two blocks as an inline of theirs, a picture for one, is in an anonymous block of its own, which no style gave break values: the float
-                // is no sibling in the flow and leaves the two next to each other. The block goes along with what it stands between.
-                for (; prev is not null && HoldsOnlyFloats(prev); prev = GetPreviousSibling(prev, false))
+                // A float or an absolutely positioned box between two blocks as an inline of theirs, a picture for one, is in an anonymous block of its own, which no style
+                // gave break values: it is no sibling in the flow and leaves the two next to each other. The block goes along with what it stands between.
+                for (; prev is not null && prev.HoldsOnlyOutOfFlowBoxes; prev = GetPreviousSibling(prev, false))
                 {
                     run.Insert(0, prev);
                     floatsBetween++;
                 }
 
-                if (prev is null || !AreKeptTogether(prev, current))
+                if (prev is null || !BreakPropagation.KeepsTogether(prev, current, context))
                 {
                     run.RemoveRange(0, floatsBetween);
                     break;
@@ -261,26 +261,6 @@ namespace PeachBrackets.Html.Utils
             }
 
             return run;
-
-            bool AreKeptTogether(CssBox prev, CssBox current)
-            {
-                // css-break §3.1: a forced break value on either side of the pair takes precedence
-                // over a break-avoidance value on the other - such a pair is never kept together. Both
-                // sides are read through the chains they end and begin, for the same reason the break
-                // point itself is (BreakPropagation).
-                if (BreakPropagation.ForcedBreakAfterAt(prev, context) is not null
-                    || BreakPropagation.ForcedBreakBeforeAt(current, context) is not null)
-                {
-                    return false;
-                }
-
-                return BreakValues.AvoidsBreak(prev.BreakAfter.Value, context)
-                       || BreakValues.AvoidsBreak(current.BreakBefore.Value, context);
-            }
-
-            static bool HoldsOnlyFloats(CssBox box) =>
-                box is { IsAnonymousBox: true, IsBlock: true, Boxes.Count: > 0 }
-                && box.Boxes.Exists(child => child.IsFloated) && box.Boxes.TrueForAll(child => child.IsOutOfFlow || child.IsSpaceOrEmpty);
         }
 
         /// <summary>

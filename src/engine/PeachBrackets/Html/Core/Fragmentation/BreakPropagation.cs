@@ -122,6 +122,78 @@ namespace PeachBrackets.Html.Fragmentation
         }
 
         /// <summary>
+        /// Whether a break between two siblings next to each other is to be avoided. Both are read through the boxes they end and begin with, and a forced break on either side
+        /// takes precedence over an <c>avoid</c> on the other (§3.1).
+        /// </summary>
+        internal static bool KeepsTogether(CssBox earlier, CssBox later, FragmentationContext context) =>
+            ForcedBreakAfterAt(earlier, context) is null && ForcedBreakBeforeAt(later, context) is null
+            && (AvoidsBreakAfter(earlier, context) || AvoidsBreakBefore(later, context));
+
+        /// <summary>
+        /// Whether a break after <paramref name="box"/> is to be avoided, also for its last child: a heading in a box of its own. One that can be divided above that child does not go
+        /// to the next page as a whole for it.
+        /// </summary>
+        private static bool AvoidsBreakAfter(CssBox box, FragmentationContext context)
+        {
+            if (BreakValues.AvoidsBreak(box.BreakAfter.Value, context)) return true;
+            if (box.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid) return ItemsAvoidABreakAfter(box, context);
+            if (LastInFlowChild(box) is not { } last || !PropagatesBreakAfterOutward(last) || !AvoidsBreakAfter(last, context)) return false;
+
+            CssBox? earlier = null;
+            foreach (var child in box.Boxes)
+            {
+                if (!IsInFlow(child)) continue;
+                if (earlier is not null && !KeepsTogether(earlier, child, context)) return false;
+
+                earlier = child;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// The same for a flex or grid container. What a break after the items beside each other on one line is to do, is what any of them says: a heading with a date beside it.
+        /// Where there may be more lines than one, all of the items have to ask for it.
+        /// </summary>
+        private static bool ItemsAvoidABreakAfter(CssBox container, FragmentationContext context)
+        {
+            var isOneRow = container.DerivedStyle.ActualDisplay is Keywords.Flex && container.FlexWrap.Value is FlexWrap.NoWrap
+                && container.FlexDirection.Value is FlexDirection.Row or FlexDirection.RowReverse;
+            var found = false;
+
+            foreach (var item in container.Boxes)
+            {
+                if (!IsInFlow(item)) continue;
+
+                found = AvoidsBreakAfter(item, context);
+                if (found == isOneRow) return found;
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// The first of the boxes at the end of <paramref name="earlier"/> that are to stay with <paramref name="later"/>, its next sibling, where a break before it divides
+        /// <paramref name="earlier"/>: a section that ends with the heading of the next one. Null when there is none, or where the whole box stays with it.
+        /// </summary>
+        internal static CssBox? HeadAtTheEndOf(CssBox earlier, CssBox later, FragmentationContext context)
+        {
+            if (ForcedBreakAfterAt(earlier, context) is not null || ForcedBreakBeforeAt(later, context) is not null || AvoidsBreakAfter(earlier, context)) return null;
+
+            var last = LastInFlowChild(earlier);
+            while (last is not null && PropagatesBreakAfterOutward(last) && !AvoidsBreakAfter(last, context)) last = LastInFlowChild(last);
+            if (last is null || !PropagatesBreakAfterOutward(last)) return null;
+
+            while (DomUtils.GetPreviousSibling(last, false) is { } above && KeepsTogether(above, last, context)) last = above;
+
+            return last;
+        }
+
+        private static bool AvoidsBreakBefore(CssBox box, FragmentationContext context) =>
+            BreakValues.AvoidsBreak(box.BreakBefore.Value, context)
+            || (FirstInFlowChild(box) is { } first && PropagatesBreakBeforeOutward(first) && AvoidsBreakBefore(first, context));
+
+        /// <summary>
         /// Combines two forced break values that apply at one break point, per §3.1's "if multiple forced
         /// break values apply, all of them are honored".
         /// </summary>
@@ -196,12 +268,14 @@ namespace PeachBrackets.Html.Fragmentation
         /// fragmentainer. A captioned table's grid decoration box (<see cref="CssBox.TableGridDecorationBox"/>,
         /// issue #721) is excluded for the identical reason: it is that table's own <c>Boxes[0]</c>, ahead of
         /// the caption a forced break-before/after should actually be read from and propagated on behalf of.
+        /// So is the anonymous block around boxes that are out of the flow, a date in the margin of a block for one: it has no content of its own.
         /// </remarks>
         private static bool IsInFlow(CssBox box) =>
             box.DerivedStyle.ActualDisplay != Keywords.None
             && box.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed or PositionMode.Running)
             && !box.IsFloated
             && !CssBox.IsOutsideMarker(box)
-            && !box.IsTableGridDecorationBox;
+            && !box.IsTableGridDecorationBox
+            && !box.HoldsOnlyOutOfFlowBoxes;
     }
 }

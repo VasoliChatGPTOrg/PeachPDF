@@ -7647,8 +7647,8 @@ namespace PeachBrackets.Html.Dom
         /// <returns>the inline position of the place, and whether it is where the box's right edge goes</returns>
         internal static (double X, bool IsRightEdge) StaticPositionOfALineAt(CssBox block, CssBox box, double top)
         {
-            var left = block.ClientLeft;
-            var right = block.ClientRight;
+            // The floats before the block reach into it unless it is a formatting context of its own.
+            var (left, right) = DomUtils.KeepsOuterFloatsOut(block) ? (block.ClientLeft, block.ClientRight) : LinesBesideEarlierFloats(block, top);
 
             // The floats before the box among the block's children that reach down to the line's top: the line is narrowed to leave them clear.
             foreach (var sibling in block.Boxes)

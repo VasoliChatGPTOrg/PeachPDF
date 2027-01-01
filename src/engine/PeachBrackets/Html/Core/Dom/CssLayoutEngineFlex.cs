@@ -663,6 +663,9 @@ namespace PeachBrackets.Html.Dom
 
         private const int MaxPerPageAttempts = 3;
 
+        /// <summary>What an item sized to its content is wider than that, so that its text does not wrap for a rounding error.</summary>
+        private const double RoomForRounding = 0.01;
+
         /// <summary>The room for the lines of a vertical item that is measured at the length of its content: more than any text needs.</summary>
         internal const double UnlimitedLineRoom = 1e6;
 
@@ -864,7 +867,7 @@ namespace PeachBrackets.Html.Dom
                         //
                         // The sub-pixel epsilon is for the layout at this very width: the measure adds the widths of the words in another order than the line
                         // does, and a shortfall of a few ULPs wrapped text that fits (#1154).
-                        maxContent = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
+                        maxContent = await CssLayoutEngine.GetMaxContentWidth(g, box) + RoomForRounding;
                     }
 
                     // The ratio of the item makes its width of a height that is known, and the limits of its height are limits of its width.
@@ -1007,6 +1010,9 @@ namespace PeachBrackets.Html.Dom
                 sizes[i] = Math.Clamp(items[i].FlexBaseSize, minimums[i], maximums[i]);
                 used += sizes[i] + items[i].MarginBefore + items[i].MarginAfter;
             }
+
+            // A container sized to its content measured these items without the room for rounding they were given: they fill it exactly, and give up nothing.
+            if (_mainAxisIsPhysicalX && used > available && used - available <= RoomForRounding * (items.Count + 1)) available = used;
 
             var grows = used < available;
             var factors = new double[items.Count];
@@ -2780,9 +2786,16 @@ namespace PeachBrackets.Html.Dom
             var finishedLines = seedFinishedLines is not null ? new List<int>(seedFinishedLines) : [];
             var unfinishedLines = new List<ColumnLineCursor>();
 
+            // The lines stand beside each other: each begins on the page that is being filled, and the pass has got as far as the furthest of them.
+            var filling = container.CurrentFragmentainer!;
+            var from = filling.SlotIndex;
+            var reached = from;
+
             for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
             {
                 if (finishedLines.Contains(lineIndex)) continue;
+
+                filling.StepBackTo(from);
 
                 var items = lines[lineIndex];
                 var seed = seedCursors?.FirstOrDefault(c => c.LineIndex == lineIndex);
@@ -2809,7 +2822,11 @@ namespace PeachBrackets.Html.Dom
                         break;
                     }
 
+                    // One that begins on a later page is laid out from there: from the page before, its first content broke to that page and lost its margin.
+                    if (itemResume is null && inColumns is null) LineRelocation.StepToTheLine(container, [box]);
+
                     await ItemContentCommit.CommitLayout(g, box, itemResume);
+                    reached = Math.Max(reached, filling.SlotIndex);
 
                     if (box.PendingBreakToken is { } token)
                     {
@@ -2833,6 +2850,8 @@ namespace PeachBrackets.Html.Dom
                 else
                     finishedLines.Add(lineIndex);
             }
+
+            filling.StepOverTo(reached);
 
             if (unfinishedLines.Count > 0)
             {

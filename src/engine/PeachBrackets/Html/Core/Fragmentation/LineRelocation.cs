@@ -443,7 +443,7 @@ namespace PeachBrackets.Html.Fragmentation
             /// <summary>
             /// Where the first content of the items of a line at <paramref name="naturalTop"/> ends when the page does not hold it for each of them, null when it does.
             /// Such an item would begin with a line alone on the page, or go on without a line on it while the items beside it stay: the whole line goes on instead,
-            /// where the next page has the room.
+            /// where the next page has the room. A paragraph that goes on whole for its <c>widows</c> leaves the items beside it where they are, as in browsers.
             /// </summary>
             private double? LeavesAnItemWithoutItsFirstContent(IReadOnlyList<CssBox> boxes, double top, double naturalTop)
             {
@@ -456,7 +456,7 @@ namespace PeachBrackets.Html.Fragmentation
 
                 foreach (var box in boxes)
                 {
-                    if (box.ActualBottom - top + naturalTop <= pageBottom || CssBox.BottomOfTheFirstContent(box) is not { } bottom) continue;
+                    if (box.ActualBottom - top + naturalTop <= pageBottom || CssBox.BottomOfTheFirstContent(box, withItsWidows: boxes.Count == 1) is not { } bottom) continue;
 
                     bottom += naturalTop - top;
                     if (bottom > pageBottom) lowest = Math.Max(lowest ?? bottom, bottom);

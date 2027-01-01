@@ -3900,6 +3900,33 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private bool _avoidRelaxed { get => _rare is null ? default(bool) : _rare._avoidRelaxed; set { if (_rare is null) { if (EqualityComparer<bool>.Default.Equals(value, default(bool))) return; _rare = new BoxRareState(); } _rare._avoidRelaxed = value; } }
 
+        /// <summary>Whether this box did not fit on a page, and was put at the top of one and divided there, for all that it asks not to be broken.</summary>
+        internal bool HasGivenUpItsAvoid => _avoidRelaxed;
+
+        /// <summary>
+        /// The top at which a correction that sent the layout back to an earlier pass places this box. It holds for the pass that fills the page and not for a measurement
+        /// before it: an item or a cell around the box is measured first.
+        /// </summary>
+        private double? _placeInThePassRunAgain
+        {
+            get => _rare?._placeInThePassRunAgain;
+            set
+            {
+                if (value is null && _rare is null) return;
+                (_rare ??= new BoxRareState())._placeInThePassRunAgain = value;
+            }
+        }
+
+        /// <summary>Has this box laid out from its start at <paramref name="top"/> by the earlier pass that runs again for it.</summary>
+        internal void BeginAtInThePassRunAgain(double top)
+        {
+            ResumeAt(null, null);
+            _placeInThePassRunAgain = top;
+        }
+
+        /// <summary>Takes that back, for a pass that runs again and lays this box out from where it was before it moved.</summary>
+        internal void AsksForItsAvoidAgain() => _avoidRelaxed = false;
+
         /// <summary>
         /// Whether the break before this box has already been moved once for <c>orphans</c> in this layout.
         /// </summary>
@@ -4464,11 +4491,13 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Where an absolutely positioned <paramref name="child"/>'s top edge will be placed, before the frame
         /// places it: its containing block's edge plus its margin and <c>top</c> offset, as
-        /// <c>ResolveBlockChildOffset</c> computes it. The fragmentainer slot that contains it is the one the box's
-        /// own layout passes start in.
+        /// <see cref="CommitBlockChildOffset"/> computes it, or its static position when it has neither <c>top</c> nor <c>bottom</c>.
+        /// The fragmentainer slot that contains it is the one the box's own layout passes start in.
         /// </summary>
         private static double AbsoluteTopBeforePlacement(CssBox child)
         {
+            if (child.ParentBox?.StaticPositionIn(child)?.Top is { } staticTop) return staticTop + child.ActualMarginTop;
+
             var ancestor = DomUtils.GetNearestPositionedAncestor(child);
             var inlineContainingBlock = DomUtils.InlineContainingBlockOf(ancestor);
             var containingBlockTop = inlineContainingBlock?.Top ?? ancestor.Location.Y + ancestor.ActualBorderTopWidth;
@@ -4581,6 +4610,11 @@ namespace PeachBrackets.Html.Dom
                 // The same one-shot channel a break-before uses, for the same reason: the target has
                 // already been worked out and must not be re-derived here.
                 child._resumeTopOverride = retryTop;
+                if (resume is not null) child.HtmlContainer?.BeginsAgainInThisPass(child, retryTop);
+
+                // What the child held may have taken the pass further than the page it begins on now.
+                if (child.HtmlContainer is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } filled } pages)
+                    filled.StepBackTo(Math.Max(filled.OpenedAtSlot, pages.SlotStartingAt(retryTop)));
 
                 // The retry below lays child's own children out again from the start, exactly as a
                 // fresh pass would - so they need the same rollback every other from-the-start pass
@@ -4962,6 +4996,7 @@ namespace PeachBrackets.Html.Dom
                 _escapedForcedBreakBlankSlot = null;
                 _orphansBreakTaken = false;
                 _avoidRelaxed = false;
+                _placeInThePassRunAgain = null;
                 _linesLeftForWidows = null;
 
                 // A box can end one layout generation sitting in "reset, not yet re-entered" state (e.g.
@@ -5148,12 +5183,21 @@ namespace PeachBrackets.Html.Dom
         internal bool? MeasuredLowerThanItsContent { get => _rare?.MeasuredLowerThanItsContent; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.MeasuredLowerThanItsContent = value; } }
 
         /// <summary>
+        /// Where the columns of this multi-column item of a flex or grid container end on the last page they were laid out on, with the padding and border below them: the
+        /// longest column, which the boxes that go on in a later column say nothing of. Null for any other box.
+        /// </summary>
+        internal double? EndOfItsColumns { get => _rare?.EndOfItsColumns; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.EndOfItsColumns = value; } }
+
+        /// <summary>
         /// What <see cref="StyleCarrier.Width"/>/<see cref="StyleCarrier.Height"/> held before
         /// <see cref="Fragmentation.ItemContentCommit.CommitLayout"/> first pinned them, saved so a later
         /// layout generation can measure this item against what the author wrote rather than against the
         /// previous generation's result - see <see cref="Fragmentation.ItemContentCommit.UnpinIfPinned"/>.
         /// </summary>
         internal string? WidthBeforeItemPin { get => _rare is null ? default(string?) : _rare.WidthBeforeItemPin; set { if (_rare is null) { if (EqualityComparer<string?>.Default.Equals(value, default(string?))) return; _rare = new BoxRareState(); } _rare.WidthBeforeItemPin = value; } }
+
+        /// <summary>The width the author wrote, also where a flex or grid container has since pinned this item at the width it gave it.</summary>
+        private string WidthAsWritten => (ItemContentSizeEverPinned ? WidthBeforeItemPin : Width) ?? Keywords.Auto;
 
         /// <inheritdoc cref="WidthBeforeItemPin"/>
         internal string? HeightBeforeItemPin { get => _rare is null ? default(string?) : _rare.HeightBeforeItemPin; set { if (_rare is null) { if (EqualityComparer<string?>.Default.Equals(value, default(string?))) return; _rare = new BoxRareState(); } _rare.HeightBeforeItemPin = value; } }
@@ -5624,7 +5668,8 @@ namespace PeachBrackets.Html.Dom
             && child.HtmlContainer is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } filling }
             && Math.Abs(top - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
             && Math.Abs(filling.BandBottom - boundary.AbsoluteBandBottom) <= HtmlContainerInt.PageBoundaryEpsilon
-            && (filling.HeaderRoomOnTheNextPage is not null || DomUtils.GetPrecedingKeepWithNextRun(child, FragmentationContext.Page).Count > 0);
+            && (filling.HeaderRoomOnTheNextPage is not null || DomUtils.GetPrecedingKeepWithNextRun(child, FragmentationContext.Page).Count > 0
+                || EarlyBreak.HeadAtTheEndOfTheBoxBefore(child, filling.BandTop, top, filling.BandHeight) is not null);
 
         /// <summary>
         /// Whether the content of <paramref name="box"/>, a box that keeps the margins in it (an item, a <c>flow-root</c>), begins at <paramref name="contentTop"/>, exactly at
@@ -5892,11 +5937,11 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Where the content <paramref name="box"/> begins with, and may not be left without, ends: its first <c>orphans</c> lines, what is kept whole, and what a
+        /// Where the content <paramref name="box"/> begins with, and may not be left without, ends: its first <c>orphans</c> lines (or, with <paramref name="withItsWidows"/>, all of them where too few would follow for <c>widows</c>), what is kept whole, and what a
         /// <c>break-after: avoid</c> keeps with either. A table begins with its first row, which its caption and its header stay with. Null where that is not known before
         /// the content is laid out for real (a container with items of its own).
         /// </summary>
-        internal static double? BottomOfTheFirstContent(CssBox box)
+        internal static double? BottomOfTheFirstContent(CssBox box, bool withItsWidows = true)
         {
             if (BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page) || MonolithicContent.IsMonolithicForFragmentation(box))
                 return box.ActualBottom;
@@ -5910,23 +5955,33 @@ namespace PeachBrackets.Html.Dom
 
             if (box.LineBoxes.Count > 0)
             {
-                if (floated is not null && box.LineBoxes[0].LineTop >= floated.ActualBottom - HtmlContainerInt.PageBoundaryEpsilon) return BottomOfTheFirstContent(floated);
+                if (floated is not null && box.LineBoxes[0].LineTop >= floated.ActualBottom - HtmlContainerInt.PageBoundaryEpsilon) return BottomOfTheFirstContent(floated, withItsWidows);
 
-                var last = box.LineBoxes[Math.Min(OrphansOf(box), box.LineBoxes.Count) - 1];
+                // Lines that cannot be divided so that widows has its own too go together.
+                var together = OrphansOf(box);
+                if (withItsWidows && int.TryParse(box.Widows, out var widows) && box.LineBoxes.Count - together < widows) together = box.LineBoxes.Count;
+
+                var last = box.LineBoxes[Math.Min(together, box.LineBoxes.Count) - 1];
                 return last.LineTop + (last.BaselineExtent?.Height ?? box.ActualLineHeight);
             }
 
+            return BottomOfTheFirstContent(box.Boxes, floated, withItsWidows);
+        }
+
+        /// <summary>Where the content that the blocks in <paramref name="boxes"/> begin with ends; <paramref name="floated"/> is the first float among them.</summary>
+        internal static double? BottomOfTheFirstContent(List<CssBox> boxes, CssBox? floated, bool withItsWidows = true)
+        {
             double? kept = null;
 
-            foreach (var child in box.Boxes)
+            foreach (var child in boxes)
             {
-                if (child.DerivedStyle.ActualDisplay == Keywords.None || IsOutsideMarker(child) || child.IsOutOfFlow) continue;
+                if (child.DerivedStyle.ActualDisplay == Keywords.None || IsOutsideMarker(child) || child.IsOutOfFlow || child.HoldsOnlyOutOfFlowBoxes) continue;
 
                 // Text that found no room beside a float it follows is not what the box begins with: the float is, and it may go on over the page.
                 if (kept is null && floated is not null && TopOfTheContentIn(child) >= floated.ActualBottom - HtmlContainerInt.PageBoundaryEpsilon)
-                    return BottomOfTheFirstContent(floated);
+                    return BottomOfTheFirstContent(floated, withItsWidows);
 
-                kept = BottomOfTheFirstContent(child) ?? kept;
+                kept = BottomOfTheFirstContent(child, withItsWidows) ?? kept;
 
                 if (!BreakValues.AvoidsBreak(child.BreakAfter.Value, FragmentationContext.Page)) return kept;
             }
@@ -6252,6 +6307,9 @@ namespace PeachBrackets.Html.Dom
                         && FormattingContextThatKeeps(childBox) is { } keeper
                         && keeper.GoesToTheNextColumn(childBox, floatColumn)) continue;
 
+                    // Asked for before a box around the one that asked sent the layout back to an earlier pass, it is answered there.
+                    if (HtmlContainer is { RunsAnEarlierPassAgain: true }) _requestedChildRestart = null;
+
                     if (_requestedChildRestart is { } restart)
                     {
                         _requestedChildRestart = null;
@@ -6422,12 +6480,14 @@ namespace PeachBrackets.Html.Dom
 
                             if (propagatedTop is { } runTarget
                                 && HtmlContainer?.CurrentFragmentainer is not { HasOwnBand: true }
-                                && EarlyBreak.Discover(childBox, runTarget, EarlyBreakReason.KeepWithNext)
-                                    is { KeepWithNextRun.Count: > 0 } pull)
+                                && EarlyBreak.Discover(childBox, runTarget, EarlyBreakReason.KeepWithNext) is var pull
+                                && !(ReferenceEquals(pull.BeforeBox, childBox) && pull.HeadInTheBoxBefore is null))
                             {
+                                if (GoesBackIntoTheBoxBefore(pull, i)) return true;
+                                if (GoesToAnOuterLoop(pull, i)) return true;
                                 if (EndsThePassBefore(pull, start)) return true;
 
-                                if (TryRestartAt(pull, start, i, ref restartedHeads, out var pulledFrom))
+                                if (!ReferenceEquals(pull.BeforeBox, childBox) && TryRestartAt(pull, start, i, ref restartedHeads, out var pulledFrom))
                                 {
                                     i = pulledFrom - 1;
                                     continue;
@@ -6470,7 +6530,8 @@ namespace PeachBrackets.Html.Dom
                             && childToken.ResumeSlotIndex == row.SlotIndex + 1
                             && !EndsAtAForcedPageBreak(childToken)
                             && (RunHeadAfter(childBox, start - 1, FragmentationContext.Page) ?? i) is var first
-                            && Boxes[first].Location.Y > row.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon)
+                            && Boxes[first].Location.Y > row.ResumeContentTop + HtmlContainerInt.PageBoundaryEpsilon
+                            && !EarlyBreak.BeginsThePage(Boxes[first], row.ResumeContentTop))
                         {
                             PendingBreakToken = new BlockBreakToken(
                                 this, childToken.ResumeSlotIndex, first, null, IsBreakBefore: true, HtmlContainer.PageTopOf(childToken.ResumeSlotIndex));
@@ -6515,12 +6576,14 @@ namespace PeachBrackets.Html.Dom
                             // requirement (§3.1), and this is the only level the run's members are siblings
                             // at.
                             if (HtmlContainer.CurrentFragmentainer is not { HasOwnBand: true }
-                                && EarlyBreak.Discover(childBox, orphanTarget, EarlyBreakReason.OrphansWidows)
-                                    is { KeepWithNextRun.Count: > 0 } orphanPull)
+                                && EarlyBreak.Discover(childBox, orphanTarget, EarlyBreakReason.OrphansWidows) is var orphanPull
+                                && !(ReferenceEquals(orphanPull.BeforeBox, childBox) && orphanPull.HeadInTheBoxBefore is null))
                             {
+                                if (GoesBackIntoTheBoxBefore(orphanPull, i)) return true;
+                                if (GoesToAnOuterLoop(orphanPull, i)) return true;
                                 if (EndsThePassBefore(orphanPull, start)) return true;
 
-                                if (TryRestartAt(orphanPull, start, i, ref restartedHeads, out var orphanFrom))
+                                if (!ReferenceEquals(orphanPull.BeforeBox, childBox) && TryRestartAt(orphanPull, start, i, ref restartedHeads, out var orphanFrom))
                                 {
                                     i = orphanFrom - 1;
                                     continue;
@@ -6581,7 +6644,10 @@ namespace PeachBrackets.Html.Dom
                         // A heading above it goes along; elsewhere than in such a row it was moved when the child asked.
                         var head = childBox.IsLaidOutAgainWithTheRunAboveIt && HtmlContainer?.CurrentFragmentainer is { HasOwnBand: false } row
                                    && !childBox._escapedForcedBreakPending
-                                   && RunHeadAfter(childBox, start, FragmentationContext.Page) is { } above && Boxes[above].Location.Y > row.BandTop
+                                   && RunHeadAfter(childBox, Boxes[start]._layoutWasResumed ? start : start - 1, FragmentationContext.Page) is { } above
+                                   // What the child holds may have taken the pass to the next page already.
+                                   && !EarlyBreak.BeginsThePage(
+                                       Boxes[above], childBox.RequestedBreakBeforeSlot > row.SlotIndex ? row.BandTop : HtmlContainer.PageTopOf(childBox.RequestedBreakBeforeSlot - 1))
                             ? above
                             : i;
                         PendingBreakToken = new BlockBreakToken(
@@ -7479,11 +7545,11 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Whether the boxes that <c>avoid</c> keeps with this one are laid out again on the next page when it goes there, by the pass that fills that page, and not moved:
-        /// in a row of a table that repeats its header or footer, and in a document with floats.
+        /// on the page grid, unlike in a column. They may have stood beside a float, or hold one.
         /// </summary>
         internal bool IsLaidOutAgainWithTheRunAboveIt =>
             HtmlContainer is { CurrentFragmentainer: { HeaderRoomOnTheNextPage: not null } }
-                or { HasFloatedBoxes: true, IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } };
+                or { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false } };
 
         /// <summary>
         /// The index of the earliest member of the keep-with-next run chained to <paramref name="childBox"/> that
@@ -7693,6 +7759,8 @@ namespace PeachBrackets.Html.Dom
             {
                 _firstChildRestartedTop = restart.Top;
             }
+
+            if (resumeFrom == start) HtmlContainer?.BeginsAgainInThisPass(Boxes[resumeFrom], restart.Top);
 
             Boxes[resumeFrom].ResumeAt(null, restart.Top);
             return true;
@@ -8315,6 +8383,12 @@ namespace PeachBrackets.Html.Dom
                         child._resumeTopOverride = null;
                     }
 
+                    if (child._placeInThePassRunAgain is { } again && child.HtmlContainer is { IsFragmenting: true })
+                    {
+                        child._placeInThePassRunAgain = null;
+                        child._resumeTopOverride ??= again;
+                    }
+
                     if (child._resumeTopOverride is { } resumedTop)
                     {
                         // The break before the child was taken on an earlier pass, which already worked
@@ -8532,7 +8606,7 @@ namespace PeachBrackets.Html.Dom
                                 // (mirrors CssBox.TryKeepFewerLinesForWidows's identical §5.4 decline).
                                 // In a row of a table that repeats its header the run is laid out again on the next page, under
                                 // the header: this child states the break, and the loop that placed the run puts it before the run.
-                                // So it is where there are floats, for the lines of the run may stand beside one that stays on this page.
+                                // So it is on every page that is being filled, for the lines of the run may stand beside a float that stays on this one.
                                 if (extraAbove > 0 && runStartsOnSamePage
                                     && !child.IsLaidOutAgainWithTheRunAboveIt
                                     && extraAbove <= boundary.AtNextSlot().NextBandHeight
@@ -8557,7 +8631,9 @@ namespace PeachBrackets.Html.Dom
                             // that target, exactly as it was before this became a break decision.
                             if (child.HtmlContainer!.IsFragmenting)
                             {
-                                child.RequestBreakBefore(newTop);
+                                if (!child.TakesTheHeadingAtTheEndOfTheBoxBefore(keepWithNextRun.Count > 0 ? keepWithNextRun[0] : child, boundary.Fragmentainer!.SlotIndex, top))
+                                    child.RequestBreakBefore(newTop);
+
                                 return null;
                             }
 
@@ -9327,7 +9403,7 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var sibling in Boxes)
             {
-                if (!ReferenceEquals(sibling, child) && !sibling.IsOutOfFlow && !sibling.IsExcludedFromFlow && sibling.IsInline) return null;
+                if (!ReferenceEquals(sibling, child) && !sibling.IsOutOfFlow && !sibling.IsExcludedFromFlow && sibling.IsInline && !IsOutsideMarker(sibling)) return null;
             }
 
             if (WritingMode.Value.IsVertical()) return StaticPositionInVertical(child);
@@ -9665,7 +9741,8 @@ namespace PeachBrackets.Html.Dom
                         constraint.AbsoluteBandBottom,
                         // The two reasons share a mover but not a rationale, and §4.3 relaxation will
                         // need to tell "may not be broken" from "asks not to be broken" apart.
-                        monolithic ? EarlyBreakReason.Monolithic : EarlyBreakReason.AvoidBreakInside)))
+                        // A table that did not break between its rows may have inside one of them, so an avoid that it has is what moves it.
+                        monolithic && !(avoidsBreak && !IsMonolithicBoxThisMoverMayMove()) ? EarlyBreakReason.Monolithic : EarlyBreakReason.AvoidBreakInside)))
                 {
                     // Being laid out again, at a position nothing below this point has seen yet.
                     return;
@@ -10635,6 +10712,11 @@ namespace PeachBrackets.Html.Dom
         /// <summary>A box with no element of its own, that is not a generated pseudo-element or a text run: what layout wraps content in, whether or not it holds any yet.</summary>
         internal bool IsAnonymousBox => HtmlTag is null && !IsPseudoElement && Text is null;
 
+        /// <summary>Whether this is an anonymous block around boxes that are out of the flow, with nothing that is in it.</summary>
+        internal bool HoldsOnlyOutOfFlowBoxes =>
+            Boxes.Count > 0 && IsAnonymousBox && IsBlock
+            && Boxes.Exists(static child => child.IsOutOfFlow) && Boxes.TrueForAll(static child => child.IsOutOfFlow || child.IsSpaceOrEmpty);
+
         /// <summary>
         /// Gives the picture that is this box's content (<c>content: url(...)</c>, <c>list-style-image</c>) the size an <c>&lt;img&gt;</c> with that picture and
         /// this box's style has. One that could not be read is nothing.
@@ -11526,11 +11608,13 @@ namespace PeachBrackets.Html.Dom
                 var items = 0;
                 foreach (var item in box.Boxes)
                 {
-                    if (item.DerivedStyle.ActualDisplay == Keywords.None) continue;
+                    if (item.DerivedStyle.ActualDisplay == Keywords.None || item.IsExcludedFromFlow) continue;
 
-                    MeasureWidthContribution(g, item, out var itemMin, out var itemMax);
+                    MeasureContributionToARow(g, item, out var itemMin, out var itemMax, out var narrowest);
                     var itemMargins = item.ActualMarginLeft + item.ActualMarginRight;
                     rowMax += itemMax + itemMargins;
+                    if (wraps) itemMin = narrowest;
+
                     // A wrapping row can put every item on its own line, so its min-content is the
                     // widest single item rather than the sum.
                     rowMin = wraps
@@ -11551,7 +11635,8 @@ namespace PeachBrackets.Html.Dom
                     if (!wraps) rowMin += gap * (items - 1);
                 }
 
-                maxSum += rowMax;
+                // An item that may not grow to its content still has a line as wide as that: the row of a wrapping container is no narrower than its widest item needs.
+                maxSum += wraps ? Math.Max(rowMax, rowMin) : rowMax;
                 UpdateMinWidth(ref min, ref minDecoration, rowMin, paddingSum);
 
                 // The row lands on the line AFTER whatever was measured onto it, so a space that
@@ -11958,11 +12043,10 @@ namespace PeachBrackets.Html.Dom
             // The top-level box's width is intentionally excluded: intrinsic sizing measures its content,
             // while a non-replaced inline child's width has no effect under CSS 2.1 §10.3.1.
             if (includeExplicitWidth
-                && CssValueParser.IsValidLength(box.Width)
-                && !CssValueParser.DependsOnPercentage(box.Width)
+                && IsDefiniteLength(box.WidthAsWritten)
                 && !(box.DerivedStyle.ActualDisplay == Keywords.Inline && box.Words.Count == 0))
             {
-                var explicitContentWidth = CssValueParser.ParseLength(box.Width, 0, box);
+                var explicitContentWidth = CssValueParser.ParseLength(box.WidthAsWritten, 0, box);
 
                 // The box's own min-width and max-width bound the width it contributes (css-sizing-3 section 5.1: the
                 // contribution is the size the box ends up with). A percentage one has nothing to resolve against here.
@@ -12096,7 +12180,7 @@ namespace PeachBrackets.Html.Dom
                 or Keywords.TableFooterGroup or Keywords.TableCaption or Keywords.Inline)
             && !IsReplacedContribution(box)
             && (IsDefiniteLength(box.MaxWidth) || (IsDefiniteLength(box.MinWidth) && CssValueParser.ParseLength(box.MinWidth, 0, box) > 0)
-                || (box.Width == Keywords.Auto && CssLayoutEngine.PreferredRatioOf(box) is not null));
+                || (box.WidthAsWritten == Keywords.Auto && CssLayoutEngine.PreferredRatioOf(box) is not null));
 
         /// <summary>Whether the box is a replaced element, whose own word is measured with its width and its limits.</summary>
         private static bool IsReplacedContribution(CssBox box) => box.IsImage || box.IsLaidOutAsItsOwnWord;
@@ -12106,14 +12190,22 @@ namespace PeachBrackets.Html.Dom
         /// narrowest and widest content, within its <c>min-width</c> and <c>max-width</c>. A percentage has nothing to refer to there: it counts as <c>auto</c>, and as no
         /// limit (section 5.2.1). The box's margins are not part of it.
         /// </summary>
-        internal static void MeasureWidthContribution(Canvas g, CssBox box, out double min, out double max)
+        internal static void MeasureWidthContribution(Canvas g, CssBox box, out double min, out double max) => MeasureWidthContribution(g, box, out min, out max, out _);
+
+        /// <inheritdoc cref="MeasureWidthContribution(Canvas, CssBox, out double, out double)"/>
+        /// <param name="g">The canvas the content is measured with.</param>
+        /// <param name="box">The box.</param>
+        /// <param name="min">Its narrowest contribution.</param>
+        /// <param name="max">Its widest contribution.</param>
+        /// <param name="narrowest">The width of its narrowest content, whatever width and limits it states.</param>
+        private static void MeasureWidthContribution(Canvas g, CssBox box, out double min, out double max, out double narrowest)
         {
             box.GetMinMaxWidth(g, out min, out max);
+            narrowest = min;
             if (IsReplacedContribution(box)) return;
 
             var included = box.ActualBoxSizeIncludedWidth;
-            var narrowest = min;
-            if (IsDefiniteLength(box.Width)) min = max = CssValueParser.ParseLength(box.Width, 0, box) + included;
+            if (IsDefiniteLength(box.WidthAsWritten)) min = max = CssValueParser.ParseLength(box.WidthAsWritten, 0, box) + included;
             else if (CssLayoutEngine.PreferredRatioOf(box) is not null) CssLayoutEngine.ContributeThroughTheRatio(box, ref min, ref max);
 
             if (IsDefiniteLength(box.MaxWidth))
@@ -12131,11 +12223,54 @@ namespace PeachBrackets.Html.Dom
             }
 
             // A table is never narrower than its cells need (CSS 2.1 section 17.5.2), except where the first row alone sets its columns.
-            if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && !(box.TableLayout.Value == TableLayoutMode.Fixed && IsDefiniteLength(box.Width)))
+            if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && !(box.TableLayout.Value == TableLayoutMode.Fixed && IsDefiniteLength(box.WidthAsWritten)))
             {
                 min = Math.Max(min, narrowest);
                 max = Math.Max(max, narrowest);
             }
+        }
+
+        /// <summary>
+        /// The widths <paramref name="item"/> contributes to the flex row it is in, when that is sized to its content (css-flexbox-1 section 9.9.1): an item that does not grow
+        /// is no wider than the <c>flex-basis</c> it states, and one that does not shrink is no narrower, within its <c>min-width</c> and <c>max-width</c>.
+        /// </summary>
+        /// <param name="g">The canvas the content is measured with.</param>
+        /// <param name="item">The item.</param>
+        /// <param name="min">Its narrowest contribution.</param>
+        /// <param name="max">Its widest contribution.</param>
+        /// <param name="narrowest">The narrowest contribution without its <c>flex-basis</c>.</param>
+        private static void MeasureContributionToARow(Canvas g, CssBox item, out double min, out double max, out double narrowest)
+        {
+            MeasureWidthContribution(g, item, out min, out max, out var narrowestContent);
+            narrowest = min;
+
+            if (item.FlexBasis.Value is not { IsValue: true, Value: { } stated }) return;
+
+            // A percentage has nothing to refer to, and is as good as no basis.
+            var included = item.ActualBoxSizeIncludedWidth;
+            var length = CssValueParser.ParseLength(stated, 0, item);
+            if (stated is { IsCalc: false, Length: { Type: Length.Unit.Percent } } || Math.Abs(length - CssValueParser.ParseLength(stated, 1e6, item)) > 0.01) return;
+
+            var basis = Math.Max(0, length) + included;
+            if (!(CssValueParser.ParseNumber(item.FlexGrow, 1) > 0))
+            {
+                min = Math.Min(min, basis);
+                max = Math.Min(max, basis);
+            }
+
+            if (!(CssValueParser.ParseNumber(item.FlexShrink, 1) > 0))
+            {
+                min = Math.Max(min, basis);
+                max = Math.Max(max, basis);
+            }
+
+            var most = IsDefiniteLength(item.MaxWidth) ? CssValueParser.ParseLength(item.MaxWidth, 0, item) + included : double.PositiveInfinity;
+            var least = 0.0;
+            if (IsDefiniteLength(item.MinWidth)) least = CssValueParser.ParseLength(item.MinWidth, 0, item) + included;
+            else if (item.MinWidth.Isi(Keywords.Auto) && !MonolithicContent.IsScrollContainer(item)) least = Math.Min(Math.Min(narrowestContent, narrowest), most);
+
+            min = Math.Max(least, Math.Min(most, min));
+            max = Math.Max(least, Math.Min(most, max));
         }
 
         /// <summary>
@@ -13293,6 +13428,15 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private bool TakeEarlyBreak(EarlyBreak decision)
         {
+            // A box inside this one is laid out again from an earlier pass, and this box with it: it asks again then, of where it is by that time.
+            if (HtmlContainer is { RunsAnEarlierPassAgain: true }) return true;
+
+            if (decision.HeadInTheBoxBefore is { } head && HtmlContainer!.RequestPassRewind(head, decision.Top))
+            {
+                _earlyBreakTaken = true;
+                return true;
+            }
+
             if (IsFloated && IsPlacedOnALine)
             {
                 _earlyBreakTaken = true;
@@ -13342,6 +13486,7 @@ namespace PeachBrackets.Html.Dom
                     return true;
                 }
 
+                HtmlContainer.NoteThatItGaveUpItsAvoid(this);
                 _earlyBreakRetryTop = decision.Top;
                 _earlyBreakTaken = true;
                 return true;
@@ -13383,6 +13528,32 @@ namespace PeachBrackets.Html.Dom
                     // What the box holds took the pass to the next page already.
                     : decision.Slot == filling.SlotIndex && decision.Slot > filling.OpenedAtSlot
                       && decision.BeforeBox.Location.Y > HtmlContainer.PageTopOf(decision.Slot - 1) + room + HtmlContainerInt.PageBoundaryEpsilon);
+
+        /// <summary>
+        /// Hands a break before a container, which the run above the child at <paramref name="index"/> begins, to the loop that lays the container out.
+        /// That loop reads it before the break recorded here.
+        /// </summary>
+        private bool GoesToAnOuterLoop(EarlyBreak decision, int index)
+        {
+            if (ReferenceEquals(decision.BeforeBox.ParentBox, this) || decision.BeforeBox.ParentBox is not { _canRestartChildLoop: true } owner) return false;
+
+            HtmlContainer!.InvalidateEmittedFragmentsFor(decision.Subject, Math.Min(decision.Top, decision.BeforeBox.Location.Y));
+            owner._requestedChildRestart = decision;
+            PendingBreakToken = new BlockBreakToken(this, decision.Slot, index, null, IsBreakBefore: true, decision.Top);
+            return true;
+        }
+
+        /// <summary>
+        /// Has the pass run again that placed the heading at the end of the box before the one at <paramref name="index"/>, for it to begin the next page. What this pass places
+        /// from here on does not stay.
+        /// </summary>
+        private bool GoesBackIntoTheBoxBefore(EarlyBreak decision, int index)
+        {
+            if (decision.HeadInTheBoxBefore is not { } head || !HtmlContainer!.RequestPassRewind(head, decision.Top)) return false;
+
+            PendingBreakToken = new BlockBreakToken(this, decision.Slot, index, null, IsBreakBefore: true, decision.Top);
+            return true;
+        }
 
         /// <summary>Records the break before the box <paramref name="decision"/> names, a child of this one, where that is how it is carried out.</summary>
         private bool EndsThePassBefore(EarlyBreak decision, int start)
