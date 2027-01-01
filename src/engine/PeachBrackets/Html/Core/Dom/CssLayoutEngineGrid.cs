@@ -537,7 +537,7 @@ namespace PeachBrackets.Html.Dom
                             : natural;
                         rows[p.RowStart].Size = Math.Max(rows[p.RowStart].Size, rowBase);
 
-                        if (!_vertical && BaselineKind(ResolveSelfAlignment(p.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString())) is { } groupLast)
+                        if (!_vertical && BaselineKind(BlockAlignmentOf(p.Box)) is { } groupLast)
                         {
                             if (!baselineGroups.TryGetValue((p.RowStart, groupLast), out var members)) baselineGroups[(p.RowStart, groupLast)] = members = [];
                             members.Add(p.Box);
@@ -675,9 +675,8 @@ namespace PeachBrackets.Html.Dom
                     var cellY = rows[p.RowStart].Position + (p.RowStart == 0 ? _rowStartInset : _rowGapHalf);
                     var cellHeight = RowSpanHeight(rows, p.RowStart, p.RowSpan, rowGap)
                         - (p.RowStart == 0 ? _rowStartInset : _rowGapHalf) - (p.RowStart + p.RowSpan >= rows.Length ? _rowEndInset : _rowGapHalf);
-                    var justify = LogicalizePhysicalKeyword(
-                        ResolveSelfAlignment(p.Box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()));
-                    var align = ResolveSelfAlignment(p.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString());
+                    var justify = InlineAlignmentOf(p.Box);
+                    var align = BlockAlignmentOf(p.Box);
 
                     // The fallback alignment of a last baseline is the end edge (css-align-3 section 9.3); AlignRowBaselines then lines the group up.
                     if (!_vertical && p.RowSpan == 1 && BaselineKind(align) is true) align = Keywords.End;
@@ -1141,7 +1140,7 @@ namespace PeachBrackets.Html.Dom
         private static int LastRowOf(Placement placement) => placement.RowStart + placement.RowSpan - 1;
 
         private bool StretchesToItsRow(CssBox box) =>
-            IsStretch(ResolveSelfAlignment(box.AlignSelf.ToString(), _gridBox.AlignItems.ToString()))
+            IsStretch(BlockAlignmentOf(box))
             && !CssValueParser.IsValidLength((box.ItemContentSizeEverPinned ? box.HeightBeforeItemPin : box.Height) ?? string.Empty);
 
         /// <summary>
@@ -1964,7 +1963,7 @@ namespace PeachBrackets.Html.Dom
 
                 // A baseline-aligned item shares its column with the rest of its group, which the column has to be wide enough to hold
                 // (css-grid-1 section 6.6): the furthest baseline from one edge plus the furthest from the other.
-                if (!_vertical && BaselineKind(LogicalizePhysicalKeyword(ResolveSelfAlignment(p.Box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()))) is { } columnLast)
+                if (!_vertical && BaselineKind(InlineAlignmentOf(p.Box)) is { } columnLast)
                 {
                     var key = (p.ColStart, columnLast, ColumnBaselineEdgeIsLeft(p.Box, columnLast));
                     (columnBaselineGroups.TryGetValue(key, out var group) ? group : columnBaselineGroups[key] = []).Add((p.Box, mx));
@@ -2071,7 +2070,7 @@ namespace PeachBrackets.Html.Dom
         private bool TakesItsWidthFromItsRows(CssBox box) =>
             box is CssBoxImage or CssBoxSvg && box.Width == Keywords.Auto && box.Height == Keywords.Auto
             && !CssValueParser.IsValidLength(box.MaxWidth)
-            && ResolveSelfAlignment(box.AlignSelf.ToString(), _gridBox.AlignItems.ToString()).Isi(Keywords.Stretch);
+            && BlockAlignmentOf(box).Isi(Keywords.Stretch);
 
         private static double? DeclaredRatioOf(CssBox box)
         {
@@ -2898,7 +2897,7 @@ namespace PeachBrackets.Html.Dom
             var natural = box.Width == Keywords.Auto ? await GetReplacedNaturalSizeAsync(g, box) : null;
             var measuredAtNaturalSize = natural is { } naturalSize
                 && !ReplacedStretchesWidth(naturalSize,
-                    ResolveSelfAlignment(box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()));
+                    InlineAlignmentOf(box));
             // A declared width is the item's own whatever the track is; only an auto width takes the track's.
             if (!measuredAtNaturalSize && savedWidth == Keywords.Auto)
                 box.Width = FormatLayoutUnits(cssWidth, box);
@@ -3038,6 +3037,39 @@ namespace PeachBrackets.Html.Dom
             if (Math.Abs(dx) > 0.01) box.OffsetLeft(dx);
             if (Math.Abs(dy) > 0.01) box.OffsetTop(dy);
         }
+
+        /// <summary>How an item is aligned in the inline axis of its area, with the sides counted from the edge the columns start at.</summary>
+        private string InlineAlignmentOf(CssBox box)
+        {
+            var startIsFar = _vertical ? _frame.InlineStartIsBottom : _rtl;
+            var (near, far) = _vertical ? (box.MarginTop, box.MarginBottom) : (box.MarginLeft, box.MarginRight);
+            return AlignmentByAutoMargins(startIsFar ? far : near, startIsFar ? near : far)
+                ?? LogicalizePhysicalKeyword(ResolveSelfAlignment(box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()));
+        }
+
+        /// <summary>How an item is aligned in the block axis of its area.</summary>
+        private string BlockAlignmentOf(CssBox box)
+        {
+            var (near, far) = _vertical ? (box.MarginLeft, box.MarginRight) : (box.MarginTop, box.MarginBottom);
+            var startIsFar = _vertical && _frame.BlockStartIsRight;
+            return AlignmentByAutoMargins(startIsFar ? far : near, startIsFar ? near : far)
+                ?? ResolveSelfAlignment(box.AlignSelf.ToString(), _gridBox.AlignItems.ToString());
+        }
+
+        /// <summary>
+        /// The alignment that <c>auto</c> margins at the start and the end of an axis amount to, or null where neither is one (css-grid-1 section 10.2): they take the
+        /// room the item leaves in its area, which keeps it from being stretched and leaves <c>justify-self</c> and <c>align-self</c> nothing to do, and an item
+        /// with no room left begins at the start.
+        /// </summary>
+        private static string? AlignmentByAutoMargins(
+            CssProperty<CssKeywordOrValue<AutoKeyword, LengthOrCalc>> start, CssProperty<CssKeywordOrValue<AutoKeyword, LengthOrCalc>> end) =>
+            (start.Value.IsKeyword, end.Value.IsKeyword) switch
+            {
+                (true, true) => "safe center",
+                (true, false) => "safe end",
+                (false, true) => "safe start",
+                _ => null
+            };
 
         /// <summary>Resolves a grid item's used self-alignment: <c>auto</c>/<c>normal</c> defer to the
         /// container's <c>*-items</c> value, which itself defaults to <c>normal</c> (or <c>legacy</c>, which lays out the same). <c>normal</c> is kept
@@ -3326,10 +3358,16 @@ namespace PeachBrackets.Html.Dom
             double offset = 0;
             double between = gap;
 
-            if (free > 0.01 && gapCount >= 0)
+            // Tracks wider than the grid stick out on both sides of it where they are centered and on the start side where they are at its end, unless the alignment
+            // is a `safe` one; the space-* distributions have nothing to give then and begin at the start (css-align-3 sections 4.3 and 4.4).
+            var isSafe = value.StartsWith("safe ", StringComparison.OrdinalIgnoreCase);
+            value = value[(value.LastIndexOf(' ') + 1)..];
+
+            if (Math.Abs(free) > 0.01 && !(isSafe && free < 0))
             {
                 if (value.Isi(Keywords.Center)) offset = free / 2;
                 else if (value.Isi(Keywords.End) || value.Isi(Keywords.FlexEnd) || value.Isi("right")) offset = free;
+                else if (free < 0) offset = 0;
                 else if (value.Isi(Keywords.SpaceBetween) && gapCount > 0) between = gap + free / gapCount;
                 else if (value.Isi(Keywords.SpaceAround)) { between = gap + free / (gapCount + 1); offset = free / (gapCount + 1) / 2; }
                 else if (value.Isi(Keywords.SpaceEvenly)) { between = gap + free / (gapCount + 2); offset = free / (gapCount + 2); }

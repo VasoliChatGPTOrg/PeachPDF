@@ -66,7 +66,7 @@ namespace PeachBrackets.Html.Dom
         {
             var groups = placements
                 .Where(p => p.RowSpan == 1)
-                .Select(p => (Placement: p, Kind: BaselineKind(ResolveSelfAlignment(p.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString()))))
+                .Select(p => (Placement: p, Kind: BaselineKind(BlockAlignmentOf(p.Box))))
                 .Where(x => x.Kind is not null)
                 .GroupBy(x => (x.Placement.RowStart, Last: x.Kind!.Value));
 

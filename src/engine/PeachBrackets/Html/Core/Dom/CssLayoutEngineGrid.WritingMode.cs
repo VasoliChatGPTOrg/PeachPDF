@@ -38,9 +38,15 @@ namespace PeachBrackets.Html.Dom
         private string LogicalizePhysicalKeyword(string value)
         {
             if (!_rtl) return value;
-            if (value.Isi(Keywords.Left)) return Keywords.End;
-            if (value.Isi(Keywords.Right)) return Keywords.Start;
-            return value;
+
+            // `safe` or `unsafe` may stand before the keyword and stays there.
+            var keywordAt = value.LastIndexOf(' ') + 1;
+            return value[keywordAt..].ToLowerInvariant() switch
+            {
+                Keywords.Left => value[..keywordAt] + Keywords.End,
+                Keywords.Right => value[..keywordAt] + Keywords.Start,
+                _ => value
+            };
         }
 
         /// <summary>

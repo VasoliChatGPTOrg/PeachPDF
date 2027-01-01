@@ -152,5 +152,31 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             Assert.Equal(90, Width(Box(root, "b")), 1);
         }
+
+        /// <summary>A percentage anywhere inside a box that is sized to its content adds nothing to its width, and refers to that width afterwards.</summary>
+        [Theory]
+        [InlineData("float:left", "padding-left:10%")]
+        [InlineData("float:left", "margin-left:10%")]
+        [InlineData("float:left", "display:inline-block;margin-left:10%")]
+        [InlineData("float:left", "display:flex;padding-left:10%")]
+        [InlineData("display:inline-block", "padding-left:10%")]
+        [InlineData("display:inline-block", "margin-left:10%")]
+        [InlineData("display:inline-block", "display:inline-block;margin-left:10%")]
+        [InlineData("display:inline-block", "display:flex;padding-left:10%")]
+        [InlineData("display:inline-flex", "padding-left:10%")]
+        [InlineData("display:inline-flex", "margin-left:10%")]
+        [InlineData("display:inline-flex", "display:inline-block;margin-left:10%")]
+        [InlineData("display:inline-flex", "display:flex;padding-left:10%")]
+        [InlineData("display:flex;width:max-content", "padding-left:10%")]
+        [InlineData("display:flex;width:max-content", "margin-left:10%")]
+        [InlineData("display:flex;width:max-content", "display:inline-block;margin-left:10%")]
+        [InlineData("display:flex;width:max-content", "display:flex;padding-left:10%")]
+        public async Task APercentageDeepInABoxSizedToItsContentAddsNothingToItsWidth(string outer, string inner)
+        {
+            var root = await LayOut($"<div id='c' style='{outer}'><div><div style='{inner}'><div id='a' style='width:100pt;height:10pt'></div></div></div></div>");
+
+            Assert.Equal(100, Width(Box(root, "c")), 1);
+            Assert.Equal(10, Box(root, "a").Location.X - Box(root, "c").Location.X, 1);
+        }
     }
 }

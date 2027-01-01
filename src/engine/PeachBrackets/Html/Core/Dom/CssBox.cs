@@ -3279,7 +3279,8 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>What a percentage in a margin of this box is of.</summary>
         internal double MarginPercentageBasis =>
-            IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(this) : GridAreaInlineSize ?? ContainingBlock.AvailableWidth;
+            IsInABoxSizedToItsContent ? 0
+            : IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(this) : GridAreaInlineSize ?? ContainingBlock.AvailableWidth;
 
         /// <summary>Whether the margins of this box are those of a box around it, which has been placed with them: it has none of its own where it stands.</summary>
         internal bool IsInTheMarginAboveItsParent { get; private set; }
@@ -6431,8 +6432,10 @@ namespace PeachBrackets.Html.Dom
                         }
 
                         // A paragraph this column starts with, too low for the lines it has to keep together: the column says how high it would have to be.
+                        // With nothing but its margin above it the column would stay empty.
                         if (HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } lowColumn && !childBox._layoutWasResumed
-                            && KeepsFewerLinesThanOrphans(childToken, childBox) && !HasRoomAboveInThisFragmentainer(childBox))
+                            && KeepsFewerLinesThanOrphans(childToken, childBox)
+                            && (!HasRoomAboveInThisFragmentainer(childBox) || childBox.Location.Y - lowColumn.BandTop <= childBox.ActualMarginTop + 0.01))
                         {
                             // Where the lines it kept do not say it, a line that found no room is higher than they are: a little more is tried.
                             var height = HeightOfTheFirstLines(childBox) + childBox.ClientTop - lowColumn.BandTop;
@@ -9395,16 +9398,10 @@ namespace PeachBrackets.Html.Dom
 
             double MainFraction(double free)
             {
-                var start = mainStartFar ? 1.0 : 0.0;
-                return flex.JustifyContent.Value switch
-                {
-                    Css.JustifyContent.Center or Css.JustifyContent.SpaceAround or Css.JustifyContent.SpaceEvenly => free < 0 ? start : 0.5,
-                    Css.JustifyContent.FlexEnd => 1 - start,
-                    Css.JustifyContent.End => row && rtl ? 0 : 1,
-                    Css.JustifyContent.Right => row ? 1 : start,
-                    Css.JustifyContent.Left => row ? 0 : start,
-                    _ => start
-                };
+                if (free == 0) return 0;
+
+                var fromTheStart = CssLayoutEngineFlex.ContentDistribution(flex.JustifyContent.ToString(), free, 1, reverse, row ? mainStartFar : null).Start / free;
+                return mainStartFar ? 1 - fromTheStart : fromTheStart;
             }
 
             double CrossFraction(double free)
@@ -10844,8 +10841,30 @@ namespace PeachBrackets.Html.Dom
         /// <param name="g">Graphics context used for lazy intrinsic text measurement.</param>
         /// <param name="minWidth">The minimum width the content must be so it won't overflow (largest word + padding).</param>
         /// <param name="maxWidth">The total width the content can take without line wrapping (with padding).</param>
-        internal void GetMinMaxWidth(Canvas g, out double minWidth, out double maxWidth) =>
-            MeasureContentWidth(g, columnContent: false, out minWidth, out maxWidth);
+        internal void GetMinMaxWidth(Canvas g, out double minWidth, out double maxWidth)
+        {
+            if (HtmlContainer is not { SizedToItsContent: null } container)
+            {
+                MeasureContentWidth(g, columnContent: false, out minWidth, out maxWidth);
+                return;
+            }
+
+            container.SizedToItsContent = this;
+            try
+            {
+                MeasureContentWidth(g, columnContent: false, out minWidth, out maxWidth);
+            }
+            finally
+            {
+                container.SizedToItsContent = null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the width around this box is being measured from what is in it. It has nothing to refer a percentage to then, and one in a margin or padding
+        /// counts as 0 (css-sizing-3 section 5.2.1), whatever width an earlier layout has left behind.
+        /// </summary>
+        internal bool IsInABoxSizedToItsContent => HtmlContainer?.SizedToItsContent is { } sized && !ReferenceEquals(sized, this);
 
         /// <summary>
         /// The shared body of <see cref="GetMinMaxWidth"/>; <paramref name="columnContent"/> is the one extra input.
@@ -12634,6 +12653,7 @@ namespace PeachBrackets.Html.Dom
 
         private bool CollapsesBlockEndMarginWithLastChild() =>
             HasAutoBlockEndHeight()
+            && !EstablishesMultiColumnContext
             && !DomUtils.EstablishesIndependentFormattingContext(this)
             && OverflowKeepsFlow
             && ActualPaddingBottom < 0.1

@@ -730,7 +730,8 @@ namespace PeachBrackets.Html.Dom
                 return cache = CssValueParser.ParseLength(value, 0, Owner);
 
             // The columns of a table are measured as if a percentage were none and have their widths before the table has its own.
-            var basis = Box.IsTableCell ? CellPercentageBasisOf(Box)
+            var basis = Box.IsInABoxSizedToItsContent ? 0
+                : Box.IsTableCell ? CellPercentageBasisOf(Box)
                 : Box.IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(Box)
                 : Box.GridAreaInlineSize ?? ContainingBlockInlineSize(Box.ContainingBlock);
 

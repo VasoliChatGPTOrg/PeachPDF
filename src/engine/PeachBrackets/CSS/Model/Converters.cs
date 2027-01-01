@@ -585,11 +585,20 @@ namespace PeachBrackets.Css
         public static readonly IValueConverter FillRuleConverter = Map.FillRules.ToConverter();
         public static readonly IValueConverter IntrinsicSizingConverter = Map.IntrinsicSizings.ToConverter();
 
+        /// <summary>css-align-3 section 4.4: <c>[safe | unsafe]?</c> before any of the <paramref name="positions"/>.</summary>
+        private static IValueConverter OrOverflowAligned(this IValueConverter converter, IValueConverter keywords, params string[] positions)
+        {
+            foreach (var position in positions)
+                converter = converter.Or(keywords.ConditionalStartsWithKeyword(position, Keywords.Safe, Keywords.Unsafe));
+
+            return converter;
+        }
+
         public static readonly IValueConverter AlignContentConverter = Construct(() =>
         {
             var alignContentsConverter = Map.AlignContents.ToConverter();
 
-            return alignContentsConverter.Or(alignContentsConverter.ConditionalStartsWithKeyword(Keywords.Center, Keywords.Safe, Keywords.Unsafe))
+            return alignContentsConverter.OrOverflowAligned(alignContentsConverter, Keywords.Center, Keywords.Start, Keywords.End, Keywords.FlexStart, Keywords.FlexEnd)
                                          .Or(alignContentsConverter.ConditionalStartsWithKeyword(Keywords.Baseline, Keywords.First, Keywords.Last))
                                          .OrGlobalValue()
                                          .OrDefault(Keywords.Normal);
@@ -599,12 +608,9 @@ namespace PeachBrackets.Css
         {
             var alignItemsConverter = Map.AlignItems.ToConverter();
 
-            // css-align-3 section 4.4: `[safe | unsafe]? <self-position>`, where <self-position> is any of these, not only center.
-            var overflowAligned = alignItemsConverter;
-            foreach (var position in new[] { Keywords.Center, Keywords.Start, Keywords.End, Keywords.FlexStart, Keywords.FlexEnd, Keywords.SelfStart, Keywords.SelfEnd })
-                overflowAligned = overflowAligned.Or(alignItemsConverter.ConditionalStartsWithKeyword(position, Keywords.Safe, Keywords.Unsafe));
-
-            return overflowAligned.Or(alignItemsConverter.ConditionalStartsWithKeyword(Keywords.Baseline, Keywords.First, Keywords.Last))
+            return alignItemsConverter.OrOverflowAligned(alignItemsConverter, Keywords.Center, Keywords.Start, Keywords.End, Keywords.FlexStart, Keywords.FlexEnd,
+                                          Keywords.SelfStart, Keywords.SelfEnd)
+                                      .Or(alignItemsConverter.ConditionalStartsWithKeyword(Keywords.Baseline, Keywords.First, Keywords.Last))
                                       .OrGlobalValue();
         });
 
@@ -612,7 +618,8 @@ namespace PeachBrackets.Css
         {
             var justifyContentConverter = Map.JustifyContentOptions.ToConverter();
 
-            return justifyContentConverter.Or(justifyContentConverter.ConditionalStartsWithKeyword(Keywords.Center, Keywords.Safe, Keywords.Unsafe))
+            return justifyContentConverter.OrOverflowAligned(justifyContentConverter, Keywords.Center, Keywords.Start, Keywords.End, Keywords.FlexStart, Keywords.FlexEnd,
+                                              Keywords.Left, Keywords.Right)
                                           .Or(justifyContentConverter.ConditionalStartsWithKeyword(Keywords.Baseline, Keywords.First, Keywords.Last))
                                           .OrGlobalValue();
         });

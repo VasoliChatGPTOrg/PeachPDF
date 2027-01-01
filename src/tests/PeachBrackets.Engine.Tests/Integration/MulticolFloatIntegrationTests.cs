@@ -425,18 +425,21 @@ namespace PeachBrackets.Engine.Tests.Integration
                 w => Assert.True(w.PaintPoint.X >= before.ActualRight - 0.01, $"'{w.Text}' at {w.PaintPoint.X} is under the float"));
         }
 
+        /// <summary>
+        /// css-multicol-1 section 2: "a multi-column container establishes a new independent formatting context", so the margin below its last child does not
+        /// reach out of it. This test asked for the whole margin below the container, which a browser does not leave there.
+        /// </summary>
         [Fact]
-        public async Task MulticolContainer_KeepsItsLastChildsBottomMarginInTheGapAfterIt()
+        public async Task MulticolContainer_KeepsItsLastChildsBottomMarginInside()
         {
             var (root, _) = await BuildAndLayout(@"
                 <div id='mc' style='columns:2; column-gap:10px; width:200px; font:10px McFixture'><p id='p' style='margin:0 0 24pt'>aaa bbb ccc</p></div>
                 <div id='next' style='margin:0'>next</div>");
 
-            var p = FindById(root, "p")!;
-            var next = FindById(root, "next")!;
+            var (mc, p, next) = (FindById(root, "mc")!, FindById(root, "p")!, FindById(root, "next")!);
 
-            // Whole points: the paragraph's own bottom carries the font's fractional line height.
-            Assert.Equal(24, next.Location.Y - p.ActualBottom, 0);
+            Assert.Equal(mc.ActualBottom, next.Location.Y, 1);
+            Assert.Equal((p.ActualBottom - p.Location.Y + 24) / 2, mc.ActualBottom - mc.Location.Y, 1);
         }
 
         [Fact]

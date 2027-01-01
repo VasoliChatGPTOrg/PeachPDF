@@ -454,9 +454,10 @@ namespace PeachBrackets.Html.Dom
                 double crossGap = ParseCrossGap(mainSize);
                 double totalCrossGap = lines.Count > 1 ? crossGap * (lines.Count - 1) : 0;
                 double totalCross = lines.Sum(l => l.CrossSize);
-                double crossFree = Math.Max(0, containerCrossSize - totalCross - totalCrossGap);
                 // A main-axis-physical-Y container's cross axis is physical X, which is resolved before any of this.
-                DistributeCrossSpace(lines, crossFree, crossGap, containerCrossSize, _mainAxisIsPhysicalX ? hasDefiniteHeight : !widthIsThatOfContent);
+                var crossSizeIsDefinite = _mainAxisIsPhysicalX ? hasDefiniteHeight : !widthIsThatOfContent;
+                double crossFree = containerCrossSize - totalCross - totalCrossGap;
+                DistributeCrossSpace(lines, crossSizeIsDefinite && _isWrap ? crossFree : Math.Max(0, crossFree), crossGap, containerCrossSize, crossSizeIsDefinite);
 
                 // Phase 7: justify-content — main-axis positions
                 foreach (var line in lines)
@@ -1409,53 +1410,14 @@ namespace PeachBrackets.Html.Dom
         {
             if (lines.Count == 0) return;
 
-            double offset = 0;
-            switch (_flexBox.AlignContent.Value)
+            var (offset, spacing) = ContentDistribution(_flexBox.AlignContent.ToString(), remaining, lines.Count, _isWrapReverse);
+            var stretch = IsStretchedContent(_flexBox.AlignContent.Value) ? Math.Max(0, remaining) / lines.Count : 0;
+
+            foreach (var line in lines)
             {
-                case AlignContent.FlexEnd:
-                case AlignContent.End:
-                    offset = remaining;
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap; }
-                    break;
-                case AlignContent.Center:
-                    offset = remaining / 2;
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap; }
-                    break;
-                case AlignContent.SpaceBetween:
-                {
-                    double spacing = lines.Count > 1 ? remaining / (lines.Count - 1) : 0;
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap + spacing; }
-                    break;
-                }
-                case AlignContent.SpaceAround:
-                {
-                    double spacing = remaining / lines.Count;
-                    offset = spacing / 2;
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap + spacing; }
-                    break;
-                }
-                case AlignContent.SpaceEvenly:
-                {
-                    double spacing = remaining / (lines.Count + 1);
-                    offset = spacing;
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap + spacing; }
-                    break;
-                }
-                case AlignContent.Stretch:
-                case AlignContent.Normal:
-                {
-                    double extra = lines.Count > 0 ? remaining / lines.Count : 0;
-                    foreach (var l in lines)
-                    {
-                        l.CrossSize += extra;
-                        l.CrossOffset = offset;
-                        offset += l.CrossSize + crossGap;
-                    }
-                    break;
-                }
-                default: // flex-start / start / baseline (its content-distribution fallback is start, CSS Box Alignment 3 §8.3)
-                    foreach (var l in lines) { l.CrossOffset = offset; offset += l.CrossSize + crossGap; }
-                    break;
+                line.CrossSize += stretch;
+                line.CrossOffset = offset;
+                offset += line.CrossSize + crossGap + spacing;
             }
 
             if (!_isWrapReverse) return;
@@ -1485,6 +1447,44 @@ namespace PeachBrackets.Html.Dom
                 l.CrossOffset = crossExtent - (l.CrossOffset + l.CrossSize);
         }
 
+        private static bool IsStretchedContent(AlignContent value) => value is AlignContent.Stretch or AlignContent.Normal;
+
+        private bool FlowIsReversed => _flexBox.FlexDirection.Value is FlexDirection.RowReverse or FlexDirection.ColumnReverse;
+
+        /// <summary>
+        /// Where the first of <paramref name="count"/> items or lines begins, from the edge the flow starts at, and what is put between them
+        /// (CSS Box Alignment 3 sections 4.3 to 5.3). Where they need more room than there is, <paramref name="free"/> is negative: they stick out on the side away
+        /// from the edge they are aligned to, on both where they are centered, and only past the end edge of the writing mode where the alignment is
+        /// <c>safe</c> or falls back to a safe one, as <c>space-around</c> and <c>space-evenly</c> do. <c>space-between</c> falls back to <c>flex-start</c>.
+        /// </summary>
+        /// <param name="alignment">the value of <c>justify-content</c> or <c>align-content</c></param>
+        /// <param name="free">the room the items or lines leave, negative where they have too little</param>
+        /// <param name="count">how many items or lines there are</param>
+        /// <param name="isReversed">whether the flow starts at the end edge of the writing mode, as <c>row-reverse</c> and <c>wrap-reverse</c> make it</param>
+        /// <param name="startsAtTheRight">for an axis that runs across the page, whether the flow starts at the right</param>
+        internal static (double Start, double Between) ContentDistribution(string alignment, double free, int count, bool isReversed, bool? startsAtTheRight = null)
+        {
+            var start = isReversed ? free : 0;
+            var words = alignment.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return (0, 0);
+
+            if (free < 0 && words[0].Isi(Keywords.Safe)) return (start, 0);
+
+            return words[^1].ToLowerInvariant() switch
+            {
+                Keywords.Center => (free / 2, 0),
+                Keywords.FlexEnd => (free, 0),
+                Keywords.Start => (start, 0),
+                Keywords.End => (free - start, 0),
+                Keywords.Left => (startsAtTheRight is { } atTheRight ? atTheRight ? free : 0 : start, 0),
+                Keywords.Right => (startsAtTheRight is { } atTheRight ? atTheRight ? 0 : free : start, 0),
+                Keywords.SpaceBetween => (0, count > 1 ? Math.Max(0, free) / (count - 1) : 0),
+                Keywords.SpaceAround => free < 0 ? (start, 0) : (free / count / 2, free / count),
+                Keywords.SpaceEvenly => free < 0 ? (start, 0) : (free / (count + 1), free / (count + 1)),
+                _ => (0, 0)
+            };
+        }
+
         // ─── Phase 7: justify-content ─────────────────────────────────────────────
 
         private void ComputeMainOffsets(FlexLine line, double mainSize, bool indefiniteMainSize)
@@ -1511,39 +1511,11 @@ namespace PeachBrackets.Html.Dom
                 freeSpace = 0;
             }
 
-            double startOffset, spacing;
-            switch (_flexBox.JustifyContent.Value)
-            {
-                case JustifyContent.FlexEnd:
-                case JustifyContent.End:
-                    startOffset = freeSpace; spacing = 0; break;
-                // `left`/`right` are physical keywords (CSS Box Alignment 3 §8.3): they fall back to
-                // `start` when the main axis isn't parallel to the physical left/right axis at all
-                // (_mainAxisIsPhysicalX false - flex-direction: column under horizontal-tb, or row under
-                // a vertical writing mode - issue #645), and otherwise push toward flow-end exactly when
-                // flow-start does NOT already sit at the requested physical side - _effectiveMainStartIsAtMax
-                // gives flow-start's effective physical side (writing-mode's own raw mapping, corrected for
-                // row-reverse/column-reverse's flow-start/flow-end swap - the same field AssignLocations'
-                // own coordinate formula uses), which composes with the requested side as follows: "Right"
-                // pushes unless effective-start is already at the physical-max end (Right, since this only
-                // fires when the main axis is physical X); "Left" is the mirror image.
-                case JustifyContent.Right:
-                    startOffset = _mainAxisIsPhysicalX && !_effectiveMainStartIsAtMax ? freeSpace : 0; spacing = 0; break;
-                case JustifyContent.Left:
-                    startOffset = _mainAxisIsPhysicalX && _effectiveMainStartIsAtMax ? freeSpace : 0; spacing = 0; break;
-                case JustifyContent.Center:
-                    startOffset = freeSpace / 2; spacing = 0; break;
-                case JustifyContent.SpaceBetween:
-                    startOffset = 0; spacing = n > 1 ? freeSpace / (n - 1) : 0; break;
-                case JustifyContent.SpaceAround:
-                    spacing = n > 0 ? freeSpace / n : 0;
-                    startOffset = spacing / 2; break;
-                case JustifyContent.SpaceEvenly:
-                    spacing = n > 0 ? freeSpace / (n + 1) : 0;
-                    startOffset = spacing; break;
-                default: // flex-start / start / normal / stretch (no main-axis growth effect here)
-                    startOffset = 0; spacing = 0; break;
-            }
+            // `left` and `right` are physical keywords (CSS Box Alignment 3 section 8.3): the flow starts at one of them or at the other, and they fall back to
+            // `start` where the main axis is not parallel to the physical left/right axis (flex-direction: column under horizontal-tb, or row under a vertical
+            // writing mode, #645).
+            var (startOffset, spacing) = ContentDistribution(_flexBox.JustifyContent.ToString(), freeSpace, n, FlowIsReversed,
+                _mainAxisIsPhysicalX ? _effectiveMainStartIsAtMax : null);
 
             double cursor = startOffset;
             foreach (var item in line.Items)

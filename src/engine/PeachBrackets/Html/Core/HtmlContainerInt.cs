@@ -6626,6 +6626,9 @@ namespace PeachBrackets.Html
             ? PageGeometry.GetPage(pageIndex).Top
             : pageIndex * PageSize.Height + MarginTop;
 
+        /// <summary>The box whose width is being measured from its content, the outermost one where boxes in it are measured for that; null at any other time.</summary>
+        internal CssBox? SizedToItsContent { get; set; }
+
         /// <summary>The place on the first page that <paramref name="y"/> is on its own, which a box fixed to the page is laid out with.</summary>
         internal double OnTheFirstPage(double y) => HasRealPageGrid ? y - PageTopOf(SlotStartingAt(y)) + PageTopOf(0) : y;
 

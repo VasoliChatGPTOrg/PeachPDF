@@ -1466,7 +1466,21 @@ namespace PeachBrackets.Css
                 { Keywords.SpaceBetween, JustifyContent.SpaceBetween },
                 { Keywords.SpaceAround, JustifyContent.SpaceAround },
                 { Keywords.SpaceEvenly, JustifyContent.SpaceEvenly },
-                { Keywords.Stretch, JustifyContent.Stretch }
+                { Keywords.Stretch, JustifyContent.Stretch },
+                { "safe center", JustifyContent.Center },
+                { "unsafe center", JustifyContent.Center },
+                { "safe start", JustifyContent.Start },
+                { "unsafe start", JustifyContent.Start },
+                { "safe end", JustifyContent.End },
+                { "unsafe end", JustifyContent.End },
+                { "safe flex-start", JustifyContent.FlexStart },
+                { "unsafe flex-start", JustifyContent.FlexStart },
+                { "safe flex-end", JustifyContent.FlexEnd },
+                { "unsafe flex-end", JustifyContent.FlexEnd },
+                { "safe left", JustifyContent.Left },
+                { "unsafe left", JustifyContent.Left },
+                { "safe right", JustifyContent.Right },
+                { "unsafe right", JustifyContent.Right }
             }.Freeze();
 
         public static readonly KeywordMap<AlignContent> AlignContentKeywords =
@@ -1482,7 +1496,17 @@ namespace PeachBrackets.Css
                 { Keywords.SpaceEvenly, AlignContent.SpaceEvenly },
                 { Keywords.Stretch, AlignContent.Stretch },
                 { Keywords.Baseline, AlignContent.Baseline },
-                { Keywords.Normal, AlignContent.Normal }
+                { Keywords.Normal, AlignContent.Normal },
+                { "safe center", AlignContent.Center },
+                { "unsafe center", AlignContent.Center },
+                { "safe start", AlignContent.Start },
+                { "unsafe start", AlignContent.Start },
+                { "safe end", AlignContent.End },
+                { "unsafe end", AlignContent.End },
+                { "safe flex-start", AlignContent.FlexStart },
+                { "unsafe flex-start", AlignContent.FlexStart },
+                { "safe flex-end", AlignContent.FlexEnd },
+                { "unsafe flex-end", AlignContent.FlexEnd }
             }.Freeze();
 
         public static readonly KeywordMap<JustifyItem> JustifyItemKeywords =

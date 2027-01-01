@@ -3442,6 +3442,9 @@ namespace PeachBrackets.Html.Dom
                 return CssValueParser.ParseLength(marginLeft.Value!.Value, box.MarginPercentageBasis, box);
             }
 
+            // An auto margin of a grid item takes its share of the room in the item's area when the item is placed there, and is 0 until then.
+            if (IsGridItem(box)) return 0;
+
             // Exactly one auto margin: it takes whatever the other margin, the borders, the padding and
             // the width leave over (CSS 2.1 §10.3.3, "its used value follows from the equality"). Left at 0
             // this pinned `margin-left: auto` boxes - and so `<hr align=right>`'s mapping - to the start edge.
@@ -3475,6 +3478,8 @@ namespace PeachBrackets.Html.Dom
 
             return ResolveAutoHorizontalMargin(box, blockTop);
         }
+
+        private static bool IsGridItem(CssBox box) => box.ParentBox?.DerivedStyle.ActualDisplay is Keywords.Grid or Keywords.InlineGrid;
 
         /// <summary>
         /// The used <c>margin-left</c> or <c>margin-right</c> of an absolutely positioned box (CSS 2.1 section 10.3.7). A percentage refers to its containing
@@ -3539,6 +3544,8 @@ namespace PeachBrackets.Html.Dom
             {
                 return CssValueParser.ParseLength(marginRight.Value!.Value, box.MarginPercentageBasis, box);
             }
+
+            if (IsGridItem(box)) return 0;
 
             if (box.MarginLeft.Value.IsValue)
             {

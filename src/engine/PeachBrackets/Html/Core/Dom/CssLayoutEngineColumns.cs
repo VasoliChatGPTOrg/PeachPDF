@@ -68,16 +68,36 @@ namespace PeachBrackets.Html.Dom
 
         public static async ValueTask PerformLayout(Canvas g, CssBox columnsBox, BreakToken? resume = null)
         {
+            // The columns of a container that is only measured divide the content as those it is drawn with do, whatever page they are on.
+            var container = columnsBox.HtmlContainer!;
+            var (measuresWithoutPages, suppressesBreaks) = (container.MeasuresWithoutPages, container.SuppressWordPageBreaks);
+            container.MeasuresWithoutPages = false;
+            if (RootsItsOwnFormattingContext(columnsBox, container)) container.SuppressWordPageBreaks = false;
+
             try
             {
                 await Layout(g, columnsBox, resume);
             }
             catch (Exception ex) when (HtmlContainerInt.IsWrappableFailure(ex))
             {
-                if (columnsBox.HtmlContainer is { } container)
-                    throw container.RenderError(HtmlRenderErrorType.Layout, "Failed multi-column layout", ex);
+                throw container.RenderError(HtmlRenderErrorType.Layout, "Failed multi-column layout", ex);
+            }
+            finally
+            {
+                container.MeasuresWithoutPages = measuresWithoutPages;
+                container.SuppressWordPageBreaks = suppressesBreaks;
             }
         }
+
+        /// <summary>The width of what is inside the edges of <paramref name="columnsBox"/>: with <c>box-sizing: border-box</c> its stated width holds them, and no column does.</summary>
+        private static async ValueTask<double> ContentWidthOf(Canvas g, CssBox columnsBox, double boxTop) =>
+            Math.Max(0, await CssLayoutEngine.GetBoxWidth(g, columnsBox, boxTop) + columnsBox.ActualBoxSizeIncludedWidth - EdgesAcross(columnsBox));
+
+        private static double EdgesAcross(CssBox box) =>
+            box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
+
+        private static double EdgesDown(CssBox box) =>
+            box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth;
 
         private static async ValueTask Layout(Canvas g, CssBox columnsBox, BreakToken? resume)
         {
@@ -97,7 +117,7 @@ namespace PeachBrackets.Html.Dom
             // Full width the container spans (all columns + gaps together) — resolved exactly like any
             // other block box's width, using this invocation's own page (boxTop) rather than the box's
             // own (possibly much earlier) Location.Y.
-            var containerWidth = await CssLayoutEngine.GetBoxWidth(g, columnsBox, boxTop);
+            var containerWidth = await ContentWidthOf(g, columnsBox, boxTop);
 
             // A table cell's width is the table algorithm's decision (css-tables-3 §3), already written as the cell's
             // right edge before its content is laid out. Resolved like a block against the containing block, it came
@@ -105,7 +125,7 @@ namespace PeachBrackets.Html.Dom
             // wide and the cell painted none of its content (#2342).
             if (columnsBox.PositionAssignedByEngine && columnsBox.DerivedStyle.ActualDisplay == Keywords.TableCell)
             {
-                containerWidth = Math.Max(0, columnsBox.ActualRight - columnsBox.Location.X - columnsBox.ActualBoxSizeIncludedWidth);
+                containerWidth = Math.Max(0, columnsBox.ActualRight - columnsBox.Location.X - EdgesAcross(columnsBox));
             }
 
             // The container is a formatting context root, so it keeps clear of the floats beside it (CSS 2.1 §9.5)
@@ -149,7 +169,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     columnsBox.Location = columnsBox.Location with { Y = clearOfFloats };
                     boxTop = columnsBox.ClientTop;
-                    containerWidth = await CssLayoutEngine.GetBoxWidth(g, columnsBox, boxTop);
+                    containerWidth = await ContentWidthOf(g, columnsBox, boxTop);
                     contentLeft = columnsBox.ClientLeft;
                     (besideLeft, besideRight, _) = CssLayoutEngine.ExtentBesideFloatsWithBottom(columnsBox, boxTop, contentLeft, contentLeft + containerWidth);
                     beside = (Left: besideLeft, Right: besideRight);
@@ -165,7 +185,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            columnsBox.ActualRight = columnsBox.Location.X + floatInset + containerWidth + columnsBox.ActualBoxSizeIncludedWidth;
+            columnsBox.ActualRight = columnsBox.Location.X + floatInset + containerWidth + EdgesAcross(columnsBox);
 
             // A position: running() child (css-gcpm-3) never becomes a column child - it is excluded from
             // this container's own algorithm the same way it is excluded from plain block flow
@@ -204,7 +224,7 @@ namespace PeachBrackets.Html.Dom
 
             if (children.Count == 0)
             {
-                columnsBox.ActualBottom = columnsBox.Location.Y + columnsBox.ActualBoxSizeIncludedHeight;
+                columnsBox.ActualBottom = columnsBox.Location.Y + EdgesDown(columnsBox);
                 await LayoutOutOfFlowChildrenOnly(g, columnsBox, columnsBox.ClientLeft + floatInset, columnWidth, containerWidth);
                 return;
             }
@@ -326,9 +346,9 @@ namespace PeachBrackets.Html.Dom
             var heightCap = double.MaxValue / 4;
 
             if (resume is null
-                && columnsBox.ResolveDefiniteHeightPt() is { } definiteHeight)
+                && (columnsBox.ResolveDefiniteHeightPt() ?? CssLayoutEngine.ResolveMaxHeight(columnsBox)) is { } definiteHeight)
             {
-                heightCap = Math.Max(1, definiteHeight - columnsBox.ActualBoxSizeIncludedHeight);
+                heightCap = Math.Max(1, definiteHeight - EdgesDown(columnsBox));
             }
 
             var cappedByHeight = false;
@@ -475,7 +495,18 @@ namespace PeachBrackets.Html.Dom
             }
 
             // What the height cap left over is clipped, not continued: the box is exactly that tall on every page.
-            if (cappedByHeight && (columnsBox.Overflow.Value != Overflow.Visible || columnsBox.ClipsWithoutScrolling)) carry = null;
+            if (cappedByHeight && carry is not null && (columnsBox.Overflow.Value != Overflow.Visible || columnsBox.ClipsWithoutScrolling))
+            {
+                contentBottomOverall = Math.Max(contentBottomOverall, containerTop + heightCap);
+                carry = null;
+            }
+
+            // The container is a formatting context of its own (css-multicol-1 section 2): the margin below a spanning box that ends it stays in it, as far as the page or the outer column goes.
+            if (carry is null && segments[^1].IsSpanning)
+            {
+                var foot = htmlContainer.CurrentFragmentainer is { HasOwnBand: true } outer ? outer.BandBottom : double.MaxValue;
+                contentBottomOverall = Math.Max(contentBottomOverall, Math.Min(foot, segments[^1].Children[^1].BottomWithItsMargin()));
+            }
 
             // Accumulated, not assigned: this container is laid out once per page fragment, and the last
             // fragment's rules are not the only ones drawn.
@@ -669,8 +700,8 @@ namespace PeachBrackets.Html.Dom
             if (done.IsSpanning) bottom = last.StaticBottom;
             if (done.IsSpanning && next.IsSpanning) return (bottom, bottom + columnsBox.CollapsedMarginBefore(head, last));
 
-            // The column the run ends in is not always its longest one.
-            var top = Math.Max(bottom, last.StaticBottom + last.GetEffectiveBottomMargin());
+            // The margin below a run is in the height its columns were given (LayoutRunSegment), as far as there was room for it.
+            var top = done.IsSpanning ? Math.Max(bottom, last.StaticBottom + last.GetEffectiveBottomMargin()) : bottom;
 
             return (top, top + columnsBox.CollapsedMarginBefore(head, null));
         }
@@ -722,7 +753,7 @@ namespace PeachBrackets.Html.Dom
             // earlier page, and re-measuring them would overwrite the geometry it placed.
             if (resume is null)
             {
-                columnsBox.ActualRight = columnsBox.Location.X + columnWidth + columnsBox.ActualBoxSizeIncludedWidth;
+                columnsBox.ActualRight = columnsBox.Location.X + columnWidth + EdgesAcross(columnsBox);
                 columnsBox.ActualBottom = columnsBox.Location.Y;
 
                 // Each child's own PerformLayoutImp unconditionally grows HtmlContainer.ActualSize's
@@ -771,6 +802,7 @@ namespace PeachBrackets.Html.Dom
             // The container's own floats: what makes a column taller than an even share of the content. A float among
             // the text of an anonymous block is not one: it sits wherever the pass that last laid it out put it, which
             // after a measurement pass is far down a single column of all the text, and the text divides.
+            var evenShare = resume is null ? EvenShareOf(children, boxTop, columnCount) : 0;
             var floats = new List<CssBox>();
             foreach (var b in columnsBox.Boxes)
             {
@@ -980,6 +1012,9 @@ namespace PeachBrackets.Html.Dom
 
             // Columns that are not balanced are as high as the room there is, so a container that has begun a second one ends with the first, on a page at its foot.
             if (!balances && filledColumns > 1 && pageBudget < HtmlContainerInt.ContinuousBandPoints && htmlContainer.HasRealPageGrid) contentBottom = Math.Max(contentBottom, boxTop + pageBudget);
+
+            // Balanced columns are as high as an even share of the content, the margins at both its ends included: what is in them can be lower.
+            if (balances && resume is null && (carry is null || IsColumnSpanBoundary(carry))) contentBottom = Math.Max(contentBottom, boxTop + Math.Min(pageBudget, evenShare));
 
             // A container of a height of its own ends with that height, one that goes on on the next page with the page.
             var endsWithItsBand = carry is not null && !IsColumnSpanBoundary(carry) || target >= pageBudget && CssValueParser.IsValidLength(columnsBox.Height);
@@ -1231,13 +1266,11 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Whether <paramref name="columnsBox"/> is a float or an <c>inline-block</c> reached with no fragmentainer current: the
-        /// box is the root of the detached scope, so its columns may break where the enclosing flow could not.
+        /// Whether <paramref name="columnsBox"/> is reached with no fragmentainer current: in a float or an <c>inline-block</c>, or
+        /// while a flex or grid item is measured. Its columns are its own to break where the enclosing flow could not.
         /// </summary>
         private static bool RootsItsOwnFormattingContext(CssBox columnsBox, HtmlContainerInt htmlContainer) =>
-            htmlContainer.CurrentFragmentainer is null
-            && htmlContainer.HasRealPageGrid
-            && (columnsBox.IsFloated || columnsBox.DerivedStyle.ActualDisplay == Keywords.InlineBlock);
+            htmlContainer.CurrentFragmentainer is null && htmlContainer.HasRealPageGrid;
 
         /// <summary>
         /// Fills this container's columns once at <paramref name="target"/>, returning what would not fit,
@@ -1721,7 +1754,7 @@ namespace PeachBrackets.Html.Dom
         private static void PlaceColumn(CssBox columnsBox, double left, double width)
         {
             columnsBox.Location = columnsBox.Location with { X = left - columnsBox.ActualPaddingLeft - columnsBox.ActualBorderLeftWidth };
-            columnsBox.ActualRight = columnsBox.Location.X + width + columnsBox.ActualBoxSizeIncludedWidth;
+            columnsBox.ActualRight = columnsBox.Location.X + width + EdgesAcross(columnsBox);
         }
 
         /// <summary>
@@ -2191,6 +2224,10 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>The height of the columns that hold the children in equal parts, laid out one below the other.</summary>
+        private static double EvenShareOf(List<CssBox> children, double top, int columnCount) =>
+            (children[^1].StaticBottom + children[^1].GetEffectiveBottomMargin() - top) / columnCount;
+
+        /// <summary>The height of the columns that hold the children in equal parts, laid out one below the other, without the margins at both ends.</summary>
         private static double EvenShareOf(List<CssBox> children, int columnCount) =>
             children.Count == 0 ? 1 : Math.Max(1, (children[^1].ActualBottom - children[0].Location.Y) / columnCount);
 

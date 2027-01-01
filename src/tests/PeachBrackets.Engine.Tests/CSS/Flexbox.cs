@@ -64,6 +64,8 @@ namespace PeachBrackets.Engine.Tests.CSS
         public void FlexLegalValues(string value)
             => TestForLegalValue<FlexProperty>(PropertyNames.Flex, value);
 
+        // css-align-3 section 4.4 and the grammar of the two properties (section 5): `safe` and `unsafe` stand before every <content-position>, and before
+        // no distribution, `stretch` or baseline. The positions other than `center` were listed as illegal here, which the grammar does not say.
         [Theory]
         [MemberData(nameof(AlignContentInvalidPrefixTestDataValues))]
         public void AlignContentIllegalPrefixValues(string value)
@@ -262,6 +264,14 @@ namespace PeachBrackets.Engine.Tests.CSS
                     [Keywords.Stretch],
                     [$"{Keywords.Safe} {Keywords.Center}"],
                     [$"{Keywords.Unsafe} {Keywords.Center}"],
+                    [$"{Keywords.Safe} {Keywords.Start}"],
+                    [$"{Keywords.Safe} {Keywords.End}"],
+                    [$"{Keywords.Safe} {Keywords.FlexStart}"],
+                    [$"{Keywords.Safe} {Keywords.FlexEnd}"],
+                    [$"{Keywords.Unsafe} {Keywords.Start}"],
+                    [$"{Keywords.Unsafe} {Keywords.End}"],
+                    [$"{Keywords.Unsafe} {Keywords.FlexStart}"],
+                    [$"{Keywords.Unsafe} {Keywords.FlexEnd}"],
                 }.Union(GlobalKeywordTestValues.ToObjectArray(), ObjectArrayComparer.Instance);
             }
         }
@@ -309,6 +319,18 @@ namespace PeachBrackets.Engine.Tests.CSS
                     [Keywords.Stretch],
                     [$"{Keywords.Safe} {Keywords.Center}"],
                     [$"{Keywords.Unsafe} {Keywords.Center}"],
+                    [$"{Keywords.Safe} {Keywords.Start}"],
+                    [$"{Keywords.Safe} {Keywords.End}"],
+                    [$"{Keywords.Safe} {Keywords.FlexStart}"],
+                    [$"{Keywords.Safe} {Keywords.FlexEnd}"],
+                    [$"{Keywords.Unsafe} {Keywords.Start}"],
+                    [$"{Keywords.Unsafe} {Keywords.End}"],
+                    [$"{Keywords.Unsafe} {Keywords.FlexStart}"],
+                    [$"{Keywords.Unsafe} {Keywords.FlexEnd}"],
+                    [$"{Keywords.Safe} {Keywords.Left}"],
+                    [$"{Keywords.Safe} {Keywords.Right}"],
+                    [$"{Keywords.Unsafe} {Keywords.Left}"],
+                    [$"{Keywords.Unsafe} {Keywords.Right}"],
                 }.Union(GlobalKeywordTestValues.ToObjectArray(), ObjectArrayComparer.Instance);
             }
         }
@@ -344,15 +366,11 @@ namespace PeachBrackets.Engine.Tests.CSS
             {
                 return new[]
                 {
-                    new object[] { $"{Keywords.Safe} {Keywords.Start}" },
-                    [$"{Keywords.Safe} {Keywords.End}"],
-                    [$"{Keywords.Safe} {Keywords.FlexStart}"],
-                    [$"{Keywords.Safe} {Keywords.FlexEnd}"],
-
-                    [$"{Keywords.Unsafe} {Keywords.Start}"],
-                    [$"{Keywords.Unsafe} {Keywords.End}"],
-                    [$"{Keywords.Unsafe} {Keywords.FlexStart}"],
-                    [$"{Keywords.Unsafe} {Keywords.FlexEnd}"],
+                    new object[] { $"{Keywords.Safe} {Keywords.SpaceBetween}" },
+                    [$"{Keywords.Safe} {Keywords.Stretch}"],
+                    [$"{Keywords.Safe} {Keywords.Baseline}"],
+                    [$"{Keywords.Safe} {Keywords.Left}"],
+                    [$"{Keywords.Unsafe} {Keywords.SpaceBetween}"],
 
                     [$"{Keywords.First} {Keywords.Start}"],
                     [$"{Keywords.First} {Keywords.End}"],
@@ -397,17 +415,11 @@ namespace PeachBrackets.Engine.Tests.CSS
             {
                 return new[]
                 {
-                    new object[] { $"{Keywords.Safe} {Keywords.Start}" },
-                    [$"{Keywords.Safe} {Keywords.End}"],
-                    [$"{Keywords.Safe} {Keywords.FlexStart}"],
-                    [$"{Keywords.Safe} {Keywords.FlexEnd}"],
+                    new object[] { $"{Keywords.Safe} {Keywords.SpaceBetween}" },
+                    [$"{Keywords.Safe} {Keywords.Stretch}"],
                     [$"{Keywords.Safe} {Keywords.SelfStart}"],
                     [$"{Keywords.Safe} {Keywords.SelfEnd}"],
 
-                    [$"{Keywords.Unsafe} {Keywords.Start}"],
-                    [$"{Keywords.Unsafe} {Keywords.End}"],
-                    [$"{Keywords.Unsafe} {Keywords.FlexStart}"],
-                    [$"{Keywords.Unsafe} {Keywords.FlexEnd}"],
                     [$"{Keywords.Unsafe} {Keywords.SelfStart}"],
                     [$"{Keywords.Unsafe} {Keywords.SelfEnd}"],
                 };

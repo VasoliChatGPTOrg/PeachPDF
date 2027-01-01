@@ -876,7 +876,7 @@ namespace PeachBrackets.Html.Dom
             var inlineBaselines = new Dictionary<CssBox, (Placement Placement, bool Last)>();
             string JustifyOf(LaneItem item)
             {
-                var justify = LogicalizePhysicalKeyword(ResolveSelfAlignment(item.Box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()));
+                var justify = InlineAlignmentOf(item.Box);
                 if (item.Span != 1 || !IsBaselineAlign(justify)) return justify;
 
                 var last = justify.IndexOf("last", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -965,7 +965,7 @@ namespace PeachBrackets.Html.Dom
                 var extent = hasDefiniteHeight && !PlacesRangeExplicitly(_gridBox.AlignContent.ToString()) ? BlockContentSize : stackEnd;
                 foreach (var item in laneItems)
                 {
-                    var align = ResolveSelfAlignment(item.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString());
+                    var align = BlockAlignmentOf(item.Box);
                     if (align.Isi(Keywords.Start) || align.Isi(Keywords.FlexStart) || align.Isi("self-start") || align.Isi(Keywords.Normal)) continue;
 
                     var itemStart = tops[item.Box];
@@ -1166,7 +1166,7 @@ namespace PeachBrackets.Html.Dom
             var baselineExtents = new Dictionary<(int Lane, bool Last), (double Above, double Below)>();
             foreach (var item in laneItems.Where(i => !_vertical && i.Span == 1))
             {
-                if (BaselineKind(ResolveSelfAlignment(item.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString())) is not { } last) continue;
+                if (BaselineKind(BlockAlignmentOf(item.Box)) is not { } last) continue;
                 var span = ItemRowBaseline(item.Box, last);
                 var (above, below) = baselineExtents.GetValueOrDefault((item.Start, last));
                 baselineExtents[(item.Start, last)] = (Math.Max(above, span.Above), Math.Max(below, outerHeights[item.Box] - span.Above));
@@ -1247,7 +1247,7 @@ namespace PeachBrackets.Html.Dom
                 var cellY = rows[trackReverse ? start + span - 1 : start].Position + (start == 0 ? _rowStartInset : 0);
                 var cellHeight = RowSpanHeight(rows, start, span, rowGap)
                     - (start == 0 ? _rowStartInset : 0) - (start + span >= rows.Length ? _rowEndInset : 0);
-                var align = ResolveSelfAlignment(item.Box.AlignSelf.ToString(), _gridBox.AlignItems.ToString());
+                var align = BlockAlignmentOf(item.Box);
                 if (!_vertical && span == 1 && BaselineKind(align) is true) align = Keywords.End;
                 var outerWidth = outerWidths[item.Box];
 
@@ -1265,7 +1265,7 @@ namespace PeachBrackets.Html.Dom
                     }
 
                     // As in a column lane's height, `normal` is `start` in the stacking axis: only an explicit alignment uses the room.
-                    var itemJustify = LogicalizePhysicalKeyword(ResolveSelfAlignment(item.Box.JustifySelf.ToString(), _gridBox.JustifyItems.ToString()));
+                    var itemJustify = InlineAlignmentOf(item.Box);
                     if (end - top > outerWidth + 0.01 && !itemJustify.Isi(Keywords.Normal))
                     {
                         room = end - top;
