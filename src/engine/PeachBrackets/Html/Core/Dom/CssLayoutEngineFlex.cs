@@ -370,7 +370,7 @@ namespace PeachBrackets.Html.Dom
 
                     double mainGapCol = ParseMainGap(0);
                     int nc = items.Count;
-                    mainSize = items.Sum(i => Math.Max(i.FlexBaseSize, i.AutoMinMainSize) + i.MarginBefore + i.MarginAfter)
+                    mainSize = items.Sum(i => Math.Max(ClampMainAxis(i.Box, i.FlexBaseSize, null), i.AutoMinMainSize) + i.MarginBefore + i.MarginAfter)
                         + (nc > 1 ? mainGapCol * (nc - 1) : 0);
 
                     // An auto-height column is as tall as its items - unless its `min-height` is taller (CSS Flexbox 1 section 9.2 step 3 clamps
@@ -412,7 +412,7 @@ namespace PeachBrackets.Html.Dom
                     foreach (var line in lines)
                         foreach (var item in line.Items)
                         {
-                            double final = Math.Max(ClampMainAxis(item.Box, item.FlexBaseSize, mainSize), item.AutoMinMainSize);
+                            double final = Math.Max(ClampMainAxis(item.Box, item.FlexBaseSize, null), item.AutoMinMainSize);
                             item.FinalMainSize = final;
 
                             // Same reasoning as the ResolveFlexibleLengths branch below: a column-direction
@@ -630,11 +630,13 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// States the width (the height in a row) a picture is stretched to for as long as the result is not disposed of: what its aspect ratio makes of that size is
-        /// how tall (wide) it is, not its natural size (CSS Flexbox 1 sections 9.8.1 and 9.2.3 B). Does nothing for any other item.
+        /// how tall (wide) it is, not its natural size (CSS Flexbox 1 sections 9.8.1 and 9.2.3 B). It does so for an item of a row that states an <c>aspect-ratio</c> too, and
+        /// nothing for any other.
         /// </summary>
         private StatedCrossSize StateTheStretchedSizeOf(CssBox box)
         {
-            if (_crossSizeOfStretchedItems is not { } crossSize || !box.IsLaidOutAsItsOwnWord || !StretchesToItsLine(box)) return default;
+            if (_crossSizeOfStretchedItems is not { } crossSize || !StretchesToItsLine(box)) return default;
+            if (!box.IsLaidOutAsItsOwnWord && !(_mainAxisIsPhysicalX && box.Width == Keywords.Auto && CssLayoutEngine.PreferredRatioOf(box) is not null)) return default;
 
             var stated = new StatedCrossSize(box, _mainAxisIsPhysicalX);
             var size = FormatLayoutUnits(Math.Max(0, crossSize - CrossMarginBefore(box) - CrossMarginAfter(box) - CrossBoxSizeIncluded(box)), box);
@@ -793,7 +795,8 @@ namespace PeachBrackets.Html.Dom
             {
                 hypothetical = CssValueParser.ParseLength(box.Width, mainSize, box) + MainBoxSizeIncluded(box);
             }
-            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && !isIndefinitePercentageBasis && !_mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Height))
+            else if (flexBasis.Keyword is not FlexBasisKeyword.Content && !isIndefinitePercentageBasis && !_mainAxisIsPhysicalX && CssValueParser.IsValidLength(box.Height)
+                && !(mainSizeIndefinite && CssValueParser.DependsOnPercentage(box.Height)))
             {
                 hypothetical = CssValueParser.ParseLength(box.Height, mainSize, box) + MainBoxSizeIncluded(box);
             }
@@ -810,7 +813,18 @@ namespace PeachBrackets.Html.Dom
                 // calls; without this, FlowBox measures new word positions on top of the previous call's
                 // un-cleared line boxes, corrupting the wrap this item's own hypothetical size depends on.
                 box.RectanglesReset();
+
+                // A column item that is not stretched is as wide as its content, and its ratio makes its height of that width.
+                var ownWidth = box.Width;
+                if (!_mainAxisIsPhysicalX && ownWidth == Keywords.Auto && !box.IsLaidOutAsItsOwnWord && !StretchesToItsLine(box) && CssLayoutEngine.PreferredRatioOf(box) is not null)
+                {
+                    var room = _flexBox.AvailableWidth - CrossMarginBefore(box) - CrossMarginAfter(box);
+                    var fit = Math.Max(await CssLayoutEngine.GetFitContentWidth(g, box, room), await CssLayoutEngine.GetMinContentWidth(g, box));
+                    box.Width = FormatLayoutUnits(Math.Max(0, CssLayoutEngine.WithinTheHeightLimits(box, fit - box.ActualBoxSizeIncludedWidth)), box);
+                }
+
                 await PerformLayoutBlockified(g, box);
+                box.Width = ownWidth;
 
                 // naturalMain = layout result; for a physical-X main axis this is the block-fill width
                 // (container width).
@@ -852,6 +866,10 @@ namespace PeachBrackets.Html.Dom
                         // does, and a shortfall of a few ULPs wrapped text that fits (#1154).
                         maxContent = await CssLayoutEngine.GetMaxContentWidth(g, box) + 0.01;
                     }
+
+                    // The ratio of the item makes its width of a height that is known, and the limits of its height are limits of its width.
+                    var included = MainBoxSizeIncluded(box);
+                    maxContent = (await CssLayoutEngine.WidthFromHeightAsync(g, box) ?? CssLayoutEngine.WithinTheHeightLimits(box, maxContent - included)) + included;
                     hypothetical = maxContent;
                 }
                 else
@@ -1122,9 +1140,19 @@ namespace PeachBrackets.Html.Dom
             var stated = box.Width;
             if (box.IsLaidOutAsItsOwnWord) box.Width = Keywords.Auto;
             var minimum = await CssLayoutEngine.GetMinContentWidth(g, box);
+            if (!box.IsLaidOutAsItsOwnWord)
+            {
+                box.Width = Keywords.Auto;
+                if (await CssLayoutEngine.WidthFromHeightAsync(g, box) is { } throughRatio) minimum = Math.Max(minimum, throughRatio + MainBoxSizeIncluded(box));
+            }
+
             box.Width = stated;
             if (box.ContributionOfAPercentageSizedElement is { } contribution)
                 minimum += contribution.MaxContent - contribution.MinContent;
+
+            // A picture is drawn as large as it was last measured, which was without the width it states.
+            if (box.IsLaidOutAsItsOwnWord && stated != Keywords.Auto) await box.MeasureWordsSize(g);
+
             if (CssValueParser.IsValidLength(box.Width))
                 minimum = Math.Min(minimum, CssValueParser.ParseLength(box.Width, container, box) + MainBoxSizeIncluded(box));
             if (CssValueParser.IsValidLength(box.MaxWidth))
@@ -1379,6 +1407,13 @@ namespace PeachBrackets.Html.Dom
 
             // No narrower than its content can be: a longer word sticks out on the side the alignment leaves.
             double fitOuter = Math.Max(await CssLayoutEngine.GetFitContentWidth(g, box, available), await CssLayoutEngine.GetMinContentWidth(g, box));
+            if (!box.IsLaidOutAsItsOwnWord && CssLayoutEngine.PreferredRatioOf(box) is not null)
+            {
+                // The line has settled the height, and the ratio makes the width of it.
+                box.Height = FormatLayoutUnits(Math.Max(0, item.FinalMainSize - MainBoxSizeIncluded(box)), box);
+                if (await CssLayoutEngine.WidthFromHeightAsync(g, box) is { } throughRatio) fitOuter = throughRatio + box.ActualBoxSizeIncludedWidth;
+            }
+
             box.Height = ownHeight;
 
             // Clamp by the cross-axis min/max-width (outer sizes), min winning over max per CSS 2.1 §10.4.
@@ -3120,18 +3155,18 @@ namespace PeachBrackets.Html.Dom
 
         // Clamps an outer main-axis size against the item's min/max constraints for the main axis
         // (min/max-width when main lands on physical X, min/max-height when it lands on physical Y). Per
-        // spec, min wins over max on conflict.
-        private double ClampMainAxis(CssBox box, double outerSize, double mainSize)
+        // spec, min wins over max on conflict. A percentage is no limit where the size of the container is not known (null), as it is none of the height of a block.
+        private double ClampMainAxis(CssBox box, double outerSize, double? mainSize)
         {
-            var maxRaw = _mainAxisIsPhysicalX ? box.MaxWidth : box.MaxHeight;
-            if (CssValueParser.IsValidLength(maxRaw))
-                outerSize = Math.Min(outerSize, CssValueParser.ParseLength(maxRaw, mainSize, box) + MainBoxSizeIncluded(box));
-
-            var minRaw = _mainAxisIsPhysicalX ? box.MinWidth : box.MinHeight;
-            if (CssValueParser.IsValidLength(minRaw))
-                outerSize = Math.Max(outerSize, CssValueParser.ParseLength(minRaw, mainSize, box) + MainBoxSizeIncluded(box));
+            if (Limit(_mainAxisIsPhysicalX ? box.MaxWidth : box.MaxHeight) is { } most) outerSize = Math.Min(outerSize, most);
+            if (Limit(_mainAxisIsPhysicalX ? box.MinWidth : box.MinHeight) is { } least) outerSize = Math.Max(outerSize, least);
 
             return outerSize;
+
+            double? Limit(string stated) =>
+                CssValueParser.IsValidLength(stated) && (mainSize is not null || !CssValueParser.DependsOnPercentage(stated))
+                    ? CssValueParser.ParseLength(stated, mainSize ?? 0, box) + MainBoxSizeIncluded(box)
+                    : null;
         }
 
         // ─── Gap helpers ──────────────────────────────────────────────────────────
@@ -3222,7 +3257,7 @@ namespace PeachBrackets.Html.Dom
         // a non-default PixelsPerInch/ShrinkToFit/ScaleToPageSize. "pt" itself (rather than "px", which
         // resolves at the spec-correct 0.75pt) still matters for the PixelsPerPoint == 1 common case,
         // for the reason this comment always gave: it must round-trip as the identity unit.
-        private static string FormatLayoutUnits(double value, CssBox box) =>
+        internal static string FormatLayoutUnits(double value, CssBox box) =>
             (value / (box.HtmlContainer?.RenderContext?.LayoutUnitsPerPoint ?? 1.0))
                 .ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "pt";
 

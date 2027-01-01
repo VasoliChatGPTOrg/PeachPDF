@@ -1146,6 +1146,7 @@ namespace PeachBrackets.Html.Dom
 
         private bool StretchesToItsRow(CssBox box) =>
             IsStretch(BlockAlignmentOf(box))
+            && CssLayoutEngine.PreferredRatioOf(box) is null
             && !CssValueParser.IsValidLength((box.ItemContentSizeEverPinned ? box.HeightBeforeItemPin : box.Height) ?? string.Empty);
 
         /// <summary>
@@ -2079,14 +2080,7 @@ namespace PeachBrackets.Html.Dom
             && !CssValueParser.IsValidLength(box.MaxWidth)
             && BlockAlignmentOf(box).Isi(Keywords.Stretch);
 
-        private static double? DeclaredRatioOf(CssBox box)
-        {
-            if (string.IsNullOrEmpty(box.AspectRatio) || box.AspectRatio == Keywords.Auto) return null;
-
-            using var pooledTokens = CssValueParser.GetCssTokensPooled(box.AspectRatio);
-            List<Token> tokens = pooledTokens;
-            return AspectRatioGrammar.TryParse(tokens, out var declared) && declared is > 0 ? declared : null;
-        }
+        private static double? DeclaredRatioOf(CssBox box) => CssLayoutEngine.PreferredRatioOf(box)?.Value;
 
         private double? TransferThroughRatio(Placement p, double ratioValue)
         {
@@ -2896,6 +2890,15 @@ namespace PeachBrackets.Html.Dom
             var restorePercentages = ResolveAreaPercentages(box, columnWidth);
             var cssWidth = Math.Max(0, columnWidth - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth);
             var savedWidth = box.Width;
+            var savedHeight = box.Height;
+
+            // The rows are not sized yet, so a percentage of one is none (css-grid-1 section 6.2).
+            var savedMaxHeight = box.MaxHeight;
+            if (CssLayoutEngine.PreferredRatioOf(box) is not null)
+            {
+                if (CssValueParser.DependsOnPercentage(box.Height)) box.Height = Keywords.Auto;
+                if (CssValueParser.DependsOnPercentage(box.MaxHeight)) box.MaxHeight = Keywords.None;
+            }
 
             // A replaced item that keeps its natural width (see PlaceItemInCell) is measured at that size, not
             // at the track's: pinning it would scale it by its aspect ratio. It keeps it under anything but
@@ -2907,12 +2910,18 @@ namespace PeachBrackets.Html.Dom
                     InlineAlignmentOf(box));
             // A declared width is the item's own whatever the track is; only an auto width takes the track's.
             if (!measuredAtNaturalSize && savedWidth == Keywords.Auto)
+            {
+                // An item that states a ratio and is not as wide as the track is as tall as its own width makes it.
+                if (natural is null && !IsStretch(InlineAlignmentOf(box)) && CssLayoutEngine.PreferredRatioOf(box) is not null)
+                    cssWidth = Math.Max(Math.Min(await CssLayoutEngine.GetMaxContentWidth(g, box) - box.ActualBoxSizeIncludedWidth, cssWidth),
+                        await CssLayoutEngine.GetMinContentWidth(g, box) - box.ActualBoxSizeIncludedWidth);
+                if (natural is null) cssWidth = CssLayoutEngine.WithinTheHeightLimits(box, cssWidth);
                 box.Width = FormatLayoutUnits(cssWidth, box);
+            }
             else if (natural is { DefaultSize: { } pinned })
                 box.Width = FormatLayoutUnits(pinned.Width, box);
 
             // A box with only a default size (a video with no poster) has no height of its own to measure.
-            var savedHeight = box.Height;
             if (natural is { DefaultSize: { } pinnedSize } && box.Height == Keywords.Auto)
                 box.Height = FormatLayoutUnits(pinnedSize.Height, box);
 
@@ -2923,6 +2932,7 @@ namespace PeachBrackets.Html.Dom
 
             box.Width = savedWidth;
             box.Height = savedHeight;
+            box.MaxHeight = savedMaxHeight;
             restorePercentages();
             return box.ActualBoxSizingHeight + box.ActualMarginTop + box.ActualMarginBottom;
         }
@@ -2955,9 +2965,18 @@ namespace PeachBrackets.Html.Dom
             // A replaced item with a ratio and no natural width whose height is declared gets its width through the ratio (css 2.1 10.3.2), not the area's.
             var transfersHeight = autoWidth && !autoHeight && natural is { Width: false, Ratio: > 0 } && CssValueParser.IsValidLength(box.Height);
             var stretchWidth = autoWidth
-                && (natural is { } replacedSize ? ReplacedStretchesWidth(replacedSize, justify) && !(transfersHeight && !justify.Isi(Keywords.Stretch)) : IsStretch(justify));
+                && (natural is { } replacedSize ? ReplacedStretchesWidth(replacedSize, justify) && !StretchesOnlyItsHeight(replacedSize) && !(transfersHeight && !justify.Isi(Keywords.Stretch)) : IsStretch(justify));
             var stretchHeight = autoHeight && IsStretch(align) && !box.HasParkedBlockSize
-                && !(align.Isi(Keywords.Normal) && natural is { Height: true });
+                && !(align.Isi(Keywords.Normal) && natural is { Height: true } or { Ratio: > 0 });
+
+            // An item that states a ratio fills its area in one axis and has the other size from that one: across where nothing says otherwise, and along the block axis
+            // where its height is stated or its alignment across the area leaves it narrower (css-grid-1 section 6.2, css-sizing-4 section 4.2).
+            var hasStatedRatio = natural is null && CssLayoutEngine.PreferredRatioOf(box) is not null;
+            if (hasStatedRatio)
+            {
+                stretchWidth = autoWidth && (autoHeight && !align.Isi(Keywords.Stretch) ? IsStretch(justify) : justify.Isi(Keywords.Stretch));
+                stretchHeight = stretchHeight && !stretchWidth && (autoWidth || align.Isi(Keywords.Stretch));
+            }
             var restorePercentages = ResolveAreaPercentages(box, cellWidth);
             var restoreHeights = ResolveAreaHeights(box, cellHeight);
             var savedWidth = box.Width;
@@ -2984,14 +3003,25 @@ namespace PeachBrackets.Html.Dom
                 // An item with a natural size whose height is explicitly stretched takes its width from that
                 // height through its aspect ratio: a 2:1 image stretched to 80pt is 160pt wide, not left at its
                 // natural width with a distorted height.
-                var ratioWidth = stretchHeight && natural is { Width: true, Ratio: > 0 } naturalSize
+                var ratioWidth = stretchHeight && natural is { Ratio: > 0 } naturalSize
                     ? StretchedContentHeight(box, cellHeight) * naturalSize.Ratio!.Value
                     : (double?)null;
+
+                double? statedRatioWidth = null;
+                if (hasStatedRatio && !stretchWidth)
+                {
+                    if (stretchHeight)
+                        box.Height = FormatLayoutUnits(Math.Max(0, cellHeight - box.ActualMarginTop - box.ActualMarginBottom - box.ActualBoxSizeIncludedHeight), box);
+                    statedRatioWidth = await CssLayoutEngine.WidthFromHeightAsync(g, box) + box.ActualBoxSizeIncludedWidth - ownPaddingBorder;
+                    if (stretchHeight) box.Height = savedHeight;
+                }
 
                 // Not clamped to the area: a browser lets it overflow unless the page sets a max-width, which
                 // (resolved against the area, see ResolveAreaPercentages) layout applies to the pinned width.
                 var used = stretchWidth
                     ? cellContentWidth
+                    : statedRatioWidth is { } throughStatedRatio
+                        ? throughStatedRatio
                     : ratioWidth is { } fromHeight
                         ? fromHeight
                         : transfersHeight
@@ -3003,7 +3033,9 @@ namespace PeachBrackets.Html.Dom
                             : Math.Max(await CssLayoutEngine.GetFitContentWidth(g, box,
                                     natural is { Width: true } ? double.MaxValue / 4 : cellContentWidth + ownPaddingBorder),
                                 await CssLayoutEngine.GetMinContentWidth(g, box)) - ownPaddingBorder;
-                box.Width = FormatLayoutUnits(Math.Max(0, used + ownPaddingBorder - box.ActualBoxSizeIncludedWidth), box);
+                var pinnedWidth = Math.Max(0, used + ownPaddingBorder - box.ActualBoxSizeIncludedWidth);
+                if (hasStatedRatio && autoHeight && !stretchHeight) pinnedWidth = CssLayoutEngine.WithinTheHeightLimits(box, pinnedWidth);
+                box.Width = FormatLayoutUnits(pinnedWidth, box);
             }
             // A box with only a default size (a video with no poster) is given it where it does not stretch.
             var pinHeight = autoHeight && !stretchHeight && natural is { DefaultSize: not null };
@@ -3043,6 +3075,12 @@ namespace PeachBrackets.Html.Dom
             var dy = targetY - box.Location.Y;
             if (Math.Abs(dx) > 0.01) box.OffsetLeft(dx);
             if (Math.Abs(dy) > 0.01) box.OffsetTop(dy);
+
+            return;
+
+            // A drawing with a ratio and no width of its own that is told to stretch down its area has its width from that height, unless it is told to stretch across too.
+            bool StretchesOnlyItsHeight(ReplacedNaturalSize size) =>
+                size is { Width: false, Ratio: > 0 } && autoHeight && align.Isi(Keywords.Stretch) && !justify.Isi(Keywords.Stretch) && !CssValueParser.IsValidLength(box.MaxWidth);
         }
 
         /// <summary>How an item is aligned in the inline axis of its area, with the sides counted from the edge the columns start at.</summary>

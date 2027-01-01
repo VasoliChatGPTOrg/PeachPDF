@@ -6918,7 +6918,7 @@ namespace PeachBrackets.Html.Dom
 
             if (widthIsAuto)
             {
-                CssLayoutEngine.ShrinkAutoWidthTo(this, frame, logicalBlockOffset);
+                CssLayoutEngine.ShrinkAutoWidthTo(this, frame, logicalBlockOffset, extent ?? maxCrossExtent - clientTop);
             }
 
             if (stripExtent is { } stripInlineExtent)
@@ -12095,7 +12095,8 @@ namespace PeachBrackets.Html.Dom
             box.DerivedStyle.ActualDisplay is not (Keywords.TableCell or Keywords.TableRow or Keywords.TableRowGroup or Keywords.TableHeaderGroup
                 or Keywords.TableFooterGroup or Keywords.TableCaption or Keywords.Inline)
             && !IsReplacedContribution(box)
-            && (IsDefiniteLength(box.MaxWidth) || (IsDefiniteLength(box.MinWidth) && CssValueParser.ParseLength(box.MinWidth, 0, box) > 0));
+            && (IsDefiniteLength(box.MaxWidth) || (IsDefiniteLength(box.MinWidth) && CssValueParser.ParseLength(box.MinWidth, 0, box) > 0)
+                || (box.Width == Keywords.Auto && CssLayoutEngine.PreferredRatioOf(box) is not null));
 
         /// <summary>Whether the box is a replaced element, whose own word is measured with its width and its limits.</summary>
         private static bool IsReplacedContribution(CssBox box) => box.IsImage || box.IsLaidOutAsItsOwnWord;
@@ -12113,6 +12114,7 @@ namespace PeachBrackets.Html.Dom
             var included = box.ActualBoxSizeIncludedWidth;
             var narrowest = min;
             if (IsDefiniteLength(box.Width)) min = max = CssValueParser.ParseLength(box.Width, 0, box) + included;
+            else if (CssLayoutEngine.PreferredRatioOf(box) is not null) CssLayoutEngine.ContributeThroughTheRatio(box, ref min, ref max);
 
             if (IsDefiniteLength(box.MaxWidth))
             {

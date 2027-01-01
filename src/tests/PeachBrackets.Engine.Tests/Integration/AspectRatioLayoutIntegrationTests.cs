@@ -209,11 +209,12 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task DefiniteHeight_AutoWidth_NormalBlock_FillsAndDoesNotUseRatio()
+        public async Task DefiniteHeight_AutoWidth_NormalBlock_UsesTheRatio()
         {
-            // A normal-flow block's auto inline size is stretch-fit, which wins over the ratio (CSS Box
-            // Sizing 4 §5.1) — so a block with a definite height + aspect-ratio still fills its 400pt
-            // containing block, NOT the 200pt the ratio would give a shrink-to-fit box.
+            // css-sizing-4 section 4.2: the automatic sizes of a box with a ratio "are calculated the same as for a replaced
+            // element with a natural aspect ratio and no natural size in that axis", so a definite height gives a block in
+            // normal flow its width as it gives one to a picture (CSS 2.1 section 10.3.4), and Chromium does so. This test used
+            // to ask for the width of the containing block, which no section of that specification says.
             var container = await LayoutContainer("""
                 <!DOCTYPE html><html><head><style>
                   #wrap { width: 400pt; }
@@ -223,7 +224,7 @@ namespace PeachBrackets.Engine.Tests.Integration
                 </body></html>
                 """);
             var block = FindById(container.Root!, "block")!;
-            Assert.Equal(400, block.ActualWidth, 1);   // filled, not ratio-derived
+            Assert.Equal(200, block.ActualWidth, 1);   // of the height, not of the containing block
             Assert.Equal(100, block.ActualHeight, 1);  // its own definite height is unaffected
         }
 

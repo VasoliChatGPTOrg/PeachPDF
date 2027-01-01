@@ -93,13 +93,22 @@ namespace PeachBrackets.Html.Dom
             var owner = word.OwnerBox;
             owner.DropPercentagesOfAnUnknownBlockSize();
             var isCompressible = CssValueParser.DependsOnPercentage(owner.Width) || CssValueParser.DependsOnPercentage(owner.MaxWidth);
-            if (isCompressible || CssValueParser.DependsOnPercentage(owner.MinWidth))
+            if (isCompressible || CssValueParser.DependsOnPercentage(owner.MinWidth) || RefersToAHeightThatFollowsTheWidth(owner))
             {
                 MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: true);
                 var least = !isCompressible ? word.Width : CssValueParser.IsValidLength(owner.MinWidth) && !CssValueParser.DependsOnPercentage(owner.MinWidth)
                     ? Math.Min(word.Width, CssValueParser.ParseLength(owner.MinWidth, 0, owner))
                     : 0;
                 owner.ContributionOfAPercentageSizedElement = (least, word.Width);
+            }
+            else if (!CssValueParser.IsValidLength(owner.Width) && StretchedHeightInARow(owner) is { } stretched)
+            {
+                // The row of its flex container says how high it is, and that is how wide the container has to be for it.
+                var ownHeight = owner.Height;
+                owner.Height = CssLayoutEngineFlex.FormatLayoutUnits(stretched, owner);
+                MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: false);
+                owner.Height = ownHeight;
+                owner.ContributionOfAPercentageSizedElement = (word.Width, word.Width);
             }
             else
             {
@@ -108,6 +117,15 @@ namespace PeachBrackets.Html.Dom
 
             MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: false);
         }
+
+        /// <summary>
+        /// Whether a height of <paramref name="element"/> is a percentage of one that its container's ratio makes of the container's width: nothing to go by while that
+        /// width is still sought in the element.
+        /// </summary>
+        private static bool RefersToAHeightThatFollowsTheWidth(CssBox element) =>
+            (CssValueParser.DependsOnPercentage(element.Height) || CssValueParser.DependsOnPercentage(element.MaxHeight) || CssValueParser.DependsOnPercentage(element.MinHeight))
+            && PositionedBoxOf(element) is null
+            && ContainerOfAReplacedElement(element) is var container && PreferredRatioOf(container) is not null && !HasDefiniteHeight(container);
 
         private static void MeasureReplacedSize(CssRect word, double? intrinsicWidth, double? intrinsicHeight, bool hasIntrinsicRatio, double? ratioOnly,
             bool percentagesAreAutomatic)
@@ -143,7 +161,8 @@ namespace PeachBrackets.Html.Dom
             var width = percentagesAreAutomatic && new CssLength(word.OwnerBox.Width).IsPercentage
                 ? new CssLength(Keywords.Auto)
                 : SizeOfAReplacedElement(word.OwnerBox.Width, word.OwnerBox, WidthBasis, pixelsPerPoint);
-            var height = SizeOfAReplacedElement(word.OwnerBox.Height, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
+            double? HeightBasis() => percentagesAreAutomatic && RefersToAHeightThatFollowsTheWidth(word.OwnerBox) ? null : PercentageBasisHeight(word.OwnerBox);
+            var height = SizeOfAReplacedElement(word.OwnerBox.Height, word.OwnerBox, HeightBasis, pixelsPerPoint);
 
             var hasImageTagWidth = TryResolveLength(width, word.OwnerBox, pixelsPerPoint, out var widthUnits) || IsWrittenZero(width);
             var hasImageTagHeight = TryResolveLength(height, word.OwnerBox, pixelsPerPoint, out var heightUnits) || IsWrittenZero(height);
@@ -166,7 +185,7 @@ namespace PeachBrackets.Html.Dom
             // A flex item sized by its container is definite once the algorithm has run, so a photo set to `height: 100%` fills its figure.
             // The containing block of a positioned one always is: its height is settled by the time it counts (CssBox.RefitHeldReplacedElement).
             var heightBasis = height.IsPercentage || new CssLength(word.OwnerBox.MaxHeight).IsPercentage || new CssLength(word.OwnerBox.MinHeight).IsPercentage
-                ? PercentageBasisHeight(word.OwnerBox)
+                ? HeightBasis()
                 : null;
             if (!hasImageTagHeight && height is { IsPercentage: true, Number: > 0 } && heightBasis is { } wholeHeight)
             {
@@ -200,8 +219,11 @@ namespace PeachBrackets.Html.Dom
             }
             else if (intrinsicRatio is > 0 && ratioOnly is > 0 && !hasImageTagHeight)
             {
-                // A ratio and no size: the width the containing block has available, the height following from it below.
-                word.Width = RatioOnlyWidth(word.OwnerBox);
+                // A ratio and no size: the width the containing block has available, the height following from it below. To a box that is sized to its content it
+                // gives the width of an object without a size where it states a percentage of that box: browsers have it fill 300px there.
+                word.Width = percentagesAreAutomatic && CssValueParser.DependsOnPercentage(word.OwnerBox.Width)
+                    ? DefaultObjectWidth * Length.PointsPerPx * pixelsPerPoint
+                    : RatioOnlyWidth(word.OwnerBox);
                 scaleImageHeight = true;
             }
             else
@@ -287,7 +309,7 @@ namespace PeachBrackets.Html.Dom
             // ratio (mirroring the max-width/min-width handling above). A width the author states is used as
             // it is, and the picture is as wide as that however low the limit makes it (CSS 2.1 section 10.4).
             var widthIsStated = hasImageTagWidth || widthIsPercentage;
-            var maxHeight = SizeOfAReplacedElement(word.OwnerBox.MaxHeight, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
+            var maxHeight = SizeOfAReplacedElement(word.OwnerBox.MaxHeight, word.OwnerBox, HeightBasis, pixelsPerPoint);
             if (maxHeight.Number > 0 || IsWrittenZero(maxHeight))
             {
                 double maxHeightVal = -1;
@@ -311,7 +333,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var minHeight = SizeOfAReplacedElement(word.OwnerBox.MinHeight, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
+            var minHeight = SizeOfAReplacedElement(word.OwnerBox.MinHeight, word.OwnerBox, HeightBasis, pixelsPerPoint);
             if (minHeight.Number > 0)
             {
                 double minHeightVal = -1;
@@ -1474,7 +1496,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 if (heightIsAuto) blockBox.ActualBottom = clientTop + Math.Min(longest, wrapLimit) + edgesBelow;
-                if (widthIsAuto) ShrinkAutoWidthTo(blockBox, frame, 0);
+                if (widthIsAuto) ShrinkAutoWidthTo(blockBox, frame, 0, stripExtent is null && heightIsAuto ? Math.Min(longest, wrapLimit) : wrapLimit);
                 await LayoutOutOfFlowDescendants(g, blockBox, outOfFlowDescendants);
                 return (longest, longest > 0);
             }
@@ -1962,7 +1984,7 @@ namespace PeachBrackets.Html.Dom
                 // blockOffset only folds in a *finished* line's own thickness (StartNewLine's job) - the
                 // last line's is still sitting in lineThickness, unmoved, when the loop above ends.
                 var contentBlockExtent = blockOffset + SteppedThickness(lineThickness);
-                ShrinkAutoWidthTo(blockBox, frame, contentBlockExtent);
+                ShrinkAutoWidthTo(blockBox, frame, contentBlockExtent, stripExtent is null && heightIsAuto ? Math.Min(maxInlineExtentUsed, wrapLimit) : wrapLimit);
             }
 
             // The box's own real final inline-axis bottom edge - NOT blockBox.ClientBottom: for a box with
@@ -2259,10 +2281,16 @@ namespace PeachBrackets.Html.Dom
         /// below.
         /// </para>
         /// </remarks>
-        internal static void ShrinkAutoWidthTo(CssBox blockBox, WritingModeFrame frame, double contentBlockExtent)
+        /// <param name="blockBox">the box of vertical text</param>
+        /// <param name="frame">the frame its content was laid out in</param>
+        /// <param name="contentBlockExtent">how far the content reaches along the block axis</param>
+        /// <param name="lengthOfTheLines">how long the content box is along the lines, which a ratio makes the width of; null where the caller has asked for that itself</param>
+        internal static void ShrinkAutoWidthTo(CssBox blockBox, WritingModeFrame frame, double contentBlockExtent, double? lengthOfTheLines = null)
         {
             if (DomUtils.ContainsItsFloats(blockBox) || blockBox.HasDifferentWritingModeFromParent)
                 contentBlockExtent = Math.Max(contentBlockExtent, ReachOfItsFloats(blockBox, frame));
+
+            if (lengthOfTheLines is { } length) contentBlockExtent = WidthOfVerticalTextThroughTheRatio(blockBox, contentBlockExtent, length);
 
             // The content-box edge the block axis has reached, in the same physical coordinate
             // ToPhysical already anchors every word to - independent of which side is block-start.
@@ -3983,7 +4011,8 @@ namespace PeachBrackets.Html.Dom
                 return containingWidth - replacedUsedWidth;
             }
 
-            if (box.Width == Keywords.Auto || string.IsNullOrEmpty(box.Width))
+            var ratioGivesTheWidth = HasAWidthOfItsHeight(box);
+            if (!ratioGivesTheWidth && (box.Width == Keywords.Auto || string.IsNullOrEmpty(box.Width)))
             {
                 // An auto width fills the containing block, so its auto margins are 0. `max-width` can
                 // clamp the used width below the fill width — and `min-width` can then re-widen it (min
@@ -4142,7 +4171,7 @@ namespace PeachBrackets.Html.Dom
             if (box.IsRoot) return true;
 
             if (box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem)) return false;
-            if (!FillsContainingBlockWidth(box)) return false;
+            if (!FillsContainingBlockWidth(box) || HasAWidthOfItsHeight(box)) return false;
 
             // A multi-column container's children are laid out in its columns, whose width is what they
             // measure against - not the page area the container itself spans.
@@ -4285,7 +4314,7 @@ namespace PeachBrackets.Html.Dom
             // roughly the whole table's width instead of one column). Tables/flex/grid are Layers H/I, not
             // this one, so their own children keep blockBox.ClientRight unchanged, exactly as before this
             // layer - only an ordinary in-flow block genuinely re-derives per page.
-            if (!FillsContainingBlockWidth(blockBox))
+            if (!FillsContainingBlockWidth(blockBox) || HasAWidthOfItsHeight(blockBox))
             {
                 return blockBox.ClientRight;
             }
@@ -4401,6 +4430,10 @@ namespace PeachBrackets.Html.Dom
                 width = CssValueParser.ParseLength(box.Width, widthBasis, box);
             }
 
+            // A box in normal flow, a float or an item whose height is known has the width its ratio makes of that height (css-sizing-4 section 4.2).
+            var ratioAppliesToWidth = box.Width == Keywords.Auto && TakesItsWidthFromItsHeight(box);
+            var widthFromHeight = ratioAppliesToWidth ? await WidthFromHeightAsync(g, box) : null;
+
             // CSS 2.1 §10.3.5: a FLOATING box's auto width is shrink-to-fit, not
             // stretch-to-containing-block. Given the stretch width, a float fills its containing
             // block, which leaves `float: right` nowhere to go — it lands at the left as a
@@ -4415,7 +4448,11 @@ namespace PeachBrackets.Html.Dom
             // widths, so they compare against the stretch width as it stands and the box's own
             // decoration comes back off at the end — the same subtraction the plain auto branch
             // makes, and a no-op under box-sizing: border-box.
-            if (box is { Width: Keywords.Auto, Position.Value: not (PositionMode.Absolute or PositionMode.Fixed) }
+            if (widthFromHeight is { } throughRatio)
+            {
+                width = throughRatio;
+            }
+            else if (box is { Width: Keywords.Auto, Position.Value: not (PositionMode.Absolute or PositionMode.Fixed) }
                 && (box.IsFloated || (box.EstablishesMultiColumnContext && box.DerivedStyle.ActualDisplay == Keywords.InlineBlock)))
             {
                 var fit = Math.Max(await GetFitContentWidth(g, box, width), await GetMinContentWidth(g, box));
@@ -4456,12 +4493,12 @@ namespace PeachBrackets.Html.Dom
                     // CSS 2.1 §10.3.7 (a used width is never negative).
                     width = Math.Max(0, absCbWidth - left - right - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth);
                 }
-                else if (TryGetAspectRatioWidth(box, out var ratioWidth))
+                else if (widthFromHeight is { } throughRatioOfAbsolute)
                 {
-                    // CSS Box Sizing 4 §5.1: an absolutely-positioned box with a preferred aspect ratio, a
-                    // definite height and an auto (shrink-to-fit) width takes its width from the height via the
-                    // ratio, rather than from its content (fit-content).
-                    width = ratioWidth;
+                    // An absolutely positioned box with a preferred aspect ratio, a definite height and an auto
+                    // (shrink-to-fit) width takes its width from the height via the ratio, rather than from
+                    // its content (fit-content).
+                    width = throughRatioOfAbsolute;
                 }
                 else
                 {
@@ -4485,6 +4522,8 @@ namespace PeachBrackets.Html.Dom
                     width = fit - box.ActualBoxSizeIncludedWidth;
                 }
             }
+
+            if (ratioAppliesToWidth && widthFromHeight is null) width = WithinTheHeightLimits(box, width);
 
             // Apply max-width constraint (before min-width, so min wins on conflict per CSS 2.1 §10.4).
             // Basis is page-aware (issue #199) via PageAwareWidthBasis, same as the explicit-width branch
@@ -4866,28 +4905,6 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
-        /// Computes a box's border-box height from its <c>aspect-ratio</c> and its (definite) used width, when
-        /// the box has a usable preferred ratio and no definite height. The ratio applies to the box-sizing
-        /// box, so dividing the content width by the ratio and adding the box-sizing-included height yields the
-        /// border-box height for both <c>content-box</c> and <c>border-box</c> sizing (the included term is 0
-        /// for <c>border-box</c>, where <c>Size.Width</c> is already the border-box width).
-        /// </summary>
-        internal static bool TryGetAspectRatioHeight(CssBox box, out double height)
-        {
-            height = 0;
-
-            if (string.IsNullOrEmpty(box.AspectRatio) || box.AspectRatio == Keywords.Auto) return false;
-            if (box.Size.Width <= 0) return false;
-
-            using var pooledTokens = CssValueParser.GetCssTokensPooled(box.AspectRatio);
-            List<Token> tokens = pooledTokens;
-            if (!AspectRatioGrammar.TryParse(tokens, out var ratio) || ratio is not (> 0)) return false;
-
-            height = box.Size.Width / ratio.Value + box.ActualBoxSizeIncludedHeight;
-            return true;
-        }
-
-        /// <summary>
         /// True when the box has a definite used height: a non-percentage length, or a percentage resolved
         /// against a height-definite containing block. A percentage against an indefinite (auto-height)
         /// containing block is NOT definite — CSS Box Sizing 4 §5 treats it as automatic. Recurses through
@@ -5116,69 +5133,6 @@ namespace PeachBrackets.Html.Dom
         private static double WithoutVerticalEdges(CssBox block, double height) =>
             Math.Max(0, height - block.ActualBorderTopWidth - block.ActualPaddingTop - block.ActualPaddingBottom - block.ActualBorderBottomWidth);
 
-        /// <summary>
-        /// Computes a box's box-sizing-box width from its <c>aspect-ratio</c> and its definite used height —
-        /// the height→width counterpart of <see cref="TryGetAspectRatioHeight"/>. Applies only where the width
-        /// would otherwise be shrink-to-fit (an absolutely-positioned auto-width box): a normal-flow block's
-        /// auto inline size is stretch-fit, which wins over the ratio (CSS Box Sizing 4 §5.1), so the caller
-        /// must not use this on a stretch-fit box. The returned width is the box-sizing box's width (matching
-        /// <see cref="GetBoxWidth(Canvas, CssBox, double?)"/>'s explicit-width branch), so the caller adds <c>ActualBoxSizeIncludedWidth</c>
-        /// to reach the border-box edge — for both <c>content-box</c> (dividing/multiplying on the content box)
-        /// and <c>border-box</c> (the included term is 0, so the ratio maps border-box height to border-box width).
-        /// </summary>
-        internal static bool TryGetAspectRatioWidth(CssBox box, out double width)
-        {
-            width = 0;
-
-            if (string.IsNullOrEmpty(box.AspectRatio) || box.AspectRatio == Keywords.Auto) return false;
-            // Only when the box has no explicit width (an auto/absent width the ratio can determine).
-            if (box.Width != Keywords.Auto && !string.IsNullOrEmpty(box.Width)) return false;
-            if (!HasDefiniteHeight(box)) return false;
-
-            using var pooledTokens = CssValueParser.GetCssTokensPooled(box.AspectRatio);
-            List<Token> tokens = pooledTokens;
-            if (!AspectRatioGrammar.TryParse(tokens, out var ratio) || ratio is not (> 0)) return false;
-
-            var boxSizingHeight = CssValueParser.ParseLength(box.Height, ContentHeightOf(PercentageBase(box)), box);
-            if (boxSizingHeight <= 0) return false;
-
-            width = boxSizingHeight * ratio.Value;
-            return true;
-        }
-
-        /// <summary>
-        /// The used width of a box in a vertical writing mode whose <c>width</c> is <c>auto</c> but whose <c>height</c> is
-        /// definite and which has a preferred <c>aspect-ratio</c>: its width is its <i>block size</i>, which the ratio
-        /// derives from the definite inline size (CSS Box Sizing 4 section 5.1; css-writing-modes-4 section 3 maps
-        /// width and height onto the box's block and inline sizes). Unlike a horizontal box, whose auto width is its
-        /// stretch-fit inline size and so wins over the ratio - the reason <see cref="TryGetAspectRatioWidth"/> must
-        /// not be used on one - nothing stretches a block size, so the ratio is what makes it definite.
-        /// </summary>
-        /// <remarks>
-        /// Clamped by <c>min-width</c> and <c>max-width</c> (css-sizing-3 section 5.1, max first so min wins), in the same
-        /// box-sizing terms as <see cref="TryGetAspectRatioWidth"/>'s result: the value the caller adds
-        /// <see cref="CssBox.ActualBoxSizeIncludedWidth"/> to.
-        /// </remarks>
-        /// <param name="box">the box</param>
-        /// <param name="width">the width, in the terms <see cref="TryGetAspectRatioWidth"/> uses</param>
-        /// <returns>whether the ratio fixes the width</returns>
-        internal static bool TryGetVerticalAspectRatioWidth(CssBox box, out double width)
-        {
-            width = 0;
-
-            if (!box.WritingMode.Value.IsVertical() || !TryGetAspectRatioWidth(box, out width)) return false;
-
-            var basis = PercentageBase(box).AvailableWidth;
-
-            if (CssValueParser.IsValidLength(box.MaxWidth))
-                width = Math.Min(width, CssValueParser.ParseLength(box.MaxWidth, basis, box));
-
-            if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth))
-                width = Math.Max(width, CssValueParser.ParseLength(box.MinWidth, basis, box));
-
-            return true;
-        }
-
         public static void ApplyParentHeight(CssBox box)
         {
             foreach (var childBox in box.Boxes)
@@ -5257,7 +5211,9 @@ namespace PeachBrackets.Html.Dom
             // value back over the content's.
             var neverShrinksBelowContent = box.IsTableCell
                 || box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
+                || HasAutomaticMinimumHeight(box)
                 || (box.ItemContentSizeEverPinned
+                    && !(PreferredRatioOf(box) is not null && boxHeight is not null)
                     && !(box.HeightBeforeItemPin is { } authoredHeight && CssValueParser.IsValidLength(authoredHeight))
                     && !box.ShrunkByFlexBelowContent
                     && Fragmentation.MonolithicContent.IsScrollContainer(box)
@@ -6351,9 +6307,13 @@ namespace PeachBrackets.Html.Dom
 
             if (!CssValueParser.IsValidLength(b.Width))
             {
+                if (TakesItsWidthFromItsHeight(b) && await WidthFromHeightAsync(g, b) is not null)
+                    return stretchWidth + b.ActualBoxSizeIncludedWidth;
+
                 // The width of an auto-width box is that of its content, and what is compared with it is the border box.
                 var fitContentWidth = await GetFitContentWidth(g, b, stretchWidth + b.ActualBoxSizeIncludedWidth);
                 fitContentWidth = Math.Max(fitContentWidth, await GetMinContentWidth(g, b));
+                fitContentWidth = WithinTheHeightLimits(b, fitContentWidth - b.ActualBoxSizeIncludedWidth) + b.ActualBoxSizeIncludedWidth;
 
                 // A table is never narrower than what is in it, whatever it states (CSS 2.1 section 17.5.2).
                 return b.DerivedStyle.ActualDisplay == Keywords.InlineTable

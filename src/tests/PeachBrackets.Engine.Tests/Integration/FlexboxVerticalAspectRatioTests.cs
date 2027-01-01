@@ -77,13 +77,14 @@ public class FlexboxVerticalAspectRatioTests
     }
 
     [Fact]
-    public async Task AHorizontalFlexContainer_KeepsStretchingItsWidthDespiteTheRatio()
+    public async Task AHorizontalFlexContainer_HasTheWidthTheRatioMakesOfItsHeight()
     {
-        // The width of a horizontal block is its inline size: stretch-fit wins over the ratio (CSS Box Sizing 4 section 5.1).
+        // css-sizing-4 section 4.2: a box with a ratio is sized like a replaced element with one, so its definite height gives it its width,
+        // in Chromium too. This test used to ask for the width of the containing block, which no section of that specification says.
         var html = LayoutHarness.Wrap(
             "<div id='f' style='display:flex;height:200pt;aspect-ratio:1/2'><div id='a' style='flex:1'>A</div></div>");
         var (root, _) = await LayoutHarness.LayoutAsync(html, margin: 0, pageWidth: 500);
 
-        Assert.Equal(500, WidthOf(LayoutHarness.FindById(root, "f")!), 2);
+        Assert.Equal(100, WidthOf(LayoutHarness.FindById(root, "f")!), 2);
     }
 }

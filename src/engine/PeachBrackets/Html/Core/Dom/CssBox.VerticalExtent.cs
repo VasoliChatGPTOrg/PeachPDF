@@ -131,7 +131,13 @@ namespace PeachBrackets.Html.Dom
             var available = room - child.VerticalInlineEdges - child.ActualMarginTop - child.ActualMarginBottom;
             var most = child.DeclaredVerticalInlineExtent(child.MaxHeight, percentageBasis) ?? double.PositiveInfinity;
             var least = child.DeclaredVerticalInlineExtent(child.MinHeight, percentageBasis) ?? 0;
-            var own = child.DeclaredVerticalInlineExtent(child.Height, percentageBasis) ?? (extent is null ? null : available);
+            if (CssLayoutEngine.LimitsOfTheLinesThroughTheRatio(child) is var (shortest, longest))
+            {
+                most = Math.Min(most, longest);
+                least = Math.Max(least, Math.Min(most, shortest));
+            }
+
+            var own = child.DeclaredVerticalInlineExtent(child.Height, percentageBasis) ?? CssLayoutEngine.LengthOfTheLinesThroughTheRatio(child) ?? (extent is null ? null : available);
 
             if (own is { } known) child.StripInlineExtent = Math.Max(1, Math.Max(least, Math.Min(most, known)));
             else child.VerticalInlineRoom = Math.Max(1, Math.Max(least, Math.Min(most, available)));
