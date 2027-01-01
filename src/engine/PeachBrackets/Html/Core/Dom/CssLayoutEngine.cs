@@ -418,6 +418,13 @@ namespace PeachBrackets.Html.Dom
                 ? container.PageContentRightOf(blockTop ?? box.Location.Y) - container.MarginLeft
                 : AbsolutePaddingBoxWidth(box) ?? PercentageBase(box).Size.Width;
 
+        /// <summary>
+        /// The inline size of the containing block of an absolutely positioned <paramref name="box"/>, which the percentages of its margins and padding refer to
+        /// (CSS Box 3): that of its positioned ancestor, not of the block it is written in.
+        /// </summary>
+        internal static double ContainingInlineSizeOfPositioned(CssBox box) =>
+            PercentageBase(box).WritingMode.Value.IsVertical() ? ContainingHeightOfPositioned(box) : ContainingWidthOfPositioned(box, null);
+
         /// <summary>The height counterpart of <see cref="ContainingWidthOfPositioned"/>.</summary>
         private static double ContainingHeightOfPositioned(CssBox box)
         {
@@ -1901,7 +1908,7 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var (box, wordIndex) in outOfFlowDescendants)
             {
-                if (box.Position.Value is not PositionMode.Absolute || box.DerivedStyle.ActualDisplay == Keywords.None || wordIndex > words.Count) continue;
+                if (!box.IsAbsolutelyPositioned || box.DerivedStyle.ActualDisplay == Keywords.None || wordIndex > words.Count) continue;
 
                 var before = wordIndex > 0 ? words[wordIndex - 1] : null;
                 var after = wordIndex < words.Count ? words[wordIndex] : null;
@@ -1951,7 +1958,7 @@ namespace PeachBrackets.Html.Dom
                     {
                         along = before is null
                             ? (oddPlace ? after!.Top + after.Height : after!.Top)
-                            : before.BidiLevel % 2 == 1 ? before.Top : before.Top + before.Height;
+                            : before.BidiLevel % 2 == 1 ? before.Top : before.Top + before.Height + (before.HasSpaceAfter ? before.OwnerBox.ActualWordSpacing : 0);
                     }
                 }
 
@@ -3432,7 +3439,7 @@ namespace PeachBrackets.Html.Dom
             var marginLeft = box.MarginLeft.Value;
             if (marginLeft.IsValue)
             {
-                return CssValueParser.ParseLength(marginLeft.Value!.Value, box.ContainingBlock.AvailableWidth, box);
+                return CssValueParser.ParseLength(marginLeft.Value!.Value, box.MarginPercentageBasis, box);
             }
 
             // Exactly one auto margin: it takes whatever the other margin, the borders, the padding and
@@ -3530,7 +3537,7 @@ namespace PeachBrackets.Html.Dom
             var marginRight = box.MarginRight.Value;
             if (marginRight.IsValue)
             {
-                return CssValueParser.ParseLength(marginRight.Value!.Value, box.ContainingBlock.AvailableWidth, box);
+                return CssValueParser.ParseLength(marginRight.Value!.Value, box.MarginPercentageBasis, box);
             }
 
             if (box.MarginLeft.Value.IsValue)
@@ -6004,24 +6011,24 @@ namespace PeachBrackets.Html.Dom
         /// Resolves an atomic inline-level box's used border-box width under the ordinary CSS 2.1 §10.3.9
         /// width algorithm - a declared, non-auto <c>width</c> (length, percentage, or <c>calc()</c>,
         /// via <see cref="GetBoxWidth(Canvas, CssBox, double?)"/>'s own already-correct resolution of all three against the
-        /// containing block's real, page-aware basis) as-is, or otherwise shrink-to-fit, floored by both
-        /// the box's own min-content width and an explicit <c>min-width</c> - without committing any
+        /// containing block's real, page-aware basis) as-is, or otherwise shrink-to-fit, floored by
+        /// the box's own min-content width and held between <c>min-width</c> and <c>max-width</c> - without committing any
         /// placement geometry.
         /// <para>
         /// For <c>inline-block</c> this IS the box's real used width, applied by the caller
         /// (<see cref="PrepareAtomicBlockContentChild"/>) once the line fit check
-        /// (<see cref="FitAtomicInlineOnLine"/>) passes. For <c>inline-table</c>/<c>inline-grid</c>/
-        /// <c>inline-flex</c>, called with the very same box and blockTop, it is only an ESTIMATE for
-        /// that fit check - never a value used to size the box - since each of those settles its own
-        /// real used width independently once its own layout (column/track algorithm, or the flex
-        /// algorithm) actually runs. Sharing this one resolution rather than a second, narrower
+        /// (<see cref="FitAtomicInlineOnLine"/>) passes, and the flex algorithm asks for it again for an
+        /// <c>inline-flex</c> in horizontal text. For <c>inline-table</c>/<c>inline-grid</c>, called with
+        /// the very same box and blockTop, it is only an ESTIMATE for that fit check - never a value used
+        /// to size the box - since each of those settles its own real used width independently once its own
+        /// layout (column/track algorithm) actually runs. Sharing this one resolution rather than a second, narrower
         /// reimplementation for the other three displays is what a fit check needs: an
         /// <c>inline-table</c> with a percentage <c>width</c>'s wrap decision has to reflect the same
         /// percentage/<c>calc()</c>/min-width-floored width its own layout will actually use, or the two
         /// can disagree about whether it fits (issue #1105).
         /// </para>
         /// </summary>
-        private static async ValueTask<double> ResolveAtomicInlineBlockWidth(
+        internal static async ValueTask<double> ResolveAtomicInlineBlockWidth(
             Canvas g, CssBox b, double blockTop)
         {
             var stretchWidth = await GetBoxWidth(g, b, blockTop);
@@ -6032,14 +6039,10 @@ namespace PeachBrackets.Html.Dom
                 var fitContentWidth = await GetFitContentWidth(g, b, stretchWidth + b.ActualBoxSizeIncludedWidth);
                 fitContentWidth = Math.Max(fitContentWidth, await GetMinContentWidth(g, b));
 
-                if (b.MinWidth != "0" && CssValueParser.IsValidLength(b.MinWidth))
-                {
-                    var minWidth = CssValueParser.ParseLength(b.MinWidth, b.ContainingBlock.Size.Width, b)
-                        + b.ActualBoxSizeIncludedWidth;
-                    fitContentWidth = Math.Max(fitContentWidth, minWidth);
-                }
-
-                return fitContentWidth;
+                // A table is never narrower than what is in it, whatever it states (CSS 2.1 section 17.5.2).
+                return b.DerivedStyle.ActualDisplay == Keywords.InlineTable
+                    ? Math.Max(fitContentWidth, WithinStatedWidths(b, 0, blockTop))
+                    : WithinStatedWidths(b, fitContentWidth, blockTop);
             }
 
             // GetBoxWidth returns a declared `width` exactly as declared, so under
@@ -6051,6 +6054,21 @@ namespace PeachBrackets.Html.Dom
             // to fit on one line - that one is sized by ResolveAtomicInlineDeclaredWidth, which reads
             // the declared length the same way.
             return stretchWidth + b.ActualBoxSizeIncludedWidth;
+        }
+
+        /// <summary>
+        /// The border-box width <paramref name="width"/> of a box sized by its content, held between its <c>min-width</c> and <c>max-width</c>: they apply to the
+        /// result, so a longest word wider than <c>max-width</c> runs out of the box (CSS 2.1 section 10.4).
+        /// </summary>
+        internal static double WithinStatedWidths(CssBox box, double width, double blockTop)
+        {
+            if (CssValueParser.IsValidLength(box.MaxWidth)) width = Math.Min(width, BorderBoxOf(box.MaxWidth));
+            if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth)) width = Math.Max(width, BorderBoxOf(box.MinWidth));
+
+            return Math.Max(width, box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth);
+
+            double BorderBoxOf(string stated) =>
+                CssValueParser.ParseLength(stated, PageAwareWidthBasis(box.ContainingBlock, blockTop), box) + box.ActualBoxSizeIncludedWidth;
         }
 
         /// <summary>
@@ -7526,6 +7544,13 @@ namespace PeachBrackets.Html.Dom
             if (box.MarginLeft.Value.IsKeyword) return left + Math.Max(0, right - left - width) * (isRightAuto ? 0.5 : 1);
 
             return box.ContainingBlock.Direction.Value == DirectionMode.Rtl && !isRightAuto ? right - width : left;
+        }
+
+        /// <summary>Where a line of <paramref name="block"/> at <paramref name="top"/> begins and ends between the floats that come before the block.</summary>
+        internal static (double Left, double Right) LinesBesideEarlierFloats(CssBox block, double top)
+        {
+            var (left, right, _, _) = MeasureExtentBesideFloats(block, top, block.ClientLeft, block.ClientRight);
+            return (left, right);
         }
 
         private static (double Left, double Right, double? FirstBottom, double? LastBottom) MeasureExtentBesideFloats(CssBox block, double top, double left, double right)

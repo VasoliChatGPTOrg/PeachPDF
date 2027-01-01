@@ -72,10 +72,12 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Replaces an item's percentage <c>height</c>, <c>min-height</c> and <c>max-height</c> - the
         /// inline-size properties under a vertical writing mode - with the lengths they resolve to against
-        /// its grid area (css-grid-2 section 6.2). The vertical twin of <c>ResolveAreaPercentages</c>.
+        /// its grid area (css-grid-2 section 6.2), and gives its margins and padding that area for theirs. The vertical twin of <c>ResolveAreaPercentages</c>.
         /// </summary>
         private static Action ResolveAreaInlinePercentages(CssBox box, double areaInline)
         {
+            box.GridAreaInlineSize = areaInline;
+
             var height = box.Height;
             var minHeight = box.MinHeight;
             var maxHeight = box.MaxHeight;
@@ -104,8 +106,8 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private async ValueTask<double> MeasureItemBlockSizeVertical(Canvas g, CssBox box, double cellInline)
         {
-            var inlineContent = Math.Max(0, cellInline - MarginsInline(box) - box.ActualBoxSizeIncludedHeight);
             var restorePercentages = ResolveAreaInlinePercentages(box, cellInline);
+            var inlineContent = Math.Max(0, cellInline - MarginsInline(box) - box.ActualBoxSizeIncludedHeight);
             var savedHeight = box.Height;
 
             if (box.Height == Keywords.Auto)
@@ -134,8 +136,8 @@ namespace PeachBrackets.Html.Dom
             var stretchInline = autoInline && IsStretch(justify);
             var stretchBlock = autoBlock && IsStretch(align);
 
-            var inlineMargins = MarginsInline(box);
             var restorePercentages = ResolveAreaInlinePercentages(box, cellInline);
+            var inlineMargins = MarginsInline(box);
             var savedWidth = box.Width;
             var savedHeight = box.Height;
 
@@ -237,6 +239,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private async ValueTask<(double Min, double Max)> MeasureInlineContributionVertical(Canvas g, CssBox box)
         {
+            box.GridAreaInlineSize = 0;
             var (min, max) = await MeasureInlineExtentVertical(g, box);
             var margins = MarginsInline(box);
             return (min + margins, max + margins);
@@ -247,7 +250,7 @@ namespace PeachBrackets.Html.Dom
         /// sizing function is <c>auto</c>, using <c>min-height</c> (the inline-size minimum) and the item's
         /// vertical margin, padding and border.
         /// </summary>
-        private static double AutoMinimumOfVertical(CssBox box, double minContentOuter, double basis)
+        private static double AutoMinimumOfVertical(CssBox box, double minContentOuter)
         {
             var outerExtra = MarginsInline(box) + PaddingBorderInline(box);
 
@@ -255,7 +258,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!string.Equals(box.MinHeight, Keywords.Auto, StringComparison.OrdinalIgnoreCase))
                 return CssValueParser.IsValidLength(box.MinHeight)
-                    ? CssValueParser.ParseLength(box.MinHeight, basis, box) + outerExtra
+                    ? CssValueParser.ParseLength(box.MinHeight, 0, box) + outerExtra
                     : minContentOuter;
 
             return minContentOuter;

@@ -571,15 +571,14 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         /// <param name="cell">the cell</param>
         /// <param name="minWidth">its min-content width from its content</param>
-        /// <param name="percentageBasis">what a percentage in its <c>width</c> resolves against</param>
         /// <returns>the width the column needs for it</returns>
-        private static double QuirksNowrapMinimumWidth(CssBox cell, double minWidth, double percentageBasis)
+        private static double QuirksNowrapMinimumWidth(CssBox cell, double minWidth)
         {
             if (cell.HtmlContainer?.DocumentMode != DocumentMode.Quirks || cell.HtmlTag is not { } tag || !tag.HasAttribute(HtmlConstants.Nowrap)
                 || !CssValueParser.IsValidLength(cell.Width) || CssValueParser.DependsOnPercentage(cell.Width))
                 return minWidth;
 
-            var width = CssValueParser.ParseLength(cell.Width, percentageBasis, cell);
+            var width = CssValueParser.ParseLength(cell.Width, 0, cell);
             return width > 0 ? Math.Max(minWidth, width + cell.ActualBoxSizeIncludedWidth) : minWidth;
         }
 
@@ -975,6 +974,8 @@ namespace PeachBrackets.Html.Dom
         /// <summary>Works out the width of every column, or takes over what an earlier pass over the table settled.</summary>
         private async ValueTask SettleColumnWidths(Canvas g)
         {
+            _tableBox.CellPercentageBasis = 0;
+
             var takenOver = TakesOverTheColumnWidths();
             await MeasureLeastCaptionWidth(g);
 
@@ -1004,6 +1005,10 @@ namespace PeachBrackets.Html.Dom
 
                 if (!_isVertical) _setup.Columns = new SettledColumns(GetAvailableTableWidth(), [.. _columnWidths!]);
             }
+
+            // From the first column to the last one. The lines around a table with collapsed borders are by half those of its outer cells.
+            _tableBox.CellPercentageBasis = Math.Max(0, _columnWidths!.Sum() + SumHorizontalSpacingExcludingCollapsedColumns() - HorizontalSpacingAt(0) - HorizontalSpacingAt(_columnCount)
+                + (_tableBox.BorderCollapse.Value == BorderCollapseMode.Collapse ? (TableInlineBorderStart + TableInlineBorderEnd) / 2 : 0));
         }
 
         private bool MayStandBesideFloats =>
@@ -2696,139 +2701,6 @@ namespace PeachBrackets.Html.Dom
             // return a column _columnWidths (sized off _columnCount) is too short to index - LayoutBodyRow's
             // column-skip loop has no bound check of its own, unlike GetCellWidth's (issue #740).
             _columnCount = Math.Max(_columnCount, _columnPlacementsColumnCount);
-        }
-
-        /// <summary>
-        /// The width column <paramref name="columnIndex"/>'s own <c>&lt;col&gt;</c>/<c>&lt;colgroup&gt;</c>
-        /// box states, if it states one - CSS 2.1 §17.5.2.1's first (and §17.5.2.2's own) column-width
-        /// source, identical for both algorithms so it lives in one place rather than two.
-        /// </summary>
-        /// <remarks>
-        /// A percentage resolves against <paramref name="availCellSpace"/>; every other length unit goes
-        /// through <see cref="CssValueParser.ParseLength(string, double, StyleCarrier)"/> against the column's
-        /// own box, exactly as a cell's <c>width</c> does, so <c>mm</c>/<c>pt</c>/<c>em</c> behave the same
-        /// on a <c>&lt;col&gt;</c> as on a <c>&lt;td&gt;</c>.
-        /// </remarks>
-        private bool TryGetColumnElementWidth(int columnIndex, double availCellSpace, out double width)
-        {
-            width = 0;
-            if (columnIndex >= _columns.Count) return false;
-
-            var columnInlineSize = CellInlineSize(_columns[columnIndex]);
-            CssLength len = new(columnInlineSize);
-
-            if (!(len.Number > 0)) return false;
-
-            width = len.IsPercentage
-                ? CssValueParser.ParseNumber(columnInlineSize, availCellSpace)
-                : CssValueParser.ParseLength(columnInlineSize, availCellSpace, _columns[columnIndex]);
-            return width > 0;
-        }
-
-        /// <summary>
-        /// CSS 2.1 <see href="https://www.w3.org/TR/CSS21/tables.html#fixed-table-layout">§17.5.2.1</see>'s
-        /// <i>fixed</i> table layout algorithm: three steps independent of content where <see cref="DistributeColumnWidths"/> measures every cell. The defining property is the spec's own: "the user agent
-        /// can begin to lay out the table once the entire first row has been received. Cells in subsequent rows do not affect column widths."
-        /// </summary>
-        /// <remarks>
-        /// Only reached when <see cref="_isFixedLayout"/> is true, which already guarantees the table's
-        /// own width is a specified (non-auto) length - <see cref="GetAvailableTableWidth"/> below is
-        /// therefore never falling back to the containing block's own width the way it does for an
-        /// auto-width table (a percentage width still resolves against the containing block, same as
-        /// always, but that's an ordinary percentage resolution, not the auto-width fallback).
-        /// </remarks>
-        private void CalculateFixedColumnWidths()
-        {
-            _columnWidths = new double[_columnCount];
-            for (var i = 0; i < _columnWidths.Length; i++)
-                _columnWidths[i] = double.NaN;
-
-            // CellSpaceFor converts a candidate border-box total (GetAvailableTableWidth's own box-sizing-
-            // normalized basis - see its remarks) into the room left for columns, paying for spacing,
-            // the table's own two borders, and its own two padding edges (zero under collapse) exactly
-            // once, shared with every other caller instead of a second copy of the arithmetic.
-            var availCellSpace = CellSpaceFor(GetAvailableTableWidth());
-
-            // The table's own max-width is a cheap, declarative clamp on the space available to
-            // divide. It clamps the *division basis*, not a column width a <col>/first-row cell already
-            // stated (see step 3's "greater of" note). The threshold stands against GetMaxTableWidth's own
-            // 9999f "unset" sentinel - a lower one would silently skip the clamp for any genuinely-specified
-            // max-width just below it.
-            var maxTableWidth = GetMaxTableWidth();
-            if (maxTableWidth < 90999)
-                availCellSpace = Math.Min(availCellSpace, CellSpaceFor(maxTableWidth));
-
-            // Step 1: "a column element with a value other than 'auto' for the 'width' property sets
-            // the width for that column."
-            for (var i = 0; i < _columnWidths.Length; i++)
-                if (TryGetColumnElementWidth(i, availCellSpace, out var columnWidth))
-                    _columnWidths[i] = columnWidth;
-
-            // Step 2: "otherwise, a cell in the first row with a value other than 'auto' for the
-            // 'width' property determines the width for that column. If the cell spans more than one
-            // column, the width is divided over the columns." _allRows is already header rows then
-            // body rows then footer rows (AssignBoxKinds), so _allRows[0] is genuinely the table's
-            // first rendered row - no other row is ever consulted here. No entry in
-            // _allRows[0].Boxes is ever a CssSpacingBox placeholder - InsertSpacingBoxesForSpan only
-            // ever inserts one into a row strictly after the row that opens its span, and never into a
-            // header row at all - so the ActualDisplay check alone is enough to skip non-cell boxes.
-            if (_allRows.Count > 0)
-            {
-                foreach (var cell in _allRows[0].Boxes)
-                {
-                    if (cell.DerivedStyle.ActualDisplay != Keywords.TableCell) continue;
-
-                    var cellInlineSize = CellInlineSize(cell);
-                    if (!CssValueParser.IsValidLength(cellInlineSize)) continue;
-
-                    var len = CssValueParser.ParseLength(cellInlineSize, availCellSpace, cell);
-                    if (!(len > 0)) continue;
-
-                    // A content-box cell's width is its content: the column is that plus the cell's own padding and border.
-                    len += cell.ActualBoxSizeIncludedWidth;
-
-                    var colspan = ColSpanOf(cell);
-                    var col = GetCellRealColumnIndex(cell);
-                    var share = len / colspan;
-
-                    for (var j = col; j < col + colspan && j < _columnWidths.Length; j++)
-                        if (double.IsNaN(_columnWidths[j])) // step 1 (<col>) wins outright
-                            _columnWidths[j] = share;
-                }
-            }
-
-            // Step 3: "any remaining columns equally divide the remaining horizontal table space
-            // (minus borders or cell spacing)." No content is measured, in this step or any other.
-            var unsetColumns = 0;
-            double occupiedSpace = 0;
-            foreach (var columnWidth in _columnWidths)
-            {
-                if (double.IsNaN(columnWidth)) unsetColumns++;
-                else occupiedSpace += columnWidth;
-            }
-
-            if (unsetColumns > 0)
-            {
-                // Clamped at zero rather than allowed to go negative when the stated widths already
-                // exceed the table's own space - §17.5.2.1 resolves that over-constraint in the
-                // table's favour ("the greater of" its own width and the column sum, i.e. the table
-                // overflows), which GetWidthSum produces for free by summing _columnWidths; a
-                // negative share would instead under-report the table's width and send later cells'
-                // positions backwards.
-                var share = Math.Max(0, availCellSpace - occupiedSpace) / unsetColumns;
-
-                for (var i = 0; i < _columnWidths.Length; i++)
-                    if (double.IsNaN(_columnWidths[i]))
-                        _columnWidths[i] = share;
-            }
-            else if (occupiedSpace > 0 && availCellSpace > occupiedSpace)
-            {
-                // Every column already stated a width and they don't fill the table's own width:
-                // "If the table is wider than the columns, the extra space should be distributed
-                // over the columns." In proportion to their widths, as the automatic layout has it for them.
-                var surplus = availCellSpace - occupiedSpace;
-                for (var i = 0; i < _columnWidths.Length; i++) _columnWidths[i] += surplus * (_columnWidths[i] / occupiedSpace);
-            }
         }
 
         /// <summary>

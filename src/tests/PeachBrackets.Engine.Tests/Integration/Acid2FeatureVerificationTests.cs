@@ -256,20 +256,21 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Fact]
         public async Task Float_AfterSelfCollapsingSibling_SumsThePassThroughMargin()
         {
-            // A float's own margin never COLLAPSES with anything (CSS2.1 §8.3.1 - it's out of flow),
-            // but the preceding sibling's trailing margin still occupies real space the float is
-            // positioned after. When that sibling is self-collapsing, its contribution is its whole
-            // pass-through set (GetEffectiveBottomMargin): {30, -12} -> 18, then the float's own 5pt
-            // margin-top is SUMMED (not collapsed) on top.
+            // A float's own margin never COLLAPSES with anything (CSS2.1 §8.3.1 - it's out of flow), but the
+            // margins of what precedes it still occupy the space it is positioned after. Those of an empty
+            // sibling are one set, {30, -12} -> 18 below "a", and the float's own 5pt margin-top is SUMMED
+            // on top: 23 below "a". This expected 23 below "e", which stands 30 below "a" by its own top
+            // margin (§8.3.1, SelfCollapsingBox_OwnPosition above), so its margins counted twice: Chromium
+            // places the float 23 below "a".
             var html = Wrap(@"
                 <div id='a' style='height:20pt;'></div>
                 <div id='e' style='margin-top:30pt; margin-bottom:-12pt;'></div>
                 <div id='f' style='float:left; width:20pt; height:20pt; margin-top:5pt;'></div>");
             var (root, container) = await BuildAndLayout(html);
-            var e = FindById(root, "e")!;
+            var a = FindById(root, "a")!;
             var f = FindById(root, "f")!;
 
-            Assert.InRange(f.Location.Y, e.ActualBottom + 22.5, e.ActualBottom + 23.5);
+            Assert.InRange(f.Location.Y, a.ActualBottom + 22.5, a.ActualBottom + 23.5);
         }
 
         [Fact]

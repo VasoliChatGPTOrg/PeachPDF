@@ -1422,7 +1422,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         public double ActualMarginTop =>
             !MarginApplies ? 0 : MarginTop.Value is { IsValue: true, Value: { } marginTop }
-                ? CssValueParser.ParseLength(marginTop, ContainingBlock.AvailableWidth, this) + _blockStepMarginTop
+                ? CssValueParser.ParseLength(marginTop, MarginPercentageBasis, this) + _blockStepMarginTop
                 : _blockStepMarginTop;
 
         /// <summary>
@@ -1441,7 +1441,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         public double ActualMarginBottom =>
             !MarginApplies ? 0 : MarginBottom.Value is { IsValue: true, Value: { } marginBottom }
-                ? CssValueParser.ParseLength(marginBottom, ContainingBlock.AvailableWidth, this) + _blockStepMarginBottom
+                ? CssValueParser.ParseLength(marginBottom, MarginPercentageBasis, this) + _blockStepMarginBottom
                 : _blockStepMarginBottom;
 
         /// <summary>
@@ -3242,6 +3242,47 @@ namespace PeachBrackets.Html.Dom
         /// containing block, and the width it may take; null when no float is beside it. Kept for the pages and columns it continues in.
         /// </summary>
         internal (double Left, double Width)? RoomBesideFloats { get => _rare is null ? default((double Left, double Width)?) : _rare.RoomBesideFloats; set { if (_rare is null) { if (EqualityComparer<(double Left, double Width)?>.Default.Equals(value, default((double Left, double Width)?))) return; _rare = new BoxRareState(); } _rare.RoomBesideFloats = value; } }
+
+        /// <summary>
+        /// What a percentage in the padding of this table's cells is of: the width from its first column to its last. 0 while its columns are measured, when such a
+        /// padding counts for nothing (css-tables-3 section 4.2.2), and before the table is laid out.
+        /// </summary>
+        internal double CellPercentageBasis
+        {
+            get => _rare?.CellPercentageBasis ?? 0;
+            set
+            {
+                if (_rare is null && value == 0) return;
+                (_rare ??= new BoxRareState()).CellPercentageBasis = value;
+            }
+        }
+
+        /// <summary>
+        /// What a percentage in the margins and the padding of this grid item is of: the inline size of its grid area (css-grid-2 section 6.2), or 0 while the columns
+        /// are measured, when such a percentage counts for nothing. Null for a box that is no grid item and where none of the four sides has a percentage.
+        /// </summary>
+        internal double? GridAreaInlineSize
+        {
+            get => _rare?.GridAreaInlineSize is { } size && ParentBox?.DerivedStyle.ActualDisplay is Keywords.Grid or Keywords.InlineGrid ? size : null;
+            set
+            {
+                if (_rare?.GridAreaInlineSize is null && (value is null || !HasPercentageInMarginOrPadding)) return;
+                (_rare ??= new BoxRareState()).GridAreaInlineSize = value;
+            }
+        }
+
+        private bool HasPercentageInMarginOrPadding =>
+            PaddingLeft.Contains('%') || PaddingRight.Contains('%') || PaddingTop.Contains('%') || PaddingBottom.Contains('%')
+            || IsPercentage(MarginLeft.Value) || IsPercentage(MarginRight.Value) || IsPercentage(MarginTop.Value) || IsPercentage(MarginBottom.Value);
+
+        private static bool IsPercentage(CssKeywordOrValue<AutoKeyword, LengthOrCalc> margin) => margin is { IsValue: true, Value: { } value } && DependsOnPercentage(value);
+
+        /// <summary>What a percentage in a margin of this box is of.</summary>
+        internal double MarginPercentageBasis =>
+            IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(this) : GridAreaInlineSize ?? ContainingBlock.AvailableWidth;
+
+        /// <summary>Whether the margins of this box are those of a box around it, which has been placed with them: it has none of its own where it stands.</summary>
+        internal bool IsInTheMarginAboveItsParent { get; private set; }
 
         /// <summary>The height a block beside floats was laid out with when it came to lie on one that begins lower (<see cref="CssLayoutEngine.LiesOnALowerFloat"/>), or 0.</summary>
         internal double HeightBesideFloats
@@ -6901,20 +6942,7 @@ namespace PeachBrackets.Html.Dom
                 // so this is a second read of already-computed state, not a second layout pass.
                 fitContentWidth = Math.Max(fitContentWidth, await CssLayoutEngine.GetMinContentWidth(g, child));
 
-                // Separately, GetFitContentWidth has no notion of this child's own CSS min-width either -
-                // float the result back up against it too, mirroring
-                // CssLayoutEngineFlex.ShrinkColumnItemToContentWidth's own clamp after the same call
-                // (max-width needs no re-check here: childWidth was already max-width-clamped by
-                // ResolveOwnInlineSize above, and GetFitContentWidth's result can only be <= the
-                // constraint it was passed).
-                if (child.MinWidth != "0" && CssValueParser.IsValidLength(child.MinWidth))
-                {
-                    var minWidth = CssValueParser.ParseLength(child.MinWidth, child.ContainingBlock.Size.Width, child)
-                        + child.ActualBoxSizeIncludedWidth;
-                    fitContentWidth = Math.Max(fitContentWidth, minWidth);
-                }
-
-                childWidth = fitContentWidth;
+                childWidth = CssLayoutEngine.WithinStatedWidths(child, fitContentWidth, child.Location.Y);
                 child.ActualRight = child.Location.X + childWidth;
             }
 
@@ -7754,7 +7782,8 @@ namespace PeachBrackets.Html.Dom
         /// that moment still held the position some earlier layout generation gave the box — page 0's
         /// measure on the first one — and only <see cref="HtmlContainerInt.PerformLayout"/>'s reflow loop
         /// could iterate that back to the truth. Nothing in this frame's block-flow arithmetic reads the
-        /// child's inline size, so the dependency only runs one way and the order can simply be the right
+        /// child's inline size but a percentage in the margins it takes from the child's first child (see
+        /// <see cref="SizeTheBoxesItsStartMarginComesFrom"/>), so the dependency otherwise only runs one way and the order can simply be the right
         /// one. (The reflow loop stays: it also settles the width→height→page-assignment feedback of the
         /// boxes <i>after</i> this one, and the constrained-block nesting of issues #199-#201.)
         /// </para>
@@ -7774,6 +7803,7 @@ namespace PeachBrackets.Html.Dom
         {
             // The frame declined to place this box here at all (§5.2 concluded the break falls before it),
             // so there is no landing page to measure against and nothing to commit.
+            await child.SizeTheBoxesItsStartMarginComesFrom(g, PreviousInFlowSibling(child)?.StaticBottom ?? ClientTop);
             if (ResolveBlockChildOffset(child) is not { } offset) return false;
 
             var measuredAt = offset.Top;
@@ -9133,6 +9163,18 @@ namespace PeachBrackets.Html.Dom
                                + ResolveOffsetOrZero(child.Left, pageZero.BandWidth, child);
                     var top = child.HtmlContainer.MarginTop + child.ActualMarginTop
                               + ResolveOffsetOrZero(child.Top, pageZero.BandHeight, child);
+
+                    // With both offsets on an axis `auto` it is at its static position like an absolute one, in the place that has on its page.
+                    child.StaticRightEdge = null;
+                    child.StaticBottomEdge = null;
+                    if (StaticPositionIn(child) is { } staticPosition)
+                    {
+                        if (staticPosition.Left is { } staticLeft) left = staticLeft + child.ActualMarginLeft;
+                        if (staticPosition.Top is { } staticTop) top = child.HtmlContainer.OnTheFirstPage(staticTop) + child.ActualMarginTop;
+                        child.StaticRightEdge = staticPosition.RightEdge;
+                        if (staticPosition.BottomEdge is { } staticBottom) child.StaticBottomEdge = child.HtmlContainer.OnTheFirstPage(staticBottom);
+                    }
+
                     child.Location = new PaintPoint(left, top);
                 }
             }
@@ -9217,6 +9259,8 @@ namespace PeachBrackets.Html.Dom
                 if (!ReferenceEquals(sibling, child) && !sibling.IsOutOfFlow && !sibling.IsExcludedFromFlow && sibling.IsInline) return null;
             }
 
+            if (WritingMode.Value.IsVertical()) return StaticPositionInVertical(child);
+
             var acrossStatic = child.Left.Value.Value is null && child.Right.Value.Value is null;
             double? left = acrossStatic && !rtl ? ClientLeft : null;
             double? rightEdge = acrossStatic && rtl ? ClientRight : null;
@@ -9228,7 +9272,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             // An inline-level box among block-level siblings has a line of its own at that place, as narrow as the floats there leave it and aligned by text-align.
-            if (acrossStatic && top is { } lineTop && child.WasBlockLevelBeforeBlockification == false && !WritingMode.Value.IsVertical())
+            if (acrossStatic && top is { } lineTop && child.WasBlockLevelBeforeBlockification == false)
             {
                 var (lineX, isRight) = CssLayoutEngine.StaticPositionOfALineAt(this, child, lineTop);
                 left = isRight ? null : lineX;
@@ -9236,6 +9280,28 @@ namespace PeachBrackets.Html.Dom
             }
 
             return left is null && top is null && rightEdge is null ? null : (left, top, rightEdge, null);
+        }
+
+        /// <summary>The same in vertical text, where the blocks follow each other across the page and the lines start at its top or, set from the bottom up, at its bottom.</summary>
+        private (double? Left, double? Top, double? RightEdge, double? BottomEdge)? StaticPositionInVertical(CssBox child)
+        {
+            var frame = WritingModeFrame.For(this);
+            var previous = PreviousInFlowSibling(child);
+            (double? Left, double? Top, double? RightEdge, double? BottomEdge) place = default;
+
+            if (child.Left.Value.Value is null && child.Right.Value.Value is null)
+            {
+                if (frame.BlockStartIsRight) place.RightEdge = previous is null ? ClientRight : previous.Location.X - previous.ActualMarginLeft;
+                else place.Left = previous is null ? ClientLeft : previous.ActualRight + previous.ActualMarginRight;
+            }
+
+            if (child.Top.Value.Value is null && child.Bottom.Value.Value is null)
+            {
+                if (frame.InlineStartIsBottom) place.BottomEdge = Math.Max(ClientBottom, ClientTop + (CssLayoutEngine.ResolveDefiniteHeightValue(this) ?? 0) - ActualBoxSizeIncludedHeight);
+                else place.Top = ClientTop;
+            }
+
+            return place == default ? null : place;
         }
 
         /// <summary>
@@ -9607,21 +9673,21 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
+            // Both offsets auto in a direction: rtl parent: the box's right margin edge is its static position.
+            if (StaticRightEdge is { } staticRightEdge)
+            {
+                OffsetLeft(staticRightEdge - ActualMarginRight - ActualRight);
+                StaticRightEdge = null;
+            }
+
+            if (StaticBottomEdge is { } staticBottomEdge)
+            {
+                OffsetTop(staticBottomEdge - ActualMarginBottom - ActualBottom);
+                StaticBottomEdge = null;
+            }
+
             if (Position.Value is PositionMode.Absolute)
             {
-                // Both offsets auto in a direction: rtl parent: the box's right margin edge is its static position.
-                if (StaticRightEdge is { } staticRightEdge)
-                {
-                    OffsetLeft(staticRightEdge - ActualMarginRight - ActualRight);
-                    StaticRightEdge = null;
-                }
-
-                if (StaticBottomEdge is { } staticBottomEdge)
-                {
-                    OffsetTop(staticBottomEdge - ActualMarginBottom - ActualBottom);
-                    StaticBottomEdge = null;
-                }
-
                 if (Left.Value.IsKeyword && Right.Value.IsValue)
                 {
                     PlaceAbsoluteRightEdge();
@@ -11048,7 +11114,7 @@ namespace PeachBrackets.Html.Dom
                 || box.FlexDirection.Value is not (Css.FlexDirection.Column or Css.FlexDirection.ColumnReverse)
                 || box.FlexWrap.Value is Css.FlexWrap.NoWrap
                 || box.WritingMode.Value.IsVertical()
-                || !CssValueParser.IsValidLength(box.Height) || box.Height.EndsWith('%')
+                || !CssValueParser.IsValidLength(box.Height) || CssValueParser.DependsOnPercentage(box.Height)
                 || box.Boxes.Count == 0)
             {
                 return false;
@@ -11071,7 +11137,7 @@ namespace PeachBrackets.Html.Dom
                 double mainSize;
                 if (basis.IsValue && basis.Value is not { IsCalc: false, Length: { Type: Length.Unit.Percent } })
                     mainSize = CssValueParser.ParseLength(basis.Value!.Value, 0, item) + item.ActualBoxSizeIncludedHeight;
-                else if (CssValueParser.IsValidLength(item.Height) && !item.Height.EndsWith('%'))
+                else if (CssValueParser.IsValidLength(item.Height) && !CssValueParser.DependsOnPercentage(item.Height))
                     mainSize = CssValueParser.ParseLength(item.Height, 0, item) + item.ActualBoxSizeIncludedHeight;
                 else
                     return false;
@@ -11207,7 +11273,7 @@ namespace PeachBrackets.Html.Dom
                     continue;
 
                 child.GetMinMaxWidth(g, out var spanMin, out var spanMax);
-                if (CssValueParser.IsValidLength(child.Width) && !child.Width.EndsWith('%'))
+                if (CssValueParser.IsValidLength(child.Width) && !CssValueParser.DependsOnPercentage(child.Width))
                 {
                     spanMin = spanMax = CssValueParser.ParseLength(child.Width, 0, child) + child.ActualBoxSizeIncludedWidth;
                 }
@@ -11324,7 +11390,7 @@ namespace PeachBrackets.Html.Dom
             var isolatedOrthogonalFlow = includeExplicitWidth
                 && box.HasDifferentWritingModeFromParent
                 && CssValueParser.IsValidLength(box.Width)
-                && !box.Width.EndsWith('%');
+                && !CssValueParser.DependsOnPercentage(box.Width);
 
             if (isolatedOrthogonalFlow)
             {
@@ -11403,7 +11469,7 @@ namespace PeachBrackets.Html.Dom
                     if (cell.DerivedStyle.ActualDisplay == Keywords.None) continue;
 
                     cell.GetMinMaxWidth(g, out var cellMin, out var cellMax);
-                    if (CssValueParser.IsValidLength(cell.Width) && !cell.Width.EndsWith('%'))
+                    if (CssValueParser.IsValidLength(cell.Width) && !CssValueParser.DependsOnPercentage(cell.Width))
                         cellMax = Math.Max(cellMin, CssValueParser.ParseLength(cell.Width, 0, cell) + cell.ActualBoxSizeIncludedWidth);
 
                     rowMax += cellMax;
@@ -11775,7 +11841,7 @@ namespace PeachBrackets.Html.Dom
             // while a non-replaced inline child's width has no effect under CSS 2.1 §10.3.1.
             if (includeExplicitWidth
                 && CssValueParser.IsValidLength(box.Width)
-                && !box.Width.EndsWith('%')
+                && !CssValueParser.DependsOnPercentage(box.Width)
                 && !(box.DerivedStyle.ActualDisplay == Keywords.Inline && box.Words.Count == 0))
             {
                 var explicitContentWidth = CssValueParser.ParseLength(box.Width, 0, box);
@@ -11784,9 +11850,9 @@ namespace PeachBrackets.Html.Dom
                 // contribution is the size the box ends up with). A percentage one has nothing to resolve against here.
                 if (HasDefiniteWidthContribution(box))
                 {
-                    if (CssValueParser.IsValidLength(box.MaxWidth) && !box.MaxWidth.EndsWith('%'))
+                    if (CssValueParser.IsValidLength(box.MaxWidth) && !CssValueParser.DependsOnPercentage(box.MaxWidth))
                         explicitContentWidth = Math.Min(explicitContentWidth, CssValueParser.ParseLength(box.MaxWidth, 0, box));
-                    if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth) && !box.MinWidth.EndsWith('%'))
+                    if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth) && !CssValueParser.DependsOnPercentage(box.MinWidth))
                         explicitContentWidth = Math.Max(explicitContentWidth, CssValueParser.ParseLength(box.MinWidth, 0, box));
                 }
 
@@ -12120,7 +12186,7 @@ namespace PeachBrackets.Html.Dom
             // far more than the fixture intends and hiding the nose diamond behind it entirely.
             if (child.IsFloated)
             {
-                var floatValue = child.ActualMarginTop + (prevSibling?.GetEffectiveBottomMargin() ?? 0);
+                var floatValue = child.ActualMarginTop + MarginBelow(prevSibling);
                 child.CollapsedBlockStartMargin = floatValue;
                 return floatValue;
             }
@@ -12135,6 +12201,7 @@ namespace PeachBrackets.Html.Dom
             if (child.TryTakeGroupBlockStartMarginOverride(out var overrideValue))
             {
                 child.CollapsedBlockStartMargin = overrideValue;
+                child.IsInTheMarginAboveItsParent = true;
                 return overrideValue;
             }
 
@@ -12143,12 +12210,16 @@ namespace PeachBrackets.Html.Dom
             // once (see AdjoiningMarginSet). Acid2's ".forehead / .empty / .smile" run is exactly
             // such a mixed-sign set.
             var margins = new AdjoiningMarginSet();
+            child.IsInTheMarginAboveItsParent = false;
 
             var anchor = FoldMarginsPrecedingChild(child, prevSibling, ref margins);
 
+            // The margins of the empty boxes this frame begins with can be above it already.
+            var alreadyAbove = anchor is null && prevSibling is { IsInTheMarginAboveItsParent: true } ? margins.CollapsedValue : 0;
+
             child.FoldOwnAdjoiningBlockStartMargins(ref margins, PhysicalSide.Top);
 
-            var groupValue = margins.CollapsedValue;
+            var groupValue = margins.CollapsedValue - alreadyAbove;
 
             child.CollapsedBlockStartMargin = groupValue;
 
@@ -12171,6 +12242,20 @@ namespace PeachBrackets.Html.Dom
             // sides (anchor and back-out) so a relatively-positioned sibling's visual offset never
             // leaks into following flow (CSS 2.1 §9.4.3).
             return anchorY + groupValue - prevSibling.StaticBottom - prevSibling.ActualBorderBottomWidth;
+        }
+
+        /// <summary>How far below <paramref name="previous"/>, as it was placed, what does not adjoin its margins begins: a float, or the edge of this box.</summary>
+        private double MarginBelow(CssBox? previous)
+        {
+            if (previous is null) return 0;
+            if (!previous.IsMarginCollapseThrough() || previous.PlacedByForcedBreak) return previous.GetEffectiveBottomMargin();
+
+            // A box with nothing in it stands where its own margins put it, and those of the ones before it adjoin them.
+            var margins = new AdjoiningMarginSet();
+            var anchor = FoldMarginsPrecedingChild(previous, previous, ref margins);
+            if (anchor is null && previous.IsInTheMarginAboveItsParent) return 0;
+
+            return (anchor is null ? ClientTop : anchor.StaticBottom + anchor.ActualBorderBottomWidth) + margins.CollapsedValue - previous.StaticBottom;
         }
 
         /// <summary>
@@ -12326,22 +12411,19 @@ namespace PeachBrackets.Html.Dom
             // itself, so the margin was applied twice - once moving the box, once inside it - while the box's height counted it once. (The document's root box is
             // not one: it is the bookkeeping box above <html>, and the margins of the page's first elements are meant to reach it.) The first margin in the
             // columns of a multi-column box stays in its first column in the same way (css-multicol-1 §2).
-            while (chainMembers.Count < 1000 && current.OverflowKeepsFlow &&
-                   !current.DerivedStyle.IsFlowRoot && !current.EstablishesMultiColumnContext && (current.ParentBox is null || !DomUtils.EstablishesIndependentFormattingContext(current)) &&
-                   current.PhysicalBorderWidth(side) < 0.1 && current.PhysicalPadding(side) < 0.1)
+            CssBox? emptyBefore = null;
+            while (chainMembers.Count < 1000 && current.ChildWithAdjoiningStartMargin(side, emptyBefore) is { } firstInFlowChild)
             {
-                // An outside ::marker is Boxes[0] of its list item but is not in the item's flow (CSS 2.1 §12.5.1,
-                // CSS Lists 3 §3.1: it sits beside the principal block box), so it must not stand in for the item's
-                // first child: otherwise it ends the chain here and a paragraph's top margin never collapses
-                // through the item (§8.3.1), leaving the marker a margin above its paragraph's first line.
-                var firstInFlowChild = current.Boxes.FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(b)
-                    && !IsBlockAroundAnOutOfFlowBox(b));
-                if (firstInFlowChild == null || firstInFlowChild.Clear.Value != ClearMode.None || firstInFlowChild == current) break;
+                chainMembers.Add(firstInFlowChild);
 
-                // Only a block-level child's margin is adjoining (CSS 2.1 section 8.3.1): the first child of a box that holds inline content is an inline-level
-                // box (text, an inline-block, a replaced element), whose margin sits inside its line and never collapses with the parent's. Folded in, an
-                // inline-block's `margin-top: 19px` after a float moved the anonymous block that holds both 19px down, and the float with it.
-                if (firstInFlowChild.IsInline) break;
+                // All the margins of a box with nothing in it adjoin each other, and the next child's adjoins them (CSS 2.1 section 8.3.1): they are all above the parent.
+                if (side == PhysicalSide.Top && firstInFlowChild.IsMarginCollapseThrough())
+                {
+                    firstInFlowChild.FoldSelfCollapsingMargins(ref margins);
+                    chainMembers.AddRange(firstInFlowChild.InFlowDescendants());
+                    emptyBefore = firstInFlowChild;
+                    continue;
+                }
 
                 // The child's own margin on `side` always legitimately joins the group here - it's an
                 // ordinary physical value on the CALLER's fixed axis, regardless of the child's own
@@ -12351,16 +12433,101 @@ namespace PeachBrackets.Html.Dom
                 // formatting context (orthogonal flow root, or - within the vertical family - a mirrored
                 // block-start/end mapping) and nothing may be folded past IT.
                 margins.Fold(firstInFlowChild.PhysicalMargin(side));
-                chainMembers.Add(firstInFlowChild);
 
                 if (firstInFlowChild.HasDifferentWritingModeFromParent) break;
 
                 current = firstInFlowChild;
+                emptyBefore = null;
             }
 
             foreach (var member in chainMembers)
             {
                 member._groupBlockStartMarginOverride = 0;
+            }
+        }
+
+        private IEnumerable<CssBox> InFlowDescendants(int depth = 0)
+        {
+            // Capped like the walks this serves.
+            if (depth > 500) yield break;
+
+            foreach (var child in Boxes)
+            {
+                if (child.IsOutOfFlow || child.DerivedStyle.ActualDisplay == Keywords.None) continue;
+                yield return child;
+                foreach (var descendant in child.InFlowDescendants(depth + 1)) yield return descendant;
+            }
+        }
+
+        /// <summary>
+        /// The first child of this box whose margin on <paramref name="side"/>, the block-start one, adjoins this box's own, or null where nothing in it does;
+        /// after <paramref name="emptyBefore"/>, where that is one that does and has nothing in it.
+        /// </summary>
+        private CssBox? ChildWithAdjoiningStartMargin(PhysicalSide side, CssBox? emptyBefore = null)
+        {
+            if (!OverflowKeepsFlow || DerivedStyle.IsFlowRoot || EstablishesMultiColumnContext
+                || (ParentBox is not null && DomUtils.EstablishesIndependentFormattingContext(this))
+                || PhysicalBorderWidth(side) >= 0.1 || PhysicalPadding(side) >= 0.1)
+            {
+                return null;
+            }
+
+            // An outside ::marker is Boxes[0] of its list item but is not in the item's flow (CSS 2.1 §12.5.1,
+            // CSS Lists 3 §3.1: it sits beside the principal block box), so it must not stand in for the item's
+            // first child: otherwise it ends the chain here and a paragraph's top margin never collapses
+            // through the item (§8.3.1), leaving the marker a margin above its paragraph's first line.
+            var first = Boxes.Skip(emptyBefore is null ? 0 : Boxes.IndexOf(emptyBefore) + 1).FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(b) && !IsBlockAroundAnOutOfFlowBox(b));
+            if (first is null || first.Clear.Value != ClearMode.None || first == this) return null;
+
+            // Only a block-level child's margin is adjoining (CSS 2.1 section 8.3.1): the first child of a box that holds inline content is an inline-level
+            // box (text, an inline-block, a replaced element), whose margin sits inside its line and never collapses with the parent's. Folded in, an
+            // inline-block's `margin-top: 19px` after a float moved the anonymous block that holds both 19px down, and the float with it.
+            return first.IsInline ? null : first;
+        }
+
+        /// <summary>
+        /// Gives this box and the boxes its first child's margin is in their widths before it is known where it stands: that depends on their margins, and a percentage
+        /// in one is of the width of the box around it. Each of them gets its width again when it is placed.
+        /// </summary>
+        /// <param name="g">the device context</param>
+        /// <param name="top">where this box would stand without a margin</param>
+        private async ValueTask SizeTheBoxesItsStartMarginComesFrom(Canvas g, double top)
+        {
+            // The box whose margins these are has done it for all of them.
+            if (_groupBlockStartMarginOverride is not null) return;
+
+            CssBox? around = null;
+            var depth = 0;
+            var current = this;
+            CssBox? emptyBefore = null;
+            while (depth++ < 1000 && current.ChildWithAdjoiningStartMargin(PhysicalSide.Top, emptyBefore) is { } child)
+            {
+                if (child.HasPercentageInMarginOrPadding) around = current;
+                if (!StepInto(child) && child.InFlowDescendants().Any(static box => box.HasPercentageInMarginOrPadding)) around = child;
+            }
+
+            if (around is null) return;
+
+            depth = 0;
+            current = this;
+            emptyBefore = null;
+            await ResolveOwnInlineSize(g, top);
+            while (current != around && depth++ < 1000 && current.ChildWithAdjoiningStartMargin(PhysicalSide.Top, emptyBefore) is { } child)
+            {
+                await child.ResolveOwnInlineSize(g, top);
+                if (StepInto(child)) continue;
+
+                foreach (var box in child.InFlowDescendants()) await box.ResolveOwnInlineSize(g, top);
+                if (child == around) return;
+            }
+
+            return;
+
+            bool StepInto(CssBox child)
+            {
+                var isEmpty = child.IsMarginCollapseThrough();
+                (current, emptyBefore) = isEmpty ? (current, child) : (child, null);
+                return !isEmpty;
             }
         }
 
@@ -12639,7 +12806,7 @@ namespace PeachBrackets.Html.Dom
             // comment notes "computes to auto which makes it empty per 8.3.1:7 (own margins)".
             var heightIsAuto = Height == Keywords.Auto ||
                 (CssValueParser.DependsOnPercentage(Height) && !CssLayoutEngine.IsHeightDefinite(ContainingBlock));
-            if (!heightIsAuto) return false;
+            if (!heightIsAuto && !(CssValueParser.IsValidLength(Height) && !CssValueParser.DependsOnPercentage(Height) && CssValueParser.ParseLength(Height, 0, this) <= 0)) return false;
             if (!OverflowKeepsFlow) return false;
             // A multi-column container is a formatting context root too (css-multicol-1 §2), and its height covers its
             // floats (CSS 2.1 §10.6.7), so a container holding only a float is not empty: what follows it goes below.
@@ -12803,7 +12970,7 @@ namespace PeachBrackets.Html.Dom
         internal double BottomWithItsMargin()
         {
             var bottom = StaticBottom;
-            var margin = GetEffectiveBottomMargin();
+            var margin = ParentBox?.MarginBelow(this) ?? GetEffectiveBottomMargin();
             if (margin <= 0 || HtmlContainer is not { HasRealPageGrid: true } container) return bottom + margin;
 
             var foot = container.PageBottomOf(container.SlotEndingAt(bottom));

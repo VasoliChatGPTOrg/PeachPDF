@@ -180,7 +180,7 @@ namespace PeachBrackets.Html
                background-color: currentcolor fills a flat rule's content box in its own colour, as
                Blink does: without it a thick <hr size=10 color=red> is two red lines with a white
                gap between them. A bare rule has no content height, so it changes nothing there. */
-            hr              { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; }
+            hr              { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; overflow: hidden; }
             canvas          { display: inline-block; width: 300px; height: 150px }
             canvas[content=drawable] > *           { position: static !important }
             canvas[content=drawable] [drawable]    { isolation: isolate !important }

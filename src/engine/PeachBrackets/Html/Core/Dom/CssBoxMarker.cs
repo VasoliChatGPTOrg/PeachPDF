@@ -274,10 +274,12 @@ namespace PeachBrackets.Html.Dom
                 top = baselineY is { } textBaseline ? textBaseline - (IsImage ? height : ActualFont.Ascent) : contentTop;
             }
 
-            // Outside the edge the item's text begins at: the left one, or the right one in an item that runs right to left.
+            // Outside the border of the item, as browsers have it and not beside its text: the left one, or the right one in an item that runs right to left. Where a
+            // float before the item takes the start of its lines, it moves with them, or it would stand over the float.
+            var (start, end) = CssLayoutEngine.LinesBesideEarlierFloats(owner, baselineY is { } firstBaseline ? Math.Max(contentTop, firstBaseline - owner.ActualFont.Ascent) : contentTop);
             var left = owner.Direction.Value == DirectionMode.Rtl
-                ? owner.ClientRight + ActualMarginLeft
-                : owner.ClientLeft - width - ActualMarginRight;
+                ? owner.ActualRight - Math.Max(0, owner.ClientRight - end) + ActualMarginLeft
+                : owner.Location.X + Math.Max(0, start - owner.ClientLeft) - width - ActualMarginRight;
 
             Location = new PaintPoint(left, top);
             Size = new Size(width, height);
@@ -316,7 +318,7 @@ namespace PeachBrackets.Html.Dom
                 thickness = Math.Max(thickness, sizes[i].Item2);
             }
 
-            var top = frame.InlineStartIsBottom ? owner.ClientBottom + ActualMarginTop : owner.ClientTop - ActualMarginBottom - length;
+            var top = frame.InlineStartIsBottom ? owner.ActualBottom + ActualMarginTop : owner.Location.Y - ActualMarginBottom - length;
             var middle = (left + right) / 2;
             Location = new PaintPoint(middle - thickness / 2, top);
             Size = new Size(thickness, length);

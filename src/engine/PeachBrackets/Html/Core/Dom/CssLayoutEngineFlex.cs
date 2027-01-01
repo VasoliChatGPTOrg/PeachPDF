@@ -218,7 +218,13 @@ namespace PeachBrackets.Html.Dom
             }
 
             // Compute container main-axis size
-            var containerWidth = await CssLayoutEngine.GetBoxWidth(g, _flexBox);
+            // An inline-flex container of no width of its own is as wide as its content before the items are sized: what they share, and what their percentages are of,
+            // is that and not the room on the line.
+            var shrinksToItsContent = _flexBox.DerivedStyle.ActualDisplay == Keywords.InlineFlex && !_flexBox.WritingMode.Value.IsVertical()
+                && !CssValueParser.IsValidLength(_flexBox.Width);
+            var containerWidth = shrinksToItsContent
+                ? await CssLayoutEngine.ResolveAtomicInlineBlockWidth(g, _flexBox, _flexBox.Location.Y) - _flexBox.ActualBoxSizeIncludedWidth
+                : await CssLayoutEngine.GetBoxWidth(g, _flexBox);
 
             // Under a vertical writing mode the width is the container's block size, which a preferred aspect-ratio makes
             // definite from the definite height (its inline size) - the width-side counterpart of the height fallback
@@ -555,7 +561,7 @@ namespace PeachBrackets.Html.Dom
 
             await StateSpannedLineFrames(g, lines, mainSize);
 
-            // Phase 10b: inline-flex shrinks to content in the main axis (like inline-block).
+            // Phase 10b: inline-flex in vertical text shrinks to content in the main axis (like inline-block); in horizontal text it has done so before its items were sized.
             // For a main-axis-physical-X container with auto width, update ActualRight to the actual
             // content extent. A main-axis-physical-Y container needs no equivalent branch here: its
             // indefinite-main-size case (mainSizeIndefinite above) already sets ActualBottom from the
@@ -564,7 +570,7 @@ namespace PeachBrackets.Html.Dom
             // correction) versus Height computing directly from content when indefinite (needing none),
             // and holds for either physical axis, not just for the row/column keyword.
             bool hasExplicitWidth = CssValueParser.IsValidLength(_flexBox.Width);
-            if (_flexBox.DerivedStyle.ActualDisplay == Keywords.InlineFlex && _mainAxisIsPhysicalX && !hasExplicitWidth && lines.Count > 0)
+            if (_flexBox.DerivedStyle.ActualDisplay == Keywords.InlineFlex && _flexBox.WritingMode.Value.IsVertical() && _mainAxisIsPhysicalX && !hasExplicitWidth && lines.Count > 0)
             {
                 double contentMainEnd = lines.Max(l =>
                     l.Items.Count > 0
@@ -1282,16 +1288,15 @@ namespace PeachBrackets.Html.Dom
                 available = double.MaxValue;
             }
 
-            double fitOuter = await CssLayoutEngine.GetFitContentWidth(g, box, available);
+            // No narrower than its content can be: a longer word sticks out on the side the alignment leaves.
+            double fitOuter = Math.Max(await CssLayoutEngine.GetFitContentWidth(g, box, available), await CssLayoutEngine.GetMinContentWidth(g, box));
             box.Height = ownHeight;
 
             // Clamp by the cross-axis min/max-width (outer sizes), min winning over max per CSS 2.1 §10.4.
-            double crossPaddingBorder = box.ActualPaddingLeft + box.ActualPaddingRight
-                                        + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
             if (CssValueParser.IsValidLength(box.MaxWidth))
-                fitOuter = Math.Min(fitOuter, CssValueParser.ParseLength(box.MaxWidth, containerCrossSize, box) + crossPaddingBorder);
+                fitOuter = Math.Min(fitOuter, CssValueParser.ParseLength(box.MaxWidth, containerCrossSize, box) + box.ActualBoxSizeIncludedWidth);
             if (box.MinWidth != "0" && CssValueParser.IsValidLength(box.MinWidth))
-                fitOuter = Math.Max(fitOuter, CssValueParser.ParseLength(box.MinWidth, containerCrossSize, box) + crossPaddingBorder);
+                fitOuter = Math.Max(fitOuter, CssValueParser.ParseLength(box.MinWidth, containerCrossSize, box) + box.ActualBoxSizeIncludedWidth);
 
             // Nothing to do if it already matches (e.g. content wider than the container → full width).
             if (Math.Abs(fitOuter - box.ActualBoxSizingWidth) <= 0.5) return;

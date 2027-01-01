@@ -729,7 +729,21 @@ namespace PeachBrackets.Html.Dom
             if (!value.Contains('%'))
                 return cache = CssValueParser.ParseLength(value, 0, Owner);
 
-            return CssValueParser.ParseLength(value, ContainingBlockInlineSize(Box.ContainingBlock), Box);
+            // The columns of a table are measured as if a percentage were none and have their widths before the table has its own.
+            var basis = Box.IsTableCell ? CellPercentageBasisOf(Box)
+                : Box.IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(Box)
+                : Box.GridAreaInlineSize ?? ContainingBlockInlineSize(Box.ContainingBlock);
+
+            return CssValueParser.ParseLength(value, basis, Box);
+        }
+
+        /// <summary>The <see cref="CssBox.CellPercentageBasis"/> of the table a cell is in, which a repeated header or footer group is taken out of while the rows are laid out.</summary>
+        private static double CellPercentageBasisOf(CssBox cell)
+        {
+            var box = cell.ParentBox;
+            while (box is not null && box.DerivedStyle.ActualDisplay is not (Keywords.Table or Keywords.InlineTable)) box = box.ParentBox ?? box.DomParentBox;
+
+            return box?.CellPercentageBasis ?? 0;
         }
 
         /// <summary>

@@ -6626,6 +6626,9 @@ namespace PeachBrackets.Html
             ? PageGeometry.GetPage(pageIndex).Top
             : pageIndex * PageSize.Height + MarginTop;
 
+        /// <summary>The place on the first page that <paramref name="y"/> is on its own, which a box fixed to the page is laid out with.</summary>
+        internal double OnTheFirstPage(double y) => HasRealPageGrid ? y - PageTopOf(SlotStartingAt(y)) + PageTopOf(0) : y;
+
         /// <summary>
         /// Whether the grid helpers consult the variable <see cref="PageGeometry"/> table instead of
         /// the closed-form uniform arithmetic: only when the page band is real (not the

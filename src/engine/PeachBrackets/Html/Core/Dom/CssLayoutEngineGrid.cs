@@ -456,7 +456,7 @@ namespace PeachBrackets.Html.Dom
                 if (_rtl && _gridBox.DerivedStyle.ActualDisplay == Keywords.InlineGrid
                     && !CssValueParser.IsValidLength(_gridBox.Width) && columns.Length > 0)
                 {
-                    _mirrorRight = columns[^1].Position + columns[^1].Size;
+                    _mirrorRight = RightEdgeAround(columns[^1].Position + columns[^1].Size) - _gridBox.ActualPaddingRight - _gridBox.ActualBorderRightWidth;
                 }
 
                 // A vertical grid whose height was auto is exactly as long as its columns.
@@ -766,9 +766,13 @@ namespace PeachBrackets.Html.Dom
             if (!_vertical && _gridBox.DerivedStyle.ActualDisplay == Keywords.InlineGrid && !CssValueParser.IsValidLength(_gridBox.Width) && columns.Length > 0)
             {
                 var contentRight = columns[^1].Position + columns[^1].Size;
-                _gridBox.ActualRight = contentRight + _gridBox.ActualPaddingRight + _gridBox.ActualBorderRightWidth;
+                _gridBox.ActualRight = RightEdgeAround(contentRight);
             }
         }
+
+        /// <summary>The right edge of an inline grid of an auto width whose tracks end at <paramref name="contentRight"/>.</summary>
+        private double RightEdgeAround(double contentRight) => _gridBox.Location.X + CssLayoutEngine.WithinStatedWidths(
+            _gridBox, contentRight + _gridBox.ActualPaddingRight + _gridBox.ActualBorderRightWidth - _gridBox.Location.X, _gridBox.Location.Y);
 
         private const int MaxPerPageAttempts = 3;
 
@@ -1954,7 +1958,7 @@ namespace PeachBrackets.Html.Dom
                     mx = Math.Max(mx, viaSubgrid);
                 }
                 if (HasAutoMinimum(colDefs[p.ColStart]))
-                    mn = _vertical ? AutoMinimumOfVertical(p.Box, mn, contentWidth) : ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn, contentWidth), colDefs[p.ColStart], contentWidth);
+                    mn = _vertical ? AutoMinimumOfVertical(p.Box, mn) : ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn), colDefs[p.ColStart], contentWidth);
                 min[p.ColStart] = Math.Max(min[p.ColStart], mn);
                 max[p.ColStart] = Math.Max(max[p.ColStart], mx);
 
@@ -2008,7 +2012,7 @@ namespace PeachBrackets.Html.Dom
                             {
                                 if (!IsIntrinsic(colDefs[c.Start]) && colDefs[c.Start].Kind != GridTrackKind.Flex) continue;
 
-                                var mn = colDefs[c.Start].Kind == GridTrackKind.Flex ? AutoMinimumOf(c.Box, c.Min, contentWidth) + c.Edge : c.Min + c.Edge;
+                                var mn = colDefs[c.Start].Kind == GridTrackKind.Flex ? AutoMinimumOf(c.Box, c.Min) + c.Edge : c.Min + c.Edge;
                                 min[c.Start] = Math.Max(min[c.Start], mn);
                                 max[c.Start] = Math.Max(max[c.Start], c.Max + c.Edge);
                                 continue;
@@ -2297,6 +2301,10 @@ namespace PeachBrackets.Html.Dom
             foreach (var item in items)
                 ItemContentCommit.UnpinIfPinned(item);
 
+            // What an item's percentages are of is put back when the grid is measured: the item can be laid out already.
+            var areas = items.ConvertAll(item => item.GridAreaInlineSize);
+            foreach (var item in items) item.GridAreaInlineSize = 0;
+
             // Under `grid-auto-flow: column' the rows are the fixed axis and the columns grow with the items.
             var explicitColDefs = colTemplate?.Tracks.ToList() ?? [];
             // A row subgrid has as many rows as the parent rows it spans.
@@ -2326,7 +2334,7 @@ namespace PeachBrackets.Html.Dom
             {
                 var (mn, mx) = MeasureItemContributionSync(g, p.Box);
                 if (TransferredFromFixedRowsSync(p) is { } transferred) (mn, mx) = (transferred, transferred);
-                if (HasAutoMinimum(colDefs[p.ColStart])) mn = ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn, 0), colDefs[p.ColStart], 0);
+                if (HasAutoMinimum(colDefs[p.ColStart])) mn = ClampToLengthMaximum(p.Box, AutoMinimumOf(p.Box, mn), colDefs[p.ColStart], 0);
                 min[p.ColStart] = Math.Max(min[p.ColStart], mn);
                 max[p.ColStart] = Math.Max(max[p.ColStart], mx);
             }
@@ -2400,6 +2408,7 @@ namespace PeachBrackets.Html.Dom
             var gaps = colCount > 1 ? gap * (colCount - 1) : 0;
             minWidth = minSum + gaps;
             maxWidth = maxSum + gaps;
+            for (var i = 0; i < items.Count; i++) items[i].GridAreaInlineSize = areas[i];
             return true;
         }
 
@@ -2407,8 +2416,11 @@ namespace PeachBrackets.Html.Dom
         /// has measured every word already.</summary>
         private static (double Min, double Max) MeasureItemContributionSync(Canvas g, CssBox box)
         {
+            var area = box.GridAreaInlineSize;
+            box.GridAreaInlineSize = 0;
             var margins = box.ActualMarginLeft + box.ActualMarginRight;
             CssBox.MeasureWidthContribution(g, box, out var minContent, out var maxContent);
+            box.GridAreaInlineSize = area;
             return (minContent + margins, maxContent + margins);
         }
 
@@ -2495,6 +2507,7 @@ namespace PeachBrackets.Html.Dom
         /// so this is its content's block size.</summary>
         private async ValueTask<(double Min, double Max)> MeasureOrthogonalContribution(Canvas g, CssBox box, double? areaHeight)
         {
+            box.GridAreaInlineSize = 0;
             var savedHeight = box.Height;
             if (areaHeight is { } h && box.Height == Keywords.Auto)
                 box.Height = FormatLayoutUnits(Math.Max(0, h - box.ActualMarginTop - box.ActualMarginBottom - box.ActualBoxSizeIncludedHeight), box);
@@ -2512,6 +2525,7 @@ namespace PeachBrackets.Html.Dom
         /// own margin/border/padding). An explicit width supplies both.</summary>
         private static async ValueTask<(double Min, double Max)> MeasureItemContribution(Canvas g, CssBox box)
         {
+            box.GridAreaInlineSize = 0;
             var margins = box.ActualMarginLeft + box.ActualMarginRight;
             await CssLayoutEngine.MeasureOwnAndInnerWords(g, box);
             CssBox.MeasureWidthContribution(g, box, out var minContent, out var maxContent);
@@ -2607,9 +2621,9 @@ namespace PeachBrackets.Html.Dom
                 var own = item.Min - item.Edge;
                 var needed = growing.Any(column => TakesMaxContent(column.Def)) ? item.Max
                     : measuring || !growing.All(column => HasAutoMinimum(column.Def)) ? item.Min
-                    : item.Edge + (isFlexible ? MinimumAcrossFlexibleTracks(item.Box, own, contentWidth)
-                        : _vertical ? AutoMinimumOfVertical(item.Box, own, contentWidth)
-                        : AutoMinimumOf(item.Box, own, contentWidth));
+                    : item.Edge + (isFlexible ? MinimumAcrossFlexibleTracks(item.Box, own)
+                        : _vertical ? AutoMinimumOfVertical(item.Box, own)
+                        : AutoMinimumOf(item.Box, own));
 
                 var extra = needed - gap * (spanned.Length - 1) - spanned.Sum(column => column.Least);
                 var factors = growing.Sum(column => FlexOf(column.Def));
@@ -2717,24 +2731,24 @@ namespace PeachBrackets.Html.Dom
         /// The minimum contribution of an item over several columns of which one is flexible: its declared size, or its <c>min-width</c>, but nothing for its content,
         /// as its automatic minimum size is zero there (css-grid-2 section 6.6).
         /// </summary>
-        private double MinimumAcrossFlexibleTracks(CssBox box, double minContentOuter, double basis)
+        private double MinimumAcrossFlexibleTracks(CssBox box, double minContentOuter)
         {
             var (size, least) = _vertical ? (box.Height, box.MinHeight) : (box.Width, box.MinWidth);
             var declared = CssValueParser.IsValidLength(size) && !size.Contains('%');
             var hasLeast = CssValueParser.IsValidLength(least);
-            var smallest = !hasLeast ? 0 : _vertical ? AutoMinimumOfVertical(box, minContentOuter, basis) : AutoMinimumOf(box, minContentOuter, basis);
+            var smallest = !hasLeast ? 0 : _vertical ? AutoMinimumOfVertical(box, minContentOuter) : AutoMinimumOf(box, minContentOuter);
             return Math.Max(declared ? minContentOuter : 0, smallest);
         }
 
         /// <summary>
         /// A grid item's minimum contribution to a track whose minimum sizing function is <c>auto</c> (CSS Grid §6.6, §12.5):
         /// zero content for a scroll container, the item's own <c>min-width</c> when it has one, and otherwise its automatic
-        /// minimum size - the smaller of its min-content size and its definite <c>width</c>.
+        /// minimum size - the smaller of its min-content size and its definite <c>width</c>. A percentage is of the area the tracks are yet to make, so it
+        /// counts for nothing here (css-sizing-3 section 5.2.1).
         /// </summary>
         /// <param name="box">the item</param>
         /// <param name="minContentOuter">its outer min-content contribution (an explicit <c>width</c> supplies it)</param>
-        /// <param name="basis">what a percentage <c>min-width</c> resolves against</param>
-        private static double AutoMinimumOf(CssBox box, double minContentOuter, double basis)
+        private static double AutoMinimumOf(CssBox box, double minContentOuter)
         {
             // An item with a width of its own contributes that, within its limits, whatever its minimum is.
             if (CssValueParser.IsValidLength(box.Width) && !CssValueParser.DependsOnPercentage(box.Width)) return minContentOuter;
@@ -2747,7 +2761,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!string.Equals(box.MinWidth, Keywords.Auto, StringComparison.OrdinalIgnoreCase))
                 return CssValueParser.IsValidLength(box.MinWidth)
-                    ? Math.Max(CssValueParser.ParseLength(box.MinWidth, basis, box) + box.ActualBoxSizeIncludedWidth + box.ActualMarginLeft + box.ActualMarginRight, outerExtra)
+                    ? Math.Max(CssValueParser.ParseLength(box.MinWidth, 0, box) + box.ActualBoxSizeIncludedWidth + box.ActualMarginLeft + box.ActualMarginRight, outerExtra)
                     : minContentOuter;
 
             return minContentOuter;
@@ -2873,8 +2887,8 @@ namespace PeachBrackets.Html.Dom
             // contract expects it to: content-space for content-box (subtract the item's own padding/
             // border along with its margin), or its full outer footprint for border-box (subtract only
             // its margin - ActualBoxSizeIncludedWidth is already 0 there).
-            var cssWidth = Math.Max(0, columnWidth - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth);
             var restorePercentages = ResolveAreaPercentages(box, columnWidth);
+            var cssWidth = Math.Max(0, columnWidth - box.ActualMarginLeft - box.ActualMarginRight - box.ActualBoxSizeIncludedWidth);
             var savedWidth = box.Width;
 
             // A replaced item that keeps its natural width (see PlaceItemInCell) is measured at that size, not
@@ -3117,10 +3131,12 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>Replaces an item's percentage <c>width</c>, <c>min-width</c> and <c>max-width</c> with the
         /// lengths they resolve to against its grid area's width (css-grid-2 §6.2: an item's
-        /// containing block is its grid area; the box tree would resolve them against the grid container).
+        /// containing block is its grid area; the box tree would resolve them against the grid container), and gives its margins and padding that width for theirs.
         /// Returns the action that puts the declared values back.</summary>
         private static Action ResolveAreaPercentages(CssBox box, double areaWidth)
         {
+            box.GridAreaInlineSize = areaWidth;
+
             var width = box.Width;
             var minWidth = box.MinWidth;
             var maxWidth = box.MaxWidth;

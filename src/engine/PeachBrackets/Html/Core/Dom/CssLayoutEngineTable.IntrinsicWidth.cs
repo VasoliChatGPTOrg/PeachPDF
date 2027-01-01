@@ -33,13 +33,18 @@ namespace PeachBrackets.Html.Dom
             var spacing = isCollapsing ? 0 : table.ActualBorderSpacingHorizontal;
             // The lines at the two edges are part of the table's border whole and of its outer cells by half.
             var shared = isCollapsing ? (table.ActualBorderLeftWidth + table.ActualBorderRightWidth) / 2 : 0;
+            var basis = table.CellPercentageBasis;
+            table.CellPercentageBasis = 0;
+
             var needs = MeasureColumns(
                 cell =>
                 {
                     cell.GetMinMaxWidth(g, out var narrowest, out var widest);
                     return (narrowest, widest);
                 },
-                false, columns, placements, count, 0, (_, span) => (span - 1) * spacing);
+                false, columns, placements, count, (_, span) => (span - 1) * spacing);
+
+            table.CellPercentageBasis = basis;
 
             min = needs.Sum(static column => column.Min);
             max = WidestTable(needs, CountsPercentages(table));

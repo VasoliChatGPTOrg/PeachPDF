@@ -757,7 +757,7 @@ namespace PeachBrackets.Html.Dom
                             foreach (var lane in intrinsic)
                             {
                                 var minimum = c.Span > 1 ? Math.Max(0, c.Min + c.Edge - gap * (c.Span - 1)) * share
-                                    : colDefs[lane].Kind == GridTrackKind.Flex ? AutoMinimumOf(c.Box, c.Min, contentWidth) + c.Edge : c.Min + c.Edge;
+                                    : colDefs[lane].Kind == GridTrackKind.Flex ? AutoMinimumOf(c.Box, c.Min) + c.Edge : c.Min + c.Edge;
                                 min[lane] = Math.Max(min[lane], minimum);
                                 max[lane] = Math.Max(max[lane], c.Span > 1 ? Math.Max(0, c.Max + c.Edge - gap * (c.Span - 1)) * share : c.Max + c.Edge);
                             }
@@ -795,7 +795,7 @@ namespace PeachBrackets.Html.Dom
                 foreach (var c in covered)
                 {
                     var minimum = span > 1 ? Math.Max(0, mn - gap * (span - 1)) * shareOf : mn;
-                    if (span == 1 && HasAutoMinimum(colDefs[c])) minimum = _vertical ? AutoMinimumOfVertical(item.Box, mn, contentWidth) : AutoMinimumOf(item.Box, mn, contentWidth);
+                    if (span == 1 && HasAutoMinimum(colDefs[c])) minimum = _vertical ? AutoMinimumOfVertical(item.Box, mn) : AutoMinimumOf(item.Box, mn);
                     min[c] = Math.Max(min[c], minimum);
                     max[c] = Math.Max(max[c], span > 1 ? Math.Max(0, mx - gap * (span - 1)) * shareOf : mx);
                 }
@@ -1293,7 +1293,7 @@ namespace PeachBrackets.Html.Dom
             SizeLanesBlock(hasDefiniteHeight, rowContainerSize);
 
             if (!_vertical && _gridBox.DerivedStyle.ActualDisplay == Keywords.InlineGrid && !CssValueParser.IsValidLength(_gridBox.Width))
-                _gridBox.ActualRight = InlineOrigin + stackEnd + _gridBox.ActualPaddingRight + _gridBox.ActualBorderRightWidth;
+                _gridBox.ActualRight = RightEdgeAround(InlineOrigin + stackEnd);
 
             // The rows are the lanes, so the grid's own relocation and commit machinery apply: a row moves whole across a boundary and its items
             // commit together.
@@ -1315,7 +1315,7 @@ namespace PeachBrackets.Html.Dom
             if (_gridBox.DerivedStyle.ActualDisplay != Keywords.InlineGrid || CssValueParser.IsValidLength(_gridBox.Width) || columns.Length == 0)
                 return;
             var contentRight = columns.Max(c => c.Position + c.Size);
-            _gridBox.ActualRight = contentRight + _gridBox.ActualPaddingRight + _gridBox.ActualBorderRightWidth;
+            _gridBox.ActualRight = RightEdgeAround(contentRight);
         }
     }
 }
