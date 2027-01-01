@@ -146,12 +146,15 @@ namespace PeachBrackets.Html.Dom
             if (_document is not null)
                 return;
 
+            // Read before the first graphic of the document is built, since building one takes its elements out of the tree.
+            _ = HtmlContainer!.SvgElements;
+
             var source = new CssBoxSvgSourceNode(this);
             (AccessibleTitle, AccessibleDescription) = ReadAccessibleText(source);
 
             // What animates in it: SMIL elements, and CSS animations on its elements (which need the document's keyframes). A document a clock plays keeps the
             // children to build the graphic again for each moment; a still frame (or a document that is not animated) builds it once.
-            if (HtmlContainer!.AnimationsEnabled || HtmlContainer.AnimationProgress is not null)
+            if (HtmlContainer.AnimationsEnabled || HtmlContainer.AnimationProgress is not null)
             {
                 _smil = SmilSet.Read(this);
                 _cssAnimationEnd = ReadCssAnimationEnd(this);

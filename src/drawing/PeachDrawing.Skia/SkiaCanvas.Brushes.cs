@@ -166,7 +166,9 @@ public sealed partial class SkiaCanvas
             local *= transform;
 
         var matrix = ToMatrix(local);
-        var focus = new SKPoint((float)radial.Focus.X, (float)radial.Focus.Y);
+
+        // The focus is given where it is painted, so it is stretched the way the circle is squeezed.
+        var focus = new SKPoint((float)radial.Focus.X, center.Y + (float)(radial.Focus.Y - radial.Center.Y) * rx / ry);
         if (radial.FocusRadius > 0 || focus != center)
         {
             return SKShader.CreateTwoPointConicalGradient(focus, (float)Math.Max(radial.FocusRadius, 0), center, rx, colors, positions, mode, matrix);

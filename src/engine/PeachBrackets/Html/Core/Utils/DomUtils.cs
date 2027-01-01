@@ -2174,6 +2174,9 @@ namespace PeachBrackets.Html.Utils
 
         private static bool HasBlendingDescendant(CssBox box)
         {
+            // The elements of an inline graphic are not boxes; its document says whether one of them blends.
+            if (box is CssBoxSvg { Document.Blends: true }) return true;
+
             foreach (var child in box.Boxes)
             {
                 if (child.ActualMixBlendMode != BlendMode.Normal || HasBlendingDescendant(child)) return true;

@@ -1205,6 +1205,11 @@ namespace PeachBrackets.Html
         /// </summary>
         internal SvgClipPathRegistry SvgClipPaths => _svgClipPathRegistry ??= new SvgClipPathRegistry(this);
 
+        private SvgElementRegistry? _svgElementRegistry;
+
+        /// <summary>The elements with an id in all the inline <c>&lt;svg&gt;</c>s of the document, for a graphic that uses what another one defines.</summary>
+        internal SvgElementRegistry SvgElements => _svgElementRegistry ??= new SvgElementRegistry(Root);
+
         private SvgFilterRegistry? _svgFilterRegistry;
 
         /// <summary>Every SVG <c>filter</c> of the document by id, for an HTML element's <c>filter: url(#id)</c>.</summary>
@@ -2144,6 +2149,7 @@ namespace PeachBrackets.Html
             // Keyed to the (now-disposed) Root it indexed - a stale registry would resolve clip-path:
             // url(#id) against the previous document's clipPath ids instead of the new one's.
             _svgClipPathRegistry = null;
+            _svgElementRegistry = null;
             // Same shape again: GetBoxById only rebuilds this when _idIndexRoot != the current Root
             // (already null-safe either side of that comparison), but left alone it would hold every
             // id-tagged box of the disposed tree - plausibly the largest of these leaks, since any

@@ -60,11 +60,7 @@ namespace PeachBrackets.Svg
         public IReadOnlyList<SvgGradientStop> Stops { get; init; } = [];
 
         /// <summary>
-        /// <c>reflect</c>/<c>repeat</c> are both approximated as "don't extend past the defined
-        /// gradient region" (rather than truly tiling/mirroring the gradient pattern, which the
-        /// underlying PDF shading writer doesn't support without a much larger rework) - a documented
-        /// v1 simplification that at least differentiates them from the <c>pad</c> default (which
-        /// clamps to the edge stop colors) instead of silently ignoring the attribute.
+        /// What is painted beyond the gradient: its last color (<c>pad</c>), the gradient again (<c>repeat</c>) or again and back (<c>reflect</c>). See <see cref="SvgGradientGeometry"/>.
         /// </summary>
         public SvgSpreadMethod SpreadMethod { get; init; } = SvgSpreadMethod.Pad;
     }
@@ -86,5 +82,8 @@ namespace PeachBrackets.Svg
         /// <summary>Focal point - defaults to (<see cref="Cx"/>, <see cref="Cy"/>) when null (unspecified).</summary>
         public double? Fx { get; init; }
         public double? Fy { get; init; }
+
+        /// <summary>The radius of the circle around the focal point that the first color fills, and where the gradient starts.</summary>
+        public double Fr { get; init; }
     }
 }

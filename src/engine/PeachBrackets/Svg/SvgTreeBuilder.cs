@@ -23,6 +23,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -182,7 +183,9 @@ namespace PeachBrackets.Svg
             SvgPaint ContextFill,
             SvgPaint ContextStroke,
             bool Visible,
-            PeachBrackets.Css.ShapeRenderingMode ShapeRendering)
+            PeachBrackets.Css.ShapeRenderingMode ShapeRendering,
+            FillMode ClipRule,
+            PaintColor? Color)
         {
             public static readonly InheritedPaint Initial = new(
                 Fill: SvgPaint.Solid(PaintColor.Black),
@@ -206,7 +209,9 @@ namespace PeachBrackets.Svg
                 ContextFill: SvgPaint.None,
                 ContextStroke: SvgPaint.None,
                 Visible: true,
-                ShapeRendering: PeachBrackets.Css.ShapeRenderingMode.Auto);
+                ShapeRendering: PeachBrackets.Css.ShapeRenderingMode.Auto,
+                ClipRule: FillMode.Nonzero,
+                Color: null);
         }
 
         /// <summary>
@@ -539,6 +544,7 @@ namespace PeachBrackets.Svg
             _rootFontSize = _htmlRootFontSize ?? rootFont.Size;
             _rootFont = rootFont;
             _rootBasis = new LengthBasis(this, rootFont);
+            _document.OverflowVisible = ShowsOverflow(root);
 
             // The root's own width/height were parsed before its font was known (the definitions above need the
             // viewport); only a font-relative unit can differ now, so re-resolve just those against the root font.
@@ -581,6 +587,10 @@ namespace PeachBrackets.Svg
                 if (element is not null)
                     _document.Children.Add(element);
             }
+
+            // What the elements above found outside the graphic.
+            BuildDeferredDefinitions();
+            ResolveFeImageReferences(rootPaint, rootFont);
 
             // The root <svg> is a box of the page, which the HTML painter draws, but its content is not: what it holds is seen through the root's own perspective
             // and shares its 3D space (CSS Transforms 2 section 11 lists svg), which the page's boxes know nothing of.
@@ -673,11 +683,45 @@ namespace PeachBrackets.Svg
             }
         }
 
+        private int _builtDefinitions;
+
+        /// <summary>
+        /// The element with <paramref name="id"/>: one of this graphic, else, for a graphic in an HTML document, one of another graphic in that document. All of them
+        /// are one document, and a page that shows many icons keeps them in one place. What is found there is a definition of this graphic from then on.
+        /// </summary>
+        private bool TryFindNode(string id, [NotNullWhen(true)] out ISvgSourceNode? node)
+        {
+            if (_nodesById.TryGetValue(id, out node)) return true;
+            if (_rootNode?.FindOutside(id) is not { } found) return false;
+
+            _nodesById[id] = node = found;
+            if (node.Name is "linearGradient" or "radialGradient" or "marker" or "pattern" or "mask" or "clipPath" or "filter")
+            {
+                List<ISvgSourceNode> ancestors = [];
+                for (var above = node.Parent; above is not null; above = above.Parent)
+                    ancestors.Insert(0, above);
+
+                _deferredDefinitions.Add(new DeferredDefinition(node, id, [.. ancestors]));
+                if (node.Name == "clipPath") _clipPathAncestors[id] = [.. ancestors];
+            }
+
+            return true;
+        }
+
+        /// <summary><paramref name="id"/> as it is, with what it names looked for, so that it is among the definitions when the graphic is drawn.</summary>
+        private string? Found(string? id)
+        {
+            if (id is not null) TryFindNode(id, out _);
+            return id;
+        }
+
         /// <summary>Builds every definition <see cref="CollectDefinitions"/> deferred, in document order, each against its own inherited context.</summary>
         private void BuildDeferredDefinitions()
         {
-            foreach (var (node, id, ancestors) in _deferredDefinitions)
+            // By number, because building one can find another outside the document (TryFindNode), which is put at the end of the list.
+            for (; _builtDefinitions < _deferredDefinitions.Count; _builtDefinitions++)
             {
+                var (node, id, ancestors) = _deferredDefinitions[_builtDefinitions];
                 _definitionAncestors = ancestors;
                 switch (node.Name)
                 {
@@ -698,6 +742,9 @@ namespace PeachBrackets.Svg
                         break;
                     case "clipPath":
                         ResolveClipPath(id);
+                        break;
+                    case "filter" when BuildFilter(node) is { } filter:
+                        _document.Filters[id] = filter;
                         break;
                 }
             }
@@ -1140,12 +1187,22 @@ namespace PeachBrackets.Svg
 
         private SvgEllipseElement BuildEllipse(ISvgSourceNode node, InheritedPaint inherited)
         {
+            // A radius that is not stated, or not valid, is the other one (the value auto, SVG 2 §10.4). One that is only computed to be negative is valid, and 0.
+            var rx = Radius("rx", _viewportWidth);
+            var ry = Radius("ry", _viewportHeight);
+            double? Radius(string name, double? whole)
+            {
+                var declared = ResolveStyledAttr(node, name);
+                var radius = SvgValueParsers.ParseLength(declared, whole, _lengthBasis);
+                return radius is >= 0 or null ? radius : node.IsAnimated || SvgValueParsers.IsCalcExpression(declared!.Trim()) ? 0 : null;
+            }
+
             var ellipse = new SvgEllipseElement
             {
                 Cx = SvgValueParsers.ParseLength(ResolveStyledAttr(node, "cx"), _viewportWidth, _lengthBasis) ?? 0,
                 Cy = SvgValueParsers.ParseLength(ResolveStyledAttr(node, "cy"), _viewportHeight, _lengthBasis) ?? 0,
-                Rx = Math.Max(0, SvgValueParsers.ParseLength(ResolveStyledAttr(node, "rx"), _viewportWidth, _lengthBasis) ?? 0),
-                Ry = Math.Max(0, SvgValueParsers.ParseLength(ResolveStyledAttr(node, "ry"), _viewportHeight, _lengthBasis) ?? 0),
+                Rx = rx ?? ry ?? 0,
+                Ry = ry ?? rx ?? 0,
             };
             ApplyCommon(ellipse, node, inherited);
             return ellipse;
@@ -1169,7 +1226,7 @@ namespace PeachBrackets.Svg
             var href = node.GetAttribute("href") ?? node.GetAttribute("xlink:href");
             var id = href?.TrimStart('#');
 
-            if (string.IsNullOrEmpty(id) || !_nodesById.TryGetValue(id, out var targetNode))
+            if (string.IsNullOrEmpty(id) || !TryFindNode(id, out var targetNode))
                 return null;
 
             if (_useDepth >= MaxUseDepth)
@@ -1226,6 +1283,7 @@ namespace PeachBrackets.Svg
         {
             var symbol = new SvgSymbolElement
             {
+                OverflowVisible = ShowsOverflow(node),
                 ViewBox = SvgValueParsers.ParseViewBox(node.GetAttribute("viewBox")),
                 PreserveAspectRatio = SvgValueParsers.ParsePreserveAspectRatio(node.GetAttribute("preserveAspectRatio")),
             };
@@ -1261,6 +1319,7 @@ namespace PeachBrackets.Svg
 
             var nested = new SvgNestedSvgElement
             {
+                OverflowVisible = ShowsOverflow(node),
                 X = SvgValueParsers.ParseLength(ResolveStyledAttr(node, "x"), _viewportWidth, _lengthBasis) ?? 0,
                 Y = SvgValueParsers.ParseLength(ResolveStyledAttr(node, "y"), _viewportHeight, _lengthBasis) ?? 0,
                 Width = SvgValueParsers.ParseLength(ResolveStyledAttr(node, "width"), _viewportWidth, _lengthBasis) ?? _viewportWidth ?? 0,
@@ -1427,7 +1486,7 @@ namespace PeachBrackets.Svg
             if (_document.ClipPaths.ContainsKey(id))
                 return;
 
-            if (!_nodesById.TryGetValue(id, out var node) || node.Name != "clipPath")
+            if (!TryFindNode(id, out var node) || node.Name != "clipPath")
                 return;
 
             // A shape inside the clipPath that itself references this clipPath would otherwise recurse.
@@ -1443,6 +1502,7 @@ namespace PeachBrackets.Svg
                     var clipPath = new SvgClipPath
                     {
                         Id = id,
+                        Document = _document,
                         ClipRule = SvgValueParsers.ParseFillRule(ResolveStyledAttr(node, "clip-rule")),
                         // Default is userSpaceOnUse; objectBoundingBox maps 0..1 child geometry to the
                         // referencing element's bounding box (resolved at render time).
@@ -1452,6 +1512,14 @@ namespace PeachBrackets.Svg
 
                     var (paint, font) = EnterDefinition(node, parentPaint, parentFont);
                     clipPath.Shapes.AddRange(BuildDefinitionChildren(node, paint, font));
+
+                    // A clip path may be cut by another one.
+                    if (SvgValueParsers.TryParseUrlFragment(ResolveStyledAttr(node, "clip-path") ?? "") is { } own)
+                    {
+                        ResolveClipPath(own);
+                        clipPath.ClipPathRef = own;
+                    }
+
                     return clipPath;
                 });
             }
@@ -1480,7 +1548,8 @@ namespace PeachBrackets.Svg
             // The context every generated common-property setter needs beyond the raw value: color
             // resolution, the current viewport diagonal (for percentage lengths), and the url()-to-
             // pattern-vs-gradient reclassification ParsePaint can't do on its own (see ResolveUrlPaintKind).
-            var ctx = new SvgPropertyContext(_renderContext, _contextColor, ViewportDiagonal, ResolveUrlPaintKind, _lengthBasis);
+            var color = DeclaredColor(node) ?? inherited.Color;
+            var ctx = new SvgPropertyContext(_renderContext, color ?? _contextColor, ViewportDiagonal, ResolveUrlPaintKind, _lengthBasis);
 
             // Each property below keeps ApplyCommon's own null/"inherit"/invalid-value fallback
             // decision (which genuinely differs per property — see css-properties.json's svg.invalidBehavior
@@ -1495,12 +1564,12 @@ namespace PeachBrackets.Svg
             var fillAttr = ResolveIcc(DeclaredOrInitial(node, "fill"));
             if (fillAttr is null || fillAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 || !SvgPropertyRegistry.TrySet(element, "fill", fillAttr, in ctx))
-                element.Fill = inherited.Fill;
+                element.Fill = inherited.Fill.InheritedWith(ctx.ContextColor);
 
             var strokeAttr = ResolveIcc(DeclaredOrInitial(node, "stroke"));
             if (strokeAttr is null || strokeAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 || !SvgPropertyRegistry.TrySet(element, "stroke", strokeAttr, in ctx))
-                element.Stroke = inherited.Stroke;
+                element.Stroke = inherited.Stroke.InheritedWith(ctx.ContextColor);
 
             // context-fill / context-stroke written on this element (an inherited value was resolved where it was written).
             element.Fill = ResolveContextPaint(element.Fill, in inherited);
@@ -1526,6 +1595,14 @@ namespace PeachBrackets.Svg
             var opacityAttr = Attr("opacity");
             if (opacityAttr is not null)
                 SvgPropertyRegistry.TrySet(element, "opacity", opacityAttr, in ctx);
+
+            if (Attr("mix-blend-mode")?.Trim() is { } blendAttr && Map.BlendModes.TryGetValue(blendAttr, out var blendMode) && !_contextOnly)
+            {
+                element.BlendMode = blendMode;
+                _document.Blends |= blendMode != BlendMode.Normal;
+            }
+
+            element.Isolated = Attr("isolation")?.Trim().Equals("isolate", StringComparison.OrdinalIgnoreCase) == true;
 
             var transformBox = SvgTransformOrigin.ParseBox(Attr("transform-box"));
             var viewBox = _document.ViewBox is { } documentBox
@@ -1580,6 +1657,13 @@ namespace PeachBrackets.Svg
                 || !SvgPropertyRegistry.TrySet(element, "fill-rule", fillRuleAttr, in ctx))
                 element.FillRule = inherited.FillRule;
 
+            element.ClipRule = DeclaredOrInitial(node, "clip-rule")?.Trim().ToLowerInvariant() switch
+            {
+                "nonzero" => FillMode.Nonzero,
+                "evenodd" => FillMode.EvenOdd,
+                _ => inherited.ClipRule,
+            };
+
             var fillOpacityAttr = DeclaredOrInitial(node, "fill-opacity");
             if (fillOpacityAttr is null || fillOpacityAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 || !SvgPropertyRegistry.TrySet(element, "fill-opacity", fillOpacityAttr, in ctx))
@@ -1632,25 +1716,25 @@ namespace PeachBrackets.Svg
 
             // Same url(#id)/none grammar as a marker reference - reused directly rather than
             // duplicating the tiny parser.
-            element.MaskRef = SvgValueParsers.ParseMarkerReference(Attr("mask"));
+            element.MaskRef = Found(SvgValueParsers.ParseMarkerReference(Attr("mask")));
 
             // Hand-parsed here rather than through css-properties.json, same reasoning as mask/clip-path
             // above (CLAUDE.md's documented convention: URL extraction, not a pure grammar).
-            element.FilterRef = SvgValueParsers.ParseMarkerReference(Attr("filter"));
+            element.FilterRef = Found(SvgValueParsers.ParseMarkerReference(Attr("filter")));
 
             // The `marker` shorthand sets all three individual properties at once; an individually
             // specified marker-start/mid/end (if present) then overrides just that one.
             var markerShorthandAttr = Attr("marker");
             var markerShorthandRef = markerShorthandAttr is null || markerShorthandAttr.Equals("inherit", StringComparison.OrdinalIgnoreCase)
                 ? null
-                : SvgValueParsers.ParseMarkerReference(markerShorthandAttr);
+                : Found(SvgValueParsers.ParseMarkerReference(markerShorthandAttr));
 
             string? ResolveMarkerProperty(string propertyName, string? inheritedRef)
             {
                 var attr = Attr(propertyName);
                 if (attr is null)
                     return markerShorthandRef ?? inheritedRef;
-                return attr.Equals("inherit", StringComparison.OrdinalIgnoreCase) ? inheritedRef : SvgValueParsers.ParseMarkerReference(attr);
+                return attr.Equals("inherit", StringComparison.OrdinalIgnoreCase) ? inheritedRef : Found(SvgValueParsers.ParseMarkerReference(attr));
             }
 
             element.MarkerStartRef = ResolveMarkerProperty("marker-start", inherited.MarkerStartRef);
@@ -1714,6 +1798,8 @@ namespace PeachBrackets.Svg
             if (!_contextOnly && IsDisplayContents(node))
             {
                 element.Opacity = 1;
+                element.BlendMode = BlendMode.Normal;
+                element.Isolated = false;
                 element.Transform = null;
                 element.Transform3D = null;
                 element.Perspective = null;
@@ -1746,7 +1832,9 @@ namespace PeachBrackets.Svg
                 inherited.ContextFill,
                 inherited.ContextStroke,
                 element.Visible,
-                element.ShapeRendering);
+                element.ShapeRendering,
+                element.ClipRule,
+                color);
         }
 
         /// <summary>
@@ -2928,7 +3016,7 @@ namespace PeachBrackets.Svg
             // -webkit-text-stroke takes the place of stroke/stroke-width for this text: a stroke centred on the glyph outlines, painted the same way.
             if (runFont.TextStrokeWidth > 0)
             {
-                var strokeContext = new SvgPropertyContext(_renderContext, _contextColor, ViewportDiagonal, ResolveUrlPaintKind, _lengthBasis);
+                var strokeContext = new SvgPropertyContext(_renderContext, resolved.Color ?? _contextColor, ViewportDiagonal, ResolveUrlPaintKind, _lengthBasis);
                 var previousStroke = run.Stroke;
                 if (SvgPropertyRegistry.TrySet(run, "stroke", string.IsNullOrWhiteSpace(runFont.TextStrokeColor) ? "currentColor" : runFont.TextStrokeColor, in strokeContext))
                     run.StrokeWidth = runFont.TextStrokeWidth;
@@ -3028,7 +3116,7 @@ namespace PeachBrackets.Svg
                         state.Restore(stateSnapshot);
                         var href = child.GetAttribute("href") ?? child.GetAttribute("xlink:href");
                         var id = href?.TrimStart('#');
-                        if (!string.IsNullOrEmpty(id) && _nodesById.TryGetValue(id, out var target))
+                        if (!string.IsNullOrEmpty(id) && TryFindNode(id, out var target))
                         {
                             // A tref's own text is the referenced element's text, collapsed as part of the
                             // same subtree stream (replacing whatever the tref element itself contained) -
@@ -3052,7 +3140,7 @@ namespace PeachBrackets.Svg
                         // The target may be a <path> (its own d geometry) or a basic shape (converted to
                         // path geometry). A missing/invalid/empty reference leaves PathData null, so the run
                         // just renders on the ordinary straight baseline.
-                        if (!IsDisplayContents(child) && !string.IsNullOrEmpty(id) && _nodesById.TryGetValue(id, out var target))
+                        if (!IsDisplayContents(child) && !string.IsNullOrEmpty(id) && TryFindNode(id, out var target))
                         {
                             var pathData = target.Name == "path"
                                 ? (string.IsNullOrEmpty(target.GetAttribute("d")) ? null : SvgPathDataParser.Parse(target.GetAttribute("d")))
@@ -3323,6 +3411,7 @@ namespace PeachBrackets.Svg
 
             var marker = new SvgMarkerElement
             {
+                OverflowVisible = ShowsOverflow(node),
                 RefX = SvgValueParsers.ParseLength(node.GetAttribute("refX"), null, _lengthBasis) ?? 0,
                 RefY = SvgValueParsers.ParseLength(node.GetAttribute("refY"), null, _lengthBasis) ?? 0,
                 MarkerWidth = SvgValueParsers.ParseLength(node.GetAttribute("markerWidth"), null, _lengthBasis) ?? 3,
@@ -3361,10 +3450,19 @@ namespace PeachBrackets.Svg
         /// that the id registry (built by <see cref="CollectDefinitions"/>, which always runs before
         /// any element's own paint is resolved) is available.
         /// </summary>
-        private SvgPaint ResolveUrlPaintKind(SvgPaint paint) =>
-            paint.Kind == SvgPaintKind.GradientRef && paint.ReferenceId is { } id && _nodesById.TryGetValue(id, out var target) && target.Name == "pattern"
-                ? SvgPaint.PatternRef(id)
-                : paint;
+        private SvgPaint ResolveUrlPaintKind(SvgPaint paint)
+        {
+            if (paint.Kind != SvgPaintKind.GradientRef || paint.ReferenceId is not { } id) return paint;
+
+            return TryFindNode(id, out var target)
+                ? target.Name switch
+                {
+                    "linearGradient" or "radialGradient" => paint,
+                    "pattern" => SvgPaint.PatternRef(id, paint.Fallback),
+                    _ => paint.Instead,
+                }
+                : paint.Instead;
+        }
 
         private SvgMask BuildMask(ISvgSourceNode node, InheritedPaint parentPaint, FontContext parentFont)
         {
@@ -3383,6 +3481,7 @@ namespace PeachBrackets.Svg
                 Height = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("height"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? defaultMask.Height,
                 MaskUnitsUserSpaceOnUse = !isObjectBoundingBox,
                 MaskContentUnitsUserSpaceOnUse = contentUnitsUserSpaceOnUse,
+                UsesAlpha = ResolveStyledAttr(node, "mask-type")?.Trim().Equals("alpha", StringComparison.OrdinalIgnoreCase) == true,
                 Children = BuildDefinitionChildren(node, paint, font),
             };
 
@@ -3481,36 +3580,59 @@ namespace PeachBrackets.Svg
 
         private SvgPattern BuildPattern(ISvgSourceNode node, InheritedPaint parentPaint, FontContext parentFont)
         {
-            var isObjectBoundingBox = !string.Equals(node.GetAttribute("patternUnits"), "userSpaceOnUse", StringComparison.OrdinalIgnoreCase);
-            var contentUnitsUserSpaceOnUse = !string.Equals(node.GetAttribute("patternContentUnits"), "objectBoundingBox", StringComparison.OrdinalIgnoreCase);
+            var template = TemplatesOf(node, "pattern");
+            var isObjectBoundingBox = !string.Equals(AttributeOf(template, "patternUnits"), "userSpaceOnUse", StringComparison.OrdinalIgnoreCase);
+            var contentUnitsUserSpaceOnUse = !string.Equals(AttributeOf(template, "patternContentUnits"), "objectBoundingBox", StringComparison.OrdinalIgnoreCase);
 
-            var (paint, font) = EnterDefinition(node, parentPaint, parentFont);
-
-            var id = node.GetAttribute("id");
-
-            // Inheriting `fill="url(#thisPattern)"` from an ancestor into the pattern's own content would make
-            // the pattern paint itself without end (browsers treat the cyclic reference as none).
-            if (paint.Fill.Kind == SvgPaintKind.PatternRef && paint.Fill.ReferenceId == id)
-                paint = paint with { Fill = SvgPaint.None };
-            if (paint.Stroke.Kind == SvgPaintKind.PatternRef && paint.Stroke.ReferenceId == id)
-                paint = paint with { Stroke = SvgPaint.None };
-
-            var pattern = new SvgPattern
+            return new SvgPattern
             {
-                Id = id,
-                X = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("x"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? 0,
-                Y = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("y"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
-                Width = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("width"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? 0,
-                Height = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("height"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
+                Id = node.GetAttribute("id"),
+                X = SvgValueParsers.ParseGradientCoordinate(AttributeOf(template, "x"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? 0,
+                Y = SvgValueParsers.ParseGradientCoordinate(AttributeOf(template, "y"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
+                Width = SvgValueParsers.ParseGradientCoordinate(AttributeOf(template, "width"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? 0,
+                Height = SvgValueParsers.ParseGradientCoordinate(AttributeOf(template, "height"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
                 PatternUnitsUserSpaceOnUse = !isObjectBoundingBox,
                 PatternContentUnitsUserSpaceOnUse = contentUnitsUserSpaceOnUse,
-                PatternTransform = SvgTransformParser.Parse(node.GetAttribute("patternTransform"), null, allowUnits: false),
-                ViewBox = SvgValueParsers.ParseViewBox(node.GetAttribute("viewBox")),
-                PreserveAspectRatio = SvgValueParsers.ParsePreserveAspectRatio(node.GetAttribute("preserveAspectRatio")),
-                Children = BuildDefinitionChildren(node, paint, font),
+                PatternTransform = SvgTransformParser.Parse(AttributeOf(template, "patternTransform"), null, allowUnits: false),
+                ViewBox = SvgValueParsers.ParseViewBox(AttributeOf(template, "viewBox")),
+                PreserveAspectRatio = SvgValueParsers.ParsePreserveAspectRatio(AttributeOf(template, "preserveAspectRatio")),
+                Children = BuildPatternContent(node, template, parentPaint, parentFont),
             };
+        }
 
-            return pattern;
+        /// <summary>
+        /// What <paramref name="node"/> draws in each tile: the content of the first pattern in <paramref name="template"/> that has any. It inherits from where it
+        /// is written, and not from the pattern that borrows it.
+        /// </summary>
+        private List<SvgElement> BuildPatternContent(ISvgSourceNode node, List<ISvgSourceNode> template, InheritedPaint parentPaint, FontContext parentFont)
+        {
+            var drawn = template.Find(static pattern => pattern.Children.Any()) ?? node;
+            if (drawn == node) return Build(parentPaint, parentFont);
+
+            var ancestors = _definitionAncestors;
+            _definitionAncestors = _deferredDefinitions.Find(definition => definition.Node == drawn).Ancestors ?? [];
+            try
+            {
+                return InDefinitionContext(drawn, _definitionAncestors, Build);
+            }
+            finally
+            {
+                _definitionAncestors = ancestors;
+            }
+
+            List<SvgElement> Build(InheritedPaint above, FontContext fontAbove)
+            {
+                var (paint, font) = EnterDefinition(drawn, above, fontAbove);
+
+                // Inheriting `fill="url(#thisPattern)"` from an ancestor into the pattern's own content would make
+                // the pattern paint itself without end (browsers treat the cyclic reference as none).
+                if (paint.Fill.Kind == SvgPaintKind.PatternRef && template.Exists(pattern => pattern.GetAttribute("id") == paint.Fill.ReferenceId))
+                    paint = paint with { Fill = SvgPaint.None };
+                if (paint.Stroke.Kind == SvgPaintKind.PatternRef && template.Exists(pattern => pattern.GetAttribute("id") == paint.Stroke.ReferenceId))
+                    paint = paint with { Stroke = SvgPaint.None };
+
+                return BuildDefinitionChildren(drawn, paint, font);
+            }
         }
 
         /// <summary>
@@ -3680,7 +3802,7 @@ namespace PeachBrackets.Svg
 
             foreach (var feImage in _feImageReferences)
             {
-                if (feImage.ReferenceId is not { } id || !_nodesById.TryGetValue(id, out var target) || _useDepth >= MaxUseDepth)
+                if (feImage.ReferenceId is not { } id || !TryFindNode(id, out var target) || _useDepth >= MaxUseDepth)
                     continue;
 
                 _useDepth++;
@@ -3700,7 +3822,7 @@ namespace PeachBrackets.Svg
             var color = string.IsNullOrWhiteSpace(floodColorAttr)
                 ? PaintColor.Black
                 : floodColorAttr.Trim().Equals("currentColor", StringComparison.OrdinalIgnoreCase)
-                    ? _contextColor
+                    ? ResolveCurrentColor(node, node.Parent ?? node)
                     : new CssValueParser(_renderContext).GetActualColor(ResolveIcc(floodColorAttr)!);
 
             return new FeFlood
@@ -3946,7 +4068,7 @@ namespace PeachBrackets.Svg
             var color = string.IsNullOrWhiteSpace(colorAttr)
                 ? PaintColor.Black
                 : colorAttr.Trim().Equals("currentColor", StringComparison.OrdinalIgnoreCase)
-                    ? _contextColor
+                    ? ResolveCurrentColor(node, node.Parent ?? node)
                     : new CssValueParser(_renderContext).GetActualColor(ResolveIcc(colorAttr)!);
 
             return new FeDropShadow
@@ -4106,7 +4228,7 @@ namespace PeachBrackets.Svg
             var color = string.IsNullOrWhiteSpace(colorAttr)
                 ? PaintColor.White
                 : colorAttr.Trim().Equals("currentColor", StringComparison.OrdinalIgnoreCase)
-                    ? _contextColor
+                    ? ResolveCurrentColor(node, node.Parent ?? node)
                     : new CssValueParser(_renderContext).GetActualColor(ResolveIcc(colorAttr)!);
 
             return new FeLighting
@@ -4147,48 +4269,94 @@ namespace PeachBrackets.Svg
 
         private SvgLinearGradient BuildLinearGradient(ISvgSourceNode node)
         {
-            var isObjectBoundingBox = !IsUserSpaceOnUse(node);
+            var template = TemplatesOf(node, "linearGradient", "radialGradient");
+            var isObjectBoundingBox = !IsUserSpaceOnUse(template);
 
             return new SvgLinearGradient
             {
                 Id = node.GetAttribute("id"),
                 GradientUnitsUserSpaceOnUse = !isObjectBoundingBox,
-                GradientTransform = SvgTransformParser.Parse(node.GetAttribute("gradientTransform"), null, allowUnits: false),
-                SpreadMethod = SvgValueParsers.ParseSpreadMethod(node.GetAttribute("spreadMethod")),
-                // Spec defaults: x1/y1/y2 = 0%, x2 = 100% - expressed directly as the objectBoundingBox
-                // fraction (0 or 1); the userSpaceOnUse-mode default (100% of the current viewport,
-                // rather than a flat 0) is not resolved here, a minor known gap for the less common mode.
-                X1 = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("x1"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? 0,
-                Y1 = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("y1"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
-                X2 = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("x2"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? (isObjectBoundingBox ? 1.0 : 0.0),
-                Y2 = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("y2"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? 0,
-                Stops = BuildStops(node),
+                GradientTransform = SvgTransformParser.Parse(AttributeOf(template, "gradientTransform"), null, allowUnits: false),
+                SpreadMethod = SvgValueParsers.ParseSpreadMethod(AttributeOf(template, "spreadMethod")),
+                X1 = GradientCoordinate(template, "linearGradient", "x1", isObjectBoundingBox, _viewportWidth) ?? 0,
+                Y1 = GradientCoordinate(template, "linearGradient", "y1", isObjectBoundingBox, _viewportHeight) ?? 0,
+                X2 = GradientCoordinate(template, "linearGradient", "x2", isObjectBoundingBox, _viewportWidth) ?? (isObjectBoundingBox ? 1.0 : _viewportWidth ?? 0),
+                Y2 = GradientCoordinate(template, "linearGradient", "y2", isObjectBoundingBox, _viewportHeight) ?? 0,
+                Stops = StopsOf(node, template),
             };
         }
 
         private SvgRadialGradient BuildRadialGradient(ISvgSourceNode node)
         {
-            var isObjectBoundingBox = !IsUserSpaceOnUse(node);
+            var template = TemplatesOf(node, "linearGradient", "radialGradient");
+            var isObjectBoundingBox = !IsUserSpaceOnUse(template);
 
             return new SvgRadialGradient
             {
                 Id = node.GetAttribute("id"),
                 GradientUnitsUserSpaceOnUse = !isObjectBoundingBox,
-                GradientTransform = SvgTransformParser.Parse(node.GetAttribute("gradientTransform"), null, allowUnits: false),
-                SpreadMethod = SvgValueParsers.ParseSpreadMethod(node.GetAttribute("spreadMethod")),
-                // Spec defaults: cx/cy/r = 50% - expressed directly as the objectBoundingBox fraction
-                // (0.5); see BuildLinearGradient's comment re: the userSpaceOnUse-mode default gap.
-                Cx = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("cx"), isObjectBoundingBox, _viewportWidth, _lengthBasis) ?? (isObjectBoundingBox ? 0.5 : 0.0),
-                Cy = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("cy"), isObjectBoundingBox, _viewportHeight, _lengthBasis) ?? (isObjectBoundingBox ? 0.5 : 0.0),
-                R = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("r"), isObjectBoundingBox, ViewportDiagonal, _lengthBasis) ?? (isObjectBoundingBox ? 0.5 : 0.0),
-                Fx = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("fx"), isObjectBoundingBox, _viewportWidth, _lengthBasis),
-                Fy = SvgValueParsers.ParseGradientCoordinate(node.GetAttribute("fy"), isObjectBoundingBox, _viewportHeight, _lengthBasis),
-                Stops = BuildStops(node),
+                GradientTransform = SvgTransformParser.Parse(AttributeOf(template, "gradientTransform"), null, allowUnits: false),
+                SpreadMethod = SvgValueParsers.ParseSpreadMethod(AttributeOf(template, "spreadMethod")),
+                Cx = GradientCoordinate(template, "radialGradient", "cx", isObjectBoundingBox, _viewportWidth) ?? 0.5 * (isObjectBoundingBox ? 1.0 : _viewportWidth ?? 0),
+                Cy = GradientCoordinate(template, "radialGradient", "cy", isObjectBoundingBox, _viewportHeight) ?? 0.5 * (isObjectBoundingBox ? 1.0 : _viewportHeight ?? 0),
+                R = GradientCoordinate(template, "radialGradient", "r", isObjectBoundingBox, ViewportDiagonal) ?? 0.5 * (isObjectBoundingBox ? 1.0 : ViewportDiagonal ?? 0),
+                Fx = GradientCoordinate(template, "radialGradient", "fx", isObjectBoundingBox, _viewportWidth),
+                Fy = GradientCoordinate(template, "radialGradient", "fy", isObjectBoundingBox, _viewportHeight),
+                Fr = GradientCoordinate(template, "radialGradient", "fr", isObjectBoundingBox, ViewportDiagonal) ?? 0,
+                Stops = StopsOf(node, template),
             };
         }
 
-        private static bool IsUserSpaceOnUse(ISvgSourceNode node) =>
-            string.Equals(node.GetAttribute("gradientUnits"), "userSpaceOnUse", StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// <paramref name="node"/> and the elements its <c>href</c> names, each naming the next, as long as they are of the kinds in <paramref name="kinds"/>: a
+        /// gradient or pattern takes from them, nearest first, what it does not state itself (SVG 2 §14.2.1). Drawing programs write a gradient as two elements,
+        /// one with the stops and one with the geometry. A chain that comes back to itself ends there.
+        /// </summary>
+        private List<ISvgSourceNode> TemplatesOf(ISvgSourceNode node, params ReadOnlySpan<string> kinds)
+        {
+            List<ISvgSourceNode> chain = [node];
+            while ((chain[^1].GetAttribute("href") ?? chain[^1].GetAttribute("xlink:href"))?.Trim() is { Length: > 1 } href && href[0] == '#'
+                && TryFindNode(href[1..], out var next) && kinds.Contains(next.Name) && !chain.Contains(next))
+            {
+                chain.Add(next);
+            }
+
+            return chain;
+        }
+
+        private static string? AttributeOf(List<ISvgSourceNode> template, string name)
+        {
+            foreach (var node in template)
+            {
+                if (node.GetAttribute(name) is { } value) return value;
+            }
+
+            return null;
+        }
+
+        /// <summary>A coordinate of a gradient, from the first element of its own <paramref name="kind"/> that states it: a radial gradient has no <c>x1</c> to give.</summary>
+        private double? GradientCoordinate(List<ISvgSourceNode> template, string kind, string name, bool isObjectBoundingBox, double? whole)
+        {
+            foreach (var node in template)
+            {
+                if (node.Name == kind && SvgValueParsers.ParseGradientCoordinate(node.GetAttribute(name), isObjectBoundingBox, whole, _lengthBasis) is { } value) return value;
+            }
+
+            return null;
+        }
+
+        /// <summary>The stops of the first element in <paramref name="template"/> that has any, blended the way <paramref name="node"/>, the gradient itself, states.</summary>
+        private List<SvgGradientStop> StopsOf(ISvgSourceNode node, List<ISvgSourceNode> template)
+        {
+            List<SvgGradientStop> stops = [];
+            for (var i = 0; i < template.Count && stops.Count == 0; i++)
+                stops = BuildStops(template[i]);
+
+            return IsLinearColorInterpolation(node) ? ExpandLinearLight(stops) : stops;
+        }
+
+        private static bool IsUserSpaceOnUse(List<ISvgSourceNode> template) =>
+            string.Equals(AttributeOf(template, "gradientUnits"), "userSpaceOnUse", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsStopColorValue(CssValueParser parser, string value)
         {
@@ -4213,19 +4381,30 @@ namespace PeachBrackets.Svg
         /// </summary>
         private PaintColor ResolveCurrentColor(ISvgSourceNode element, ISvgSourceNode container)
         {
-            var parser = new CssValueParser(_renderContext);
-
-            bool IsColor(string v) => !v.Trim().Equals("inherit", StringComparison.OrdinalIgnoreCase) && parser.IsColorValid(v.Trim());
-
-            PaintColor? Declared(ISvgSourceNode n) =>
-                ResolveStyledAttr(n, "color", IsColor) is { } value && IsColor(value) ? parser.GetActualColor(value.Trim()) : null;
-
-            if (Declared(element) is { } own) return own;
-            if (Declared(container) is { } fromContainer) return fromContainer;
+            if (DeclaredColor(element) is { } own) return own;
+            if (DeclaredColor(container) is { } fromContainer) return fromContainer;
             for (var i = _definitionAncestors.Length - 1; i >= 0; i--)
-                if (Declared(_definitionAncestors[i]) is { } inherited)
+                if (DeclaredColor(_definitionAncestors[i]) is { } inherited)
                     return inherited;
             return _contextColor;
+        }
+
+        /// <summary>Whether an element that is a viewport states that what reaches over its edge is painted; the default style sheet of a browser says it is not.</summary>
+        private bool ShowsOverflow(ISvgSourceNode node) =>
+            (ResolveStyledAttr(node, "overflow") ?? ResolveStyledAttr(node, "overflow-x"))?.Trim().ToLowerInvariant() is "visible" or "auto" or "visible visible";
+
+        /// <summary>The <c>color</c> that <paramref name="node"/> itself states, or null when it inherits it.</summary>
+        private PaintColor? DeclaredColor(ISvgSourceNode node)
+        {
+            CssValueParser? parser = null;
+            return ResolveStyledAttr(node, "color", IsColor) is { } value && IsColor(value) ? parser!.GetActualColor(value.Trim()) : null;
+
+            bool IsColor(string v)
+            {
+                var trimmed = v.Trim();
+                return !trimmed.Equals("inherit", StringComparison.OrdinalIgnoreCase) && !trimmed.Equals("currentColor", StringComparison.OrdinalIgnoreCase)
+                    && (parser ??= new CssValueParser(_renderContext)).IsColorValid(trimmed);
+            }
         }
 
         private List<SvgGradientStop> BuildStops(ISvgSourceNode node)
@@ -4260,9 +4439,14 @@ namespace PeachBrackets.Svg
                 stops.Add(new SvgGradientStop { Offset = offset, PaintColor = color });
             }
 
-            // Defensive: stop offsets must be monotonically non-decreasing per spec.
-            var ordered = stops.OrderBy(s => s.Offset).ToList();
-            return IsLinearColorInterpolation(node) ? ExpandLinearLight(ordered) : ordered;
+            // A stop written before the one in front of it goes where that one is (SVG 2 §14.2.4.2): the colors keep the order they are written in.
+            for (var i = 1; i < stops.Count; i++)
+            {
+                if (stops[i].Offset < stops[i - 1].Offset)
+                    stops[i] = new SvgGradientStop { Offset = stops[i - 1].Offset, PaintColor = stops[i].PaintColor };
+            }
+
+            return stops;
         }
     }
 }

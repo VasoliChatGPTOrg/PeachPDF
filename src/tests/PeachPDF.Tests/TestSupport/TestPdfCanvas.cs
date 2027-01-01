@@ -157,6 +157,7 @@ namespace PeachPDF.Tests.TestSupport
 
         public override void Transform(Matrix3x2 matrix)
         {
+            base.Transform(matrix);
             for (var i = 0; i < Points.Count; i++)
             {
                 var p = Points[i];
@@ -168,6 +169,7 @@ namespace PeachPDF.Tests.TestSupport
 
         public override void AddPath(GraphicsPath path)
         {
+            base.AddPath(path);
             var other = (TestGraphicsPath)path;
             foreach (var start in other.SubpathStarts) SubpathStarts.Add(Points.Count + start);
             foreach (var control in other.BezierControlPoints) BezierControlPoints.Add(Points.Count + control);

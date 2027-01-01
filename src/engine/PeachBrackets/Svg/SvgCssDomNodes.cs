@@ -65,6 +65,9 @@ namespace PeachBrackets.Svg
                 : ReferenceEquals(box.ParentBox, svgRoot) ? box.ParentBox
                 : new SvgCssBoxDomNode(box.ParentBox, svgRoot);
 
+        // The <svg> element's parent and the <svg> element itself (see Parent) are raw boxes, and so are their children.
+        public ICssDomNode AmongSiblings => ReferenceEquals(box, svgRoot) || ReferenceEquals(box.ParentBox, svgRoot) ? box : this;
+
         public IReadOnlyList<ICssDomNode> Children =>
             [.. box.Boxes.Select(ICssDomNode (b) => new SvgCssBoxDomNode(b, svgRoot))];
 

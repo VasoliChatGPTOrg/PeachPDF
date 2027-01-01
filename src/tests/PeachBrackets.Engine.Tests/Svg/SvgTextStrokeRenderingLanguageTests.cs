@@ -65,7 +65,9 @@ namespace PeachBrackets.Engine.Tests.Svg
 
             var stroke = Assert.Single(g.Log.OfType<TestRecordingGraphics.DrawPathCall>(), c => c.Stroked);
             Assert.Equal(3, stroke.StrokeWidth, 6);
-            Assert.Equal(PaintColor.FromArgb(255, 0, 0, 0), stroke.PaintColor);
+
+            // The color the svg states: it was black here as long as currentColor inside an SVG was only what the HTML around it stated.
+            Assert.Equal(PaintColor.FromArgb(255, 0, 255, 0), stroke.PaintColor);
         }
 
         [Fact]

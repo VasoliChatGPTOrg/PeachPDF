@@ -152,6 +152,11 @@ namespace PeachBrackets.Svg
             : ReferenceEquals(_box, _svgRoot) || _box.ParentBox is not { } parent ? null
             : new CssBoxSvgSourceNode(parent, _svgRoot, _cssData, _media, _varContext, _instance);
 
+        public ISvgSourceNode? FindOutside(string id) =>
+            _box.HtmlContainer?.SvgElements.Find(id) is { } found && !ReferenceEquals(found.Svg, _svgRoot)
+                ? new CssBoxSvgSourceNode(found.Element, found.Svg, _cssData, _media, _varContext)
+                : null;
+
         public object? IdentityKey => _instance is { } instance && instance.Use.IdentityKey is { } useKey ? (_box, useKey) : _box;
 
         public ISvgSourceNode AsInstanceUnder(ISvgSourceNode use) => new CssBoxSvgSourceNode(_box, _svgRoot, _cssData, _media, _varContext, (_box, use));

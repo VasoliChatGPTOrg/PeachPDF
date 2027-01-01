@@ -45,18 +45,18 @@ namespace PeachBrackets.Svg
         /// <param name="g">The graphics to draw the filtered result onto.</param>
         /// <param name="filter">The filter to evaluate.</param>
         /// <param name="element">The element being filtered.</param>
-        /// <param name="viewportBounds">Stands in for the element's bounding box when that cannot be measured (see <see cref="ElementBounds"/>); null keeps the region as authored.</param>
+        /// <param name="bounds">The element's bounding box, with the text in it; null leaves it to what its shapes say (see <see cref="ElementBounds"/>).</param>
         /// <param name="paintSourceGraphic">Paints the element's ordinary content (the <c>SourceGraphic</c>).</param>
         /// <param name="inputs">What a raster evaluation needs beyond the source graphic (<c>FillPaint</c>, <c>feImage</c>, the backdrop); null when the caller has none, which leaves those inputs transparent.</param>
-        public static void Render(Canvas g, SvgFilter filter, SvgElement element, Rect? viewportBounds, Action<Canvas> paintSourceGraphic, SvgFilterInputs? inputs = null)
+        public static void Render(Canvas g, SvgFilter filter, SvgElement element, Rect? bounds, Action<Canvas> paintSourceGraphic, SvgFilterInputs? inputs = null)
         {
             if (filter.RequiresRaster)
             {
-                SvgRasterFilterEvaluator.Render(g, filter, element, viewportBounds, paintSourceGraphic, inputs);
+                SvgRasterFilterEvaluator.Render(g, filter, element, bounds, paintSourceGraphic, inputs);
                 return;
             }
 
-            var bbox = ElementBounds(element, viewportBounds);
+            var bbox = ElementBounds(element, bounds);
             var (x, y, width, height) = ResolveFilterRect(filter, bbox);
             if (width <= 0 || height <= 0)
                 return;
@@ -354,12 +354,9 @@ namespace PeachBrackets.Svg
 
         /// <summary>Resolves a filter's region, same objectBoundingBox/userSpaceOnUse handling as <c>SvgRenderer.ResolveMaskRect</c>.</summary>
         /// <summary>
-        /// The element's bounding box, or the viewport when it cannot be measured statically (text has no geometry until it is
-        /// laid out): an <c>objectBoundingBox</c> filter region of a text-only element would otherwise collapse to a
-        /// sliver at the origin and hide the element entirely.
+        /// The box the region is measured against: the one the renderer measured, or else that of the element's shapes (text has no geometry until it is laid out).
         /// </summary>
-        internal static Rect? ElementBounds(SvgElement element, Rect? viewportBounds) =>
-            SvgGeometryBounds.GetBoundingBox(element) ?? viewportBounds;
+        internal static Rect? ElementBounds(SvgElement element, Rect? bounds) => bounds ?? SvgGeometryBounds.GetBoundingBox(element);
 
         internal static (double X, double Y, double Width, double Height) ResolveFilterRect(SvgFilter filter, Rect? bbox)
         {

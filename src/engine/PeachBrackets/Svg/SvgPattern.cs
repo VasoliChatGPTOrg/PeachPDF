@@ -38,10 +38,7 @@ namespace PeachBrackets.Svg
         /// <summary>
         /// True (the spec default for THIS attribute, unlike <see cref="PatternUnitsUserSpaceOnUse"/>)
         /// means the pattern's own <see cref="Children"/> are drawn in ordinary user-space units; false
-        /// (<c>patternContentUnits="objectBoundingBox"</c>) means the pattern's content coordinate
-        /// system is itself scaled to the referencing shape's bounding box - a rare combination, not
-        /// resolved by this v1 implementation (content is always drawn as literal user-space units,
-        /// same as if this were true) - a documented simplification.
+        /// (<c>patternContentUnits="objectBoundingBox"</c>) means they are in fractions of the referencing shape's bounding box. A <c>viewBox</c> says it instead of either.
         /// </summary>
         public bool PatternContentUnitsUserSpaceOnUse { get; init; } = true;
 

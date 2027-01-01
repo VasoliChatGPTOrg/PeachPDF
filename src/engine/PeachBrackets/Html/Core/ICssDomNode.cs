@@ -45,6 +45,12 @@ namespace PeachBrackets.Html
         /// <summary>The parent node, or null at the (matching-scope) root.</summary>
         ICssDomNode? Parent { get; }
 
+        /// <summary>
+        /// This node as it stands among its parent's <see cref="Children"/>, which is where the sibling combinators and the structural
+        /// pseudo-classes look for it: the node itself, unless the parent's list holds another object for the same element.
+        /// </summary>
+        ICssDomNode AmongSiblings => this;
+
         /// <summary>This node's child nodes in document order (may include non-element nodes; callers filter by <see cref="TagName"/>).</summary>
         IReadOnlyList<ICssDomNode> Children { get; }
 

@@ -37,12 +37,12 @@ namespace PeachBrackets.Svg
 
         /// <summary>
         /// True (the spec default) means the mask's own content is painted in ordinary user-space
-        /// units; <c>maskContentUnits="objectBoundingBox"</c> (false) would scale the mask's content
-        /// coordinate system to the referencing element's bounding box - a rare combination, not
-        /// resolved by this v1 implementation (content is always drawn as literal user-space units,
-        /// same as if this were true) - a documented simplification, matching <see cref="SvgPattern.PatternContentUnitsUserSpaceOnUse"/>'s.
+        /// units; <c>maskContentUnits="objectBoundingBox"</c> (false) means it is in fractions of the referencing element's bounding box.
         /// </summary>
         public bool MaskContentUnitsUserSpaceOnUse { get; init; } = true;
+
+        /// <summary>Whether the mask is how opaque its content is (<c>mask-type: alpha</c>) and not how light.</summary>
+        public bool UsesAlpha { get; init; }
 
         public List<SvgElement> Children { get; init; } = [];
     }

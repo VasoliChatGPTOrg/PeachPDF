@@ -314,7 +314,7 @@ namespace PeachBrackets.Html.Utils
         /// <summary>
         /// Resolves a <c>url(#id)</c> clip source: looks up the referenced <c>&lt;clipPath&gt;</c> in the
         /// document-wide <see cref="SvgClipPathRegistry"/> and builds its geometry via
-        /// <see cref="SvgRenderer.BuildClipPath"/>, mapped from the clipPath's own coordinate system into
+        /// <see cref="SvgRenderer.BuildClipPath(Canvas, SvgClipPath, System.Numerics.Matrix3x2?)"/>, mapped from the clipPath's own coordinate system into
         /// this element's reference box - <c>userSpaceOnUse</c> (the default) with the same "unitless
         /// number = px, origin at the reference box's top-left" convention <see cref="BuildPath"/> already
         /// uses for <c>path()</c>; <c>objectBoundingBox</c> the same way <see cref="SvgRenderer.RenderElement"/>
@@ -336,9 +336,16 @@ namespace PeachBrackets.Html.Utils
                 : new Matrix3x2((float)(referenceBox.Width / ppp), 0, 0, (float)(referenceBox.Height / ppp), (float)(referenceBox.X / ppp), (float)(referenceBox.Y / ppp));
 
             var path = SvgRenderer.BuildClipPath(g, clipDefinition, unitsMatrix);
-            if (path is null) return null;
+            if (path is null)
+            {
+                // A clip path that covers nothing leaves nothing of the element: a point outside it, since a clip has to have a path.
+                path = g.GetGraphicsPath();
+                path.Start(referenceBox.X / ppp - 1, referenceBox.Y / ppp - 1);
+                path.LineTo(referenceBox.X / ppp - 1, referenceBox.Y / ppp - 1);
+                path.CloseFigure();
+            }
 
-            useEvenOdd = clipDefinition.ClipRule == FillMode.EvenOdd;
+            useEvenOdd = path.FillMode == FillMode.EvenOdd;
             return path;
         }
 

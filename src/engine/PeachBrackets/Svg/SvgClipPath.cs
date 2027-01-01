@@ -25,11 +25,16 @@ namespace PeachBrackets.Svg
         public string? Id { get; init; }
         public List<SvgElement> Shapes { get; init; } = [];
 
+        /// <summary>The document it is defined in, whose clip paths its shapes may name and whose text they may be.</summary>
+        public required SvgDocument Document { get; init; }
+
+        /// <summary>The <c>clip-path</c> of the <c>&lt;clipPath&gt;</c> element: the region is cut by that one too.</summary>
+        public string? ClipPathRef { get; set; }
+
         /// <summary>
         /// The <c>clip-rule</c> read from the <c>&lt;clipPath&gt;</c> element itself (defaulting to
-        /// <see cref="FillMode.Nonzero"/>) - applied to the whole combined clip region, since all
-        /// of a clipPath's children are appended into a single <c>GraphicsPath</c> rather than
-        /// tracked individually. Per-child <c>clip-rule</c> overrides are not supported.
+        /// <see cref="FillMode.Nonzero"/>), which its shapes inherit: each is filled under its own rule
+        /// (<see cref="SvgElement.ClipRule"/>), and the region is what any of them covers.
         /// </summary>
         public FillMode ClipRule { get; init; } = FillMode.Nonzero;
 

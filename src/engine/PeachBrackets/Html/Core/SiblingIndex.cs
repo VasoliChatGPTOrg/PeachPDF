@@ -122,6 +122,7 @@ namespace PeachBrackets.Html
         /// </summary>
         internal int IndexOf(ICssDomNode node)
         {
+            node = node.AmongSiblings;
             if (!_position.TryGetValue(node, out var at)) return -1;
 
             // Proves the index still describes the list: the child must still sit where it was indexed.

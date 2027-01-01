@@ -54,7 +54,8 @@ namespace PeachBrackets.Svg
                 return;
 
             // What a filter reading BackgroundImage shows depends on what was painted behind it, which differs at every placement.
-            if (document.ReadsBackdrop || document.IsTimeVarying)
+            // And what reaches over the edge of a graphic that lets it would be cut by the edge of the form.
+            if (document.ReadsBackdrop || document.IsTimeVarying || (document.OverflowVisible && viewportPx is not null))
             {
                 RenderInto(g, document, viewportRect, viewportPx);
                 return;
@@ -128,8 +129,11 @@ namespace PeachBrackets.Svg
 
             var frame = g.CurrentTransform;
             var previousViewportClip = s_viewportClip;
-            s_viewportClip = (viewportRect, frame);
-            g.PushClip(viewportRect);
+
+            // A picture ends at its edges, whatever the document it shows says.
+            var clips = !document.OverflowVisible || viewportPx is null;
+            s_viewportClip = (clips ? viewportRect : Around(viewportRect), frame);
+            if (clips) g.PushClip(viewportRect);
             g.PushTransform(matrix);
 
             var viewport = (viewBoxWidth, viewBoxHeight);
@@ -148,12 +152,16 @@ namespace PeachBrackets.Svg
 
             try
             {
+                // What blends in a picture does so with the rest of the picture alone; in a graphic that is part of the page, with the page behind it too.
+                using var whole = document.Blends && viewportPx is null && !document.ReadsBackdrop ? g.BeginLayer(new LayerOptions(Bounds: VisibleRegion(g))) : null;
+                var target = whole?.Canvas ?? g;
+
                 if (document.RootProjection is { } projection)
-                    RenderElement(g, document, projection, 1.0, viewport);
+                    RenderElement(target, document, projection, 1.0, viewport);
                 else
                 {
                     foreach (var element in document.Children)
-                        RenderElement(g, document, element, 1.0, viewport);
+                        RenderElement(target, document, element, 1.0, viewport);
                 }
             }
             finally
@@ -163,7 +171,7 @@ namespace PeachBrackets.Svg
             }
 
             g.PopTransform();
-            g.PopClip();
+            if (clips) g.PopClip();
         }
 
         /// <summary>
@@ -371,7 +379,8 @@ namespace PeachBrackets.Svg
         /// frame <see cref="SvgGeometryBounds.GetUseTargetBoundingBox"/> reports its box in.
         /// </param>
         /// <param name="perspectiveOwner">The element whose <c>perspective</c> the children are seen through (the nested <c>&lt;svg&gt;</c> or the <c>&lt;use&gt;</c>), or null for none.</param>
-        private static void RenderViewport(Canvas g, SvgDocument document, double x, double y, double width, double height, Rect? viewBox, SvgPreserveAspectRatio par, IReadOnlyList<SvgElement> children, double opacity, SvgElement? contextElement = null, SvgElement? perspectiveOwner = null)
+        /// <param name="overflowVisible">Whether what lies beyond the viewport is shown (<c>overflow: visible</c>).</param>
+        private static void RenderViewport(Canvas g, SvgDocument document, double x, double y, double width, double height, Rect? viewBox, SvgPreserveAspectRatio par, IReadOnlyList<SvgElement> children, double opacity, SvgElement? contextElement = null, SvgElement? perspectiveOwner = null, bool overflowVisible = false)
         {
             if (width <= 0 || height <= 0)
                 return;
@@ -400,8 +409,12 @@ namespace PeachBrackets.Svg
 
             try
             {
-                g.PushClip(viewportRect);
-                pushedClip = true;
+                if (!overflowVisible)
+                {
+                    g.PushClip(viewportRect);
+                    pushedClip = true;
+                }
+
                 g.PushTransform(matrix);
                 pushedTransform = true;
 
@@ -671,7 +684,7 @@ namespace PeachBrackets.Svg
                 // v1 scope: horizontal-tb, straight-baseline text only - see PaintTextDecorations' own
                 // remarks on why vertical writing modes and <textPath> (RenderTextPath, a separate
                 // method entirely) are excluded for now.
-                if (!isVertical)
+                if (!isVertical && s_clipText is null)
                     PaintTextDecorations(g, glyphs.FindAll(static gi => gi.Run.Visible), opacity);
             }
 
@@ -2069,6 +2082,9 @@ namespace PeachBrackets.Svg
         private static void PaintTextShadows(Canvas g, SvgTextElement run, string text, Font font, double drawX, double drawY, Size size, double opacity,
             double letterSpacing, ShapeSettings? features, string? logicalText, Matrix3x2? glyphTransform = null)
         {
+            if (s_clipText is not null)
+                return;
+
             if (run.TextShadows.Count == 0 || g.InvisibleText)
                 return;
 
@@ -2268,6 +2284,12 @@ namespace PeachBrackets.Svg
         private static void PaintTextGlyphs(Canvas g, SvgDocument document, SvgTextElement run, string text, Font font, double drawX, double drawY, Size size, double opacity,
             double letterSpacing = 0, ShapeSettings? features = null, string? logicalText = null, bool paintShadows = true)
         {
+            if (s_clipText is { } clipText)
+            {
+                clipText.Add(g, g.GetTextOutline(text, font, new PaintPoint(drawX, drawY + font.Ascent), letterSpacing, features), g.CurrentTransform);
+                return;
+            }
+
             if (paintShadows)
                 PaintTextShadows(g, run, text, font, drawX, drawY, size, opacity, letterSpacing, features, logicalText);
 
@@ -2331,16 +2353,9 @@ namespace PeachBrackets.Svg
                     return;
 
                 var fillBounds = ContextBounds(g, fill) ?? bounds;
-                if (fill.Kind == SvgPaintKind.PatternRef)
-                {
-                    PaintPatternFill(g, document, run, outline, opacity * run.FillOpacity, fillBounds, fill);
-                }
-                else
-                {
-                    var brush = ResolvePaintBrush(g, document, run, fill, opacity * run.FillOpacity, fillBounds);
-                    if (brush is not null)
-                        DrawUserPath(g, brush, outline);
-                }
+                var brush = ResolvePaintBrush(g, document, run, fill, opacity * run.FillOpacity, fillBounds);
+                if (brush is not null)
+                    DrawUserPath(g, brush, outline);
             }
 
             void PaintStroke()
@@ -2471,11 +2486,7 @@ namespace PeachBrackets.Svg
                     box.CloseFigure();
 
                     var paintBounds = ContextBounds(g, paint) ?? paintBox;
-                    if (paint.Kind == SvgPaintKind.PatternRef)
-                    {
-                        PaintPatternFill(layer.Graphics, document, run, box, paintOpacity, paintBounds, paint);
-                    }
-                    else if (ResolvePaintBrush(layer.Graphics, document, run, paint, paintOpacity, paintBounds) is { } brush)
+                    if (ResolvePaintBrush(layer.Graphics, document, run, paint, paintOpacity, paintBounds) is { } brush)
                     {
                         DrawUserPath(layer.Graphics, brush, box);
                     }
@@ -2984,6 +2995,18 @@ namespace PeachBrackets.Svg
             var gi = placed.Info;
             var run = gi.Run;
 
+            if (s_clipText is { } clipText)
+            {
+                if (g.GetTextOutline(gi.Glyph, gi.Font, new PaintPoint(-placed.Advance / 2, 0), features: ResolveShapingFeatures(gi)) is { } glyph)
+                {
+                    if (stretch) glyph = WarpOutline(g, glyph, layout, placed);
+                    else glyph.Transform(placed.Frame);
+                    clipText.Add(g, glyph, g.CurrentTransform);
+                }
+
+                return;
+            }
+
             // Inside a marker, context-fill / context-stroke are the paints of the shape the marker is drawn on - see PaintTextGlyphs.
             var fill = ResolveInMarker(run.Fill);
             var stroke = ResolveInMarker(run.Stroke);
@@ -3081,44 +3104,28 @@ namespace PeachBrackets.Svg
                 // objectBoundingBox: map the clipPath's 0..1 child geometry onto the referencing
                 // element's bounding box (SVG 1.1 §14.3.5). The clip is built in the element's local space
                 // (element.Transform is already pushed above), the same space GetBoundingBox reports, so
-                // the mapping is Matrix3x2(w, 0, 0, h, x, y). A missing/zero bbox falls back to no mapping.
-                Matrix3x2? unitsMatrix = null;
-                if (!clipDefinition.ClipPathUnitsUserSpaceOnUse &&
-                    ElementBounds(g, element) is { Width: > 0, Height: > 0 } bbox)
-                {
-                    unitsMatrix = new Matrix3x2((float)bbox.Width, 0, 0, (float)bbox.Height, (float)bbox.X, (float)bbox.Y);
-                }
+                // the mapping is Matrix3x2(w, 0, 0, h, x, y).
+                clipPath = ClipUnitsOf(g, clipDefinition, element) is var (usable, unitsMatrix) && usable ? BuildClipPath(g, clipDefinition, unitsMatrix) : null;
 
-                clipPath = BuildClipPath(g, clipDefinition, unitsMatrix);
+                // A clip path that covers nothing leaves nothing of the element.
+                if (clipPath is null)
+                    return;
 
-                if (clipPath is not null)
-                {
-                    PushUserClip(g, clipPath);
-                    pushedClip = true;
-                }
+                PushUserClip(g, clipPath);
+                pushedClip = true;
             }
 
-            // Checked FIRST: SVG's own compositing pipeline applies filter, then clip-path, then mask,
-            // then opacity (SVG 2 §3, CSS Masking/Compositing). clip-path is already pushed onto `g`
-            // above, so whichever branch below draws the final composited result through the ordinary
-            // paint path picks up that clip for free - "filter, then clip" falls out without extra code.
-            // An element with a filter never ALSO goes through the mask/opacity-group branches below in
-            // this implementation (same mutually-exclusive shape those two branches already have with
-            // each other) - combining a filter with its own element's mask/opacity on top is a narrow
-            // edge case left for a future change, not attempted here.
-            if (element.FilterRef is { } filterRef && document.Filters.TryGetValue(filterRef, out var filter))
-                RenderFilteredElementContent(g, document, element, filter, opacity, viewport);
-            else if (element.MaskRef is { } maskRef && document.Masks.TryGetValue(maskRef, out var mask))
-                RenderMaskedElementContent(g, document, element, mask, opacity, viewport);
-            else if (element.Opacity < 1.0 && NeedsContainerOpacityGroup(element))
-                // A container's own opacity needs an isolated transparency-group composite - see
-                // RenderContainerOpacityGroup - rather than the plain per-shape alpha multiply the
-                // "else" branch below uses for everything else, so overlapping children don't
-                // double-blend where they overlap. Masked elements are excluded above since masking
-                // already produces its own isolated composite via RenderMaskedElementContent.
-                RenderContainerOpacityGroup(g, document, element, inheritedOpacity, viewport);
+            // The element is filtered, then clipped, then masked, and its opacity and blend mode are for what comes of that (Filter Effects 1 §3, Compositing 1 §5).
+            // The clip is already on `g`, which whatever is drawn below goes through.
+            var filter = element.FilterRef is { } filterRef ? document.Filters.GetValueOrDefault(filterRef) : null;
+            var mask = element.MaskRef is { } maskRef ? document.Masks.GetValueOrDefault(maskRef) : null;
+            var blends = element.BlendMode != PeachBrackets.Css.BlendMode.Normal;
+
+            // The opacity of an element whose parts lie over one another is that of the finished element, not of each part; one shape takes it as it is painted.
+            if (blends || (element.Isolated && document.Blends) || (element.Opacity < 1.0 && (filter is not null || NeedsContainerOpacityGroup(element))))
+                RenderGroup(g, document, element, filter, mask, inheritedOpacity, viewport);
             else
-                RenderElementSwitch(g, document, element, opacity, viewport);
+                RenderContent(g, document, element, filter, mask, opacity, viewport);
 
             if (pushedClip) g.PopClip();
             clipPath?.Dispose();
@@ -3141,64 +3148,55 @@ namespace PeachBrackets.Svg
             _ => false,
         };
 
-        /// <summary>
-        /// Renders a container element's (<c>&lt;g&gt;</c>/<c>&lt;a&gt;</c>/nested <c>&lt;svg&gt;</c>, or a
-        /// <c>&lt;use&gt;</c> of one - see <see cref="NeedsContainerOpacityGroup"/>) children into an
-        /// offscreen tile at full local alpha, then composites that tile onto <paramref name="g"/> as a
-        /// single flattened result at <paramref name="element"/>'s own <see cref="SvgElement.Opacity"/> -
-        /// the same isolated-transparency-group technique <c>CssBox</c> uses for CSS <c>opacity</c> (see
-        /// <c>CssBox.PaintWithOpacity</c>), applied here to fix the double-blend limitation this renderer
-        /// previously had for SVG group opacity.
-        /// </summary>
-        private static void RenderContainerOpacityGroup(Canvas g, SvgDocument document, SvgElement element, double inheritedOpacity, (double Width, double Height) viewport)
+        /// <summary>Paints an element, through its mask and its filter when it has one, with every color in it multiplied by <paramref name="opacity"/>.</summary>
+        private static void RenderContent(Canvas g, SvgDocument document, SvgElement element, SvgFilter? filter, SvgMask? mask, double opacity, (double Width, double Height) viewport)
         {
-            // The tile's content is painted in the SAME raw SVG user-space coordinates the normal
-            // (non-tiled) path would use, translated to the tile's own local origin - exactly like
-            // RenderMaskedElementContent/BuildMaskTile - relying on whatever ambient transform (viewBox
-            // scale, ancestor element transforms) is already active on `g` to correctly project both the
-            // tile's placement AND its content back onto the page. A copy of `g`'s current transform is
-            // NOT pushed onto the tile: unlike CSS `transform` (a self-contained per-box pivot rotation
-            // applied once at the very end - see CssBox.PaintWithOpacity), SVG's ambient transform is a
-            // true cumulative CTM that every descendant coordinate number is defined relative to, so
-            // "paint at raw coordinates, let the same ambient transform re-apply at placement time" is
-            // the only way the numbers stay meaningful.
-            //
-            // The bounding box is the element's own local-space extent (the same space the placement rect
-            // is interpreted in), with the same -10%/+20% margin SvgMask's own default region uses as a
-            // stroke-width/curve-control-point safety margin. GetOpacityGroupBounds extends the geometry-
-            // only SvgGeometryBounds to also bound <text>/<image>/nested-<svg>/<use> content, so a group
-            // whose only content is those types (previously unboundable) still gets an isolated composite
-            // instead of falling back to a double-blend-prone per-shape alpha multiply.
-            //
-            // A descendant's own `transform` IS folded into the bounds (UnionOpacityGroupBounds composes it the
-            // same way SvgGeometryBounds.UnionAll does), so a child carrying a translate/scale is still sized
-            // correctly, not just approximately. A <use> of a <use> of a container is routed here too
-            // (NeedsContainerOpacityGroup unwraps <use> chains).
-            if (GetOpacityGroupBounds(g, element, viewport) is not { } bbox || bbox.Width <= 0 || bbox.Height <= 0)
-            {
-                // Truly empty / zero-area content: nothing paints, so there is nothing to double-blend -
-                // a direct render is a harmless no-op.
-                RenderElementSwitch(g, document, element, inheritedOpacity * element.Opacity, viewport);
-                return;
-            }
-
-            var x = bbox.X - bbox.Width * 0.1;
-            var y = bbox.Y - bbox.Height * 0.1;
-            var width = bbox.Width * 1.2;
-            var height = bbox.Height * 1.2;
-
-            using var layer = g.BeginLayer(new LayerOptions(element.Opacity, Bounds: new Rect(x, y, width, height)));
-            if (layer is null)
-            {
-                // No page/document context (a measure-only pass - BeginLayer returns null there) - keep
-                // the graceful direct fallback rather than throwing. Tested by
-                // Opacity_SvgGroupOpacity_NoPageContext_FallsBackToDirectRender.
-                RenderElementSwitch(g, document, element, inheritedOpacity * element.Opacity, viewport);
-                return;
-            }
-
-            RenderElementSwitch(layer.Canvas, document, element, inheritedOpacity, viewport);
+            if (mask is not null)
+                RenderMaskedElementContent(g, document, element, mask, tg => RenderFiltered(tg, document, element, filter, opacity, viewport));
+            else
+                RenderFiltered(g, document, element, filter, opacity, viewport);
         }
+
+        private static void RenderFiltered(Canvas g, SvgDocument document, SvgElement element, SvgFilter? filter, double opacity, (double Width, double Height) viewport)
+        {
+            if (filter is not null)
+                RenderFilteredElementContent(g, document, element, filter, opacity, viewport);
+            else
+                RenderElementSwitch(g, document, element, opacity, viewport);
+        }
+
+        /// <summary>
+        /// Paints an element as a group: what it is made of is painted whole into a layer, which is then put on the canvas with the element's own opacity and blend
+        /// mode, as <c>FragmentPainter</c> does for an HTML box. A canvas without layers (one that only measures) gets the content as it is.
+        /// </summary>
+        /// <remarks>
+        /// The content is in the user space of the element, as it would be without the layer, and the transforms in effect place the two alike. The layer is as large as
+        /// the content with a tenth on every side, for strokes and for curves whose control points reach out; a filter, a mask or a child that shows what reaches over
+        /// its edge can paint further, and a blend is with all that is there, so the layer is then not limited.
+        /// </remarks>
+        private static void RenderGroup(Canvas g, SvgDocument document, SvgElement element, SvgFilter? filter, SvgMask? mask, double inheritedOpacity, (double Width, double Height) viewport)
+        {
+            var box = GetOpacityGroupBounds(g, element, viewport);
+            var limited = filter is null && mask is null && !document.Blends;
+            if (limited && box is not { Width: > 0, Height: > 0 })
+            {
+                // Without a box there is nothing to paint either.
+                RenderContent(g, document, element, filter, mask, inheritedOpacity * element.Opacity, viewport);
+                return;
+            }
+
+            var content = box is { } b ? new Rect(b.X - b.Width * 0.1, b.Y - b.Height * 0.1, b.Width * 1.2, b.Height * 1.2) : Around(new Rect(0, 0, viewport.Width, viewport.Height));
+            var bounds = limited ? content : VisibleRegion(g) ?? content;
+
+            using var layer = g.BeginLayer(new LayerOptions(element.Opacity, PeachBrackets.Html.Paint.FragmentPainter.ToRBlendMode(element.BlendMode), Bounds: bounds));
+            if (layer is null)
+                RenderContent(g, document, element, filter, mask, inheritedOpacity * element.Opacity, viewport);
+            else
+                OnTile(layer.Canvas, bounds, () => RenderContent(layer.Canvas, document, element, filter, mask, inheritedOpacity, viewport));
+        }
+
+        /// <summary>A region with as much again on every side, for what is not cut at the edge of <paramref name="r"/>.</summary>
+        private static Rect Around(Rect r) => new(r.X - r.Width, r.Y - r.Height, 3 * r.Width, 3 * r.Height);
 
         /// <summary>
         /// Local-space bounds for sizing an opacity-group tile. Extends the geometry-only
@@ -3429,7 +3427,7 @@ namespace PeachBrackets.Svg
         /// established) convention rather than introducing a second, different opacity-timing rule.
         /// </summary>
         private static void RenderFilteredElementContent(Canvas g, SvgDocument document, SvgElement element, SvgFilter filter, double opacity, (double Width, double Height) viewport) =>
-            SvgFilterEvaluator.Render(g, filter, element, new Rect(0, 0, viewport.Width, viewport.Height), tg => RenderElementSwitch(tg, document, element, opacity, viewport),
+            SvgFilterEvaluator.Render(g, filter, element, ElementBounds(g, element) ?? new Rect(0, 0, viewport.Width, viewport.Height), tg => WithVisible(null, () => RenderElementSwitch(tg, document, element, opacity, viewport)),
                 filter.RequiresRaster ? new RendererFilterInputs(g, document, element, viewport) : null);
 
         [ThreadStatic]
@@ -3486,15 +3484,11 @@ namespace PeachBrackets.Svg
 
                 // The paint is the element's own, so an objectBoundingBox gradient or pattern is measured against the element, not the
                 // region - unless it came through context-fill/context-stroke, which measures against the context element instead.
-                var bounds = ContextBounds(g, paint) ?? SvgFilterEvaluator.ElementBounds(element, new Rect(0, 0, viewport.Width, viewport.Height));
+                var bounds = ContextBounds(g, paint) ?? ElementBounds(g, element) ?? new Rect(0, 0, viewport.Width, viewport.Height);
                 var rect = new SvgRectElement { X = region.X, Y = region.Y, Width = region.Width, Height = region.Height, Fill = paint, Stroke = SvgPaint.None };
                 using var path = BuildRectPath(g, rect);
 
-                if (paint.Kind == SvgPaintKind.PatternRef)
-                {
-                    PaintPatternFill(g, document, rect, path, 1.0, bounds);
-                }
-                else if (ResolvePaintBrush(g, document, rect, paint, 1.0, bounds) is { } brush)
+                if (ResolvePaintBrush(g, document, rect, paint, 1.0, bounds) is { } brush)
                 {
                     DrawUserPath(g, brush, path);
                 }
@@ -3615,7 +3609,7 @@ namespace PeachBrackets.Svg
             }
         }
 
-        private static void RenderMaskedElementContent(Canvas g, SvgDocument document, SvgElement element, SvgMask mask, double opacity, (double Width, double Height) viewport)
+        private static void RenderMaskedElementContent(Canvas g, SvgDocument document, SvgElement element, SvgMask mask, Action<Canvas> paint)
         {
             var (x, y, width, height) = ResolveMaskRect(g, element, mask);
             if (width <= 0 || height <= 0)
@@ -3636,14 +3630,17 @@ namespace PeachBrackets.Svg
             if (pushedOffset)
                 content.Graphics.PushTransform(new Matrix3x2(1, 0, 0, 1, (float)-x, (float)-y));
 
-            RenderElementSwitch(content.Graphics, document, element, opacity, viewport);
+            OnTile(content.Graphics, new Rect(x, y, width, height), () => paint(content.Graphics));
 
             if (pushedOffset)
                 content.Graphics.PopTransform();
 
             content.Graphics.Dispose();
 
-            g.DrawImageMasked(content.Image, maskImage, new Rect(x, y, width, height));
+            if (mask.UsesAlpha)
+                g.DrawImageAlphaMasked(content.Image, maskImage, new Rect(x, y, width, height));
+            else
+                g.DrawImageMasked(content.Image, maskImage, new Rect(x, y, width, height));
         }
 
         private static void RenderElementSwitch(Canvas g, SvgDocument document, SvgElement element, double opacity, (double Width, double Height) viewport)
@@ -3706,7 +3703,7 @@ namespace PeachBrackets.Svg
                 }
 
                 case SvgNestedSvgElement nestedSvg:
-                    RenderViewport(g, document, nestedSvg.X, nestedSvg.Y, nestedSvg.Width, nestedSvg.Height, nestedSvg.ViewBox, nestedSvg.PreserveAspectRatio, nestedSvg.Children, opacity, perspectiveOwner: nestedSvg);
+                    RenderViewport(g, document, nestedSvg.X, nestedSvg.Y, nestedSvg.Width, nestedSvg.Height, nestedSvg.ViewBox, nestedSvg.PreserveAspectRatio, nestedSvg.Children, opacity, perspectiveOwner: nestedSvg, overflowVisible: nestedSvg.OverflowVisible);
                     break;
 
                 case SvgImageElement image:
@@ -3737,13 +3734,13 @@ namespace PeachBrackets.Svg
                         // below - see RenderViewport's contextElement doc and
                         // SvgGeometryBounds.GetUseTargetBoundingBox for the matching (pre-mapping) box.
                         case SvgSymbolElement symbol:
-                            RenderViewport(g, document, 0, 0, use.Width ?? viewport.Width, use.Height ?? viewport.Height, symbol.ViewBox, symbol.PreserveAspectRatio, symbol.Children, opacity, use, perspectiveOwner: use);
+                            RenderViewport(g, document, 0, 0, use.Width ?? viewport.Width, use.Height ?? viewport.Height, symbol.ViewBox, symbol.PreserveAspectRatio, symbol.Children, opacity, use, perspectiveOwner: use, overflowVisible: symbol.OverflowVisible);
                             break;
 
                         // A nested <svg> target already has its own resolved size; <use>'s width/height
                         // only override it when actually specified.
                         case SvgNestedSvgElement nestedTarget:
-                            RenderViewport(g, document, 0, 0, use.Width ?? nestedTarget.Width, use.Height ?? nestedTarget.Height, nestedTarget.ViewBox, nestedTarget.PreserveAspectRatio, nestedTarget.Children, opacity, use, perspectiveOwner: use);
+                            RenderViewport(g, document, 0, 0, use.Width ?? nestedTarget.Width, use.Height ?? nestedTarget.Height, nestedTarget.ViewBox, nestedTarget.PreserveAspectRatio, nestedTarget.Children, opacity, use, perspectiveOwner: use, overflowVisible: nestedTarget.OverflowVisible);
                             break;
 
                         default:
@@ -3801,8 +3798,21 @@ namespace PeachBrackets.Svg
             if (pushedOffset)
                 t.Graphics.PushTransform(new Matrix3x2(1, 0, 0, 1, (float)-x, (float)-y));
 
-            foreach (var child in mask.Children)
-                RenderElement(t.Graphics, document, child, 1.0, (width, height));
+            // maskContentUnits="objectBoundingBox": what is drawn is in fractions of the masked element's box.
+            var unit = mask.MaskContentUnitsUserSpaceOnUse ? null : ElementBounds(g, owner);
+            if (unit is { Width: <= 0 } or { Height: <= 0 })
+                unit = new Rect(0, 0, 1, 1);
+            if (unit is { } box)
+                t.Graphics.PushTransform(new Matrix3x2((float)box.Width, 0, 0, (float)box.Height, (float)box.X, (float)box.Y));
+
+            OnTile(t.Graphics, unit is { } u ? new Rect((x - u.X) / u.Width, (y - u.Y) / u.Height, width / u.Width, height / u.Height) : new Rect(x, y, width, height), () =>
+            {
+                foreach (var child in mask.Children)
+                    RenderElement(t.Graphics, document, child, 1.0, unit is null ? (width, height) : (1, 1));
+            });
+
+            if (unit is not null)
+                t.Graphics.PopTransform();
 
             if (pushedOffset)
                 t.Graphics.PopTransform();
@@ -3811,7 +3821,7 @@ namespace PeachBrackets.Svg
             return t.Image;
         }
 
-        /// <summary>Resolves a mask's region, same objectBoundingBox/userSpaceOnUse handling as <see cref="ResolveGradientPoint"/>/<see cref="ResolvePatternRect"/>.</summary>
+        /// <summary>Resolves a mask's region, same objectBoundingBox/userSpaceOnUse handling as <see cref="ResolvePatternRect"/>.</summary>
         private static (double X, double Y, double Width, double Height) ResolveMaskRect(Canvas g, SvgElement owner, SvgMask mask)
         {
             if (mask.MaskUnitsUserSpaceOnUse)
@@ -3846,16 +3856,9 @@ namespace PeachBrackets.Svg
             {
                 // A gradient or pattern that came through context-fill is measured against the context element, not this one.
                 var fillBounds = ContextBounds(g, fill);
-                if (fill.Kind == SvgPaintKind.PatternRef)
-                {
-                    PaintPatternFill(g, document, element, fillPath ?? path, opacity * element.FillOpacity, fillBounds, fill);
-                }
-                else
-                {
-                    var brush = ResolvePaintBrush(g, document, element, fill, opacity * element.FillOpacity, fillBounds);
-                    if (brush is not null)
-                        DrawUserPath(g, brush, fillPath ?? path);
-                }
+                var brush = ResolvePaintBrush(g, document, element, fill, opacity * element.FillOpacity, fillBounds);
+                if (brush is not null)
+                    DrawUserPath(g, brush, fillPath ?? path);
             }
 
             if (stroke.Kind != SvgPaintKind.None && element.StrokeWidth > 0)
@@ -4063,7 +4066,7 @@ namespace PeachBrackets.Svg
             s_definitionNesting++;
             try
             {
-                RenderViewport(g, document, 0, 0, marker.MarkerWidth, marker.MarkerHeight, marker.ViewBox, marker.PreserveAspectRatio, marker.Children, opacity);
+                RenderViewport(g, document, 0, 0, marker.MarkerWidth, marker.MarkerHeight, marker.ViewBox, marker.PreserveAspectRatio, marker.Children, opacity, overflowVisible: marker.OverflowVisible);
             }
             finally
             {
@@ -4082,46 +4085,49 @@ namespace PeachBrackets.Svg
         private static Rect? OwnerBounds(SvgElement owner, Rect? boundsOverride)
             => boundsOverride ?? SvgGeometryBounds.GetBoundingBox(owner);
 
-        private static Brush? ResolvePaintBrush(Canvas g, SvgDocument document, SvgElement owner, SvgPaint paint, double opacity, Rect? boundsOverride = null)
+        // The brush of a paint; reach is how far over the edge of its shape the paint goes, for a stroke.
+        private static Brush? ResolvePaintBrush(Canvas g, SvgDocument document, SvgElement owner, SvgPaint paint, double opacity, Rect? boundsOverride = null, double reach = 0)
         {
-            return paint.Kind switch
+            var brush = paint switch
             {
-                SvgPaintKind.Solid => g.GetSolidBrush(ApplyOpacity(paint.PaintColor, opacity)),
-                SvgPaintKind.GradientRef when paint.ReferenceId is { } id && document.Gradients.TryGetValue(id, out var gradient)
-                    => ResolveGradientBrush(g, owner, gradient, opacity, boundsOverride),
+                { Kind: SvgPaintKind.GradientRef, ReferenceId: { } id } when document.Gradients.TryGetValue(id, out var gradient)
+                    => SvgGradientGeometry.CreateBrush(g, gradient, OwnerBounds(owner, boundsOverride), reach, opacity),
+                { Kind: SvgPaintKind.PatternRef, ReferenceId: { } id } when document.Patterns.TryGetValue(id, out var pattern)
+                    => CreatePatternBrush(g, document, pattern, OwnerBounds(owner, boundsOverride), opacity),
                 _ => null,
             };
+            if (brush is not null) return brush;
+
+            var color = paint.Kind == SvgPaintKind.Solid ? paint : paint.Instead;
+            return color.Kind == SvgPaintKind.Solid ? g.GetSolidBrush(ApplyOpacity(color.PaintColor, opacity)) : null;
         }
 
         /// <summary>
-        /// Fills <paramref name="path"/> with a tiled <c>&lt;pattern&gt;</c>: renders the pattern's own
-        /// content once into a small Form XObject "tile" (via <see cref="Canvas.CreateTile"/>), then
-        /// clips to the shape's own fill geometry and draws that SAME tile repeatedly across its
-        /// bounding box. Each repeated draw is a reference to the one already-vector tile content, so
-        /// this stays fully vector - never rasterizes, matching this renderer's core design principle
-        /// - unlike a "render once to a bitmap, then repeat the bitmap" approach would.
+        /// A brush that repeats the drawing of a <c>&lt;pattern&gt;</c>, for the shape with the box <paramref name="bounds"/>, or null when it paints nothing. The
+        /// drawing is made once as a tile of vector content (<see cref="Canvas.CreateTile"/>) and never as a picture, and every repetition is that one tile.
         /// </summary>
-        private static void PaintPatternFill(Canvas g, SvgDocument document, SvgElement element, GraphicsPath path, double opacity, Rect? boundsOverride = null,
-            SvgPaint? paint = null)
+        private static TileBrush? CreatePatternBrush(Canvas g, SvgDocument document, SvgPattern pattern, Rect? bounds, double opacity)
         {
-            if ((paint ?? element.Fill).ReferenceId is not { } id || !document.Patterns.TryGetValue(id, out var pattern))
-                return;
-
-            var (x, y, width, height) = ResolvePatternRect(element, pattern, boundsOverride);
-            if (width <= 0 || height <= 0)
-                return;
+            var (x, y, width, height) = ResolvePatternRect(pattern, bounds);
+            if (!(width > 0) || !(height > 0))
+                return null;
 
             if (s_definitionNesting >= MaxDefinitionNesting)
-                return;
+                return null;
 
             var tile = g.CreateTile(width, height);
             if (tile is not { } t)
-                return;
+                return null;
 
+            // patternContentUnits="objectBoundingBox": what is drawn is in fractions of the box too, unless a viewBox says what its units are.
+            var content = !pattern.PatternContentUnitsUserSpaceOnUse && pattern.ViewBox is null && bounds is { } box ? box : default(Rect?);
             s_definitionNesting++;
             try
             {
-                RenderViewport(t.Graphics, document, 0, 0, width, height, pattern.ViewBox, pattern.PreserveAspectRatio, pattern.Children, opacity);
+                if (content is { } unit) t.Graphics.PushTransform(Matrix3x2.CreateScale((float)unit.Width, (float)unit.Height));
+                OnTile(t.Graphics, new Rect(0, 0, width, height), () => RenderViewport(t.Graphics, document, 0, 0, content is null ? width : width / content.Value.Width, content is null ? height : height / content.Value.Height,
+                    pattern.ViewBox, pattern.PreserveAspectRatio, pattern.Children, opacity));
+                if (content is not null) t.Graphics.PopTransform();
             }
             finally
             {
@@ -4136,235 +4142,19 @@ namespace PeachBrackets.Svg
             if (pattern.PatternTransform is { } patternTransform)
                 brushToUser = brushToUser.Then(patternTransform);
 
-            using var brush = new TileBrush(t.Image, width, height, brushToUser);
-            DrawUserPath(g, brush, path);
+            return new TileBrush(t.Image, width, height, brushToUser);
         }
 
-        /// <summary>Resolves a pattern's tile rect, same objectBoundingBox/userSpaceOnUse handling as <see cref="ResolveGradientPoint"/>.</summary>
-        private static (double X, double Y, double Width, double Height) ResolvePatternRect(SvgElement owner, SvgPattern pattern, Rect? boundsOverride = null)
+        /// <summary>A pattern's tile in user space: as written for <c>userSpaceOnUse</c>, as fractions of the shape's box for <c>objectBoundingBox</c>.</summary>
+        private static (double X, double Y, double Width, double Height) ResolvePatternRect(SvgPattern pattern, Rect? bounds)
         {
             if (pattern.PatternUnitsUserSpaceOnUse)
                 return (pattern.X, pattern.Y, pattern.Width, pattern.Height);
 
-            if (OwnerBounds(owner, boundsOverride) is not { } bbox)
+            if (bounds is not { } bbox)
                 return (pattern.X, pattern.Y, pattern.Width, pattern.Height);
 
             return (bbox.X + pattern.X * bbox.Width, bbox.Y + pattern.Y * bbox.Height, pattern.Width * bbox.Width, pattern.Height * bbox.Height);
-        }
-
-        private static Brush? ResolveGradientBrush(Canvas g, SvgElement owner, SvgGradient gradient, double opacity, Rect? boundsOverride = null)
-        {
-            if (gradient.Stops.Count == 0)
-                return null;
-
-            var stops = gradient.Stops
-                .Select(s => (PaintColor: ApplyOpacity(s.PaintColor, opacity), Position: s.Offset))
-                .ToArray();
-
-            var isRepeating = gradient.SpreadMethod != SvgSpreadMethod.Pad;
-            var reflect = gradient.SpreadMethod == SvgSpreadMethod.Reflect;
-
-            switch (gradient)
-            {
-                case SvgLinearGradient linear:
-                {
-                    var (x1, y1) = ResolveGradientPoint(owner, gradient, linear.X1, linear.Y1, boundsOverride);
-                    var (x2, y2) = ResolveGradientPoint(owner, gradient, linear.X2, linear.Y2, boundsOverride);
-                    var p1 = new PaintPoint(x1, y1);
-                    var p2 = new PaintPoint(x2, y2);
-
-                    // Unlike CSS's repeating-linear-gradient (whose axis is already sized to span the
-                    // whole background box before the stop list is ever built), SVG's x1/y1/x2/y2
-                    // define just ONE cycle - spreadMethod="repeat"/"reflect" must tile that cycle
-                    // outward to actually cover the shape, or (as originally implemented) nothing
-                    // paints outside that one short segment at all: IsRepeating only ever toggled the
-                    // PDF shading's /Extend to false, with no tiling behind it, so most of a typical
-                    // fill silently stayed unpainted.
-                    if (isRepeating)
-                        (p1, p2, stops) = ExpandLinearSpread(owner, p1, p2, stops, reflect, boundsOverride);
-
-                    p1 = ApplyMatrix(p1, gradient.GradientTransform);
-                    p2 = ApplyMatrix(p2, gradient.GradientTransform);
-                    return g.GetLinearGradientBrush(p1, p2, stops, isRepeating);
-                }
-
-                case SvgRadialGradient radial:
-                {
-                    var (cx, cy) = ResolveGradientPoint(owner, gradient, radial.Cx, radial.Cy, boundsOverride);
-                    var (fx, fy) = ResolveGradientPoint(owner, gradient, radial.Fx ?? radial.Cx, radial.Fy ?? radial.Cy, boundsOverride);
-                    var r = ResolveGradientRadius(owner, gradient, radial.R, boundsOverride);
-
-                    // Radial counterpart: tiles concentric rings outward from the center to cover the
-                    // shape's bounding box, rather than extending along a linear axis.
-                    if (isRepeating)
-                        (r, stops) = ExpandRadialSpread(owner, new PaintPoint(cx, cy), r, stops, reflect, boundsOverride);
-
-                    // A rotation/skew turns the circle into a rotated ellipse, which two axis-aligned radii cannot
-                    // state - the matrix travels with the brush instead. Translate/scale-only stays pre-applied.
-                    if (gradient.GradientTransform is { } gt && (gt.M12 != 0 || gt.M21 != 0))
-                        return g.GetRadialGradientBrush(new PaintPoint(cx, cy), r, r, stops, isRepeating, new PaintPoint(fx, fy),
-                            GradientTransformInUserSpace(owner, gradient, gt, boundsOverride));
-
-                    var center = ApplyMatrix(new PaintPoint(cx, cy), gradient.GradientTransform);
-                    var focal = ApplyMatrix(new PaintPoint(fx, fy), gradient.GradientTransform);
-                    var (radiusX, radiusY) = ApplyMatrixToRadius(r, gradient.GradientTransform);
-                    return g.GetRadialGradientBrush(center, radiusX, radiusY, stops, isRepeating, focal);
-                }
-
-                default:
-                    return null;
-            }
-        }
-
-        /// <summary>Safety cap on how many spreadMethod cycles get tiled - see <see cref="ExpandLinearSpread"/>/<see cref="ExpandRadialSpread"/>.</summary>
-        private const int MaxSpreadCycles = 500;
-
-        /// <summary>
-        /// Extends a linear gradient's axis (<paramref name="p1"/>..<paramref name="p2"/>, one cycle)
-        /// to cover <paramref name="owner"/>'s bounding box, and replicates <paramref name="stops"/>
-        /// across the extended range - one copy per cycle, each positioned at its own integer offset
-        /// along the original gradient direction. For <paramref name="reflect"/>, odd-numbered cycles
-        /// use mirrored stop positions (1-position) so adjacent cycle boundaries share a color (no
-        /// hard seam); for plain "repeat", every cycle uses the same direction (a seam appears at each
-        /// boundary wherever the first/last stop colors differ, which is spec-correct for "repeat").
-        /// Falls back to the original (unexpanded) axis/stops if the shape has no computable bounding
-        /// box or the axis is degenerate (zero length) - the caller's <c>/Extend=false</c> then simply
-        /// paints one cycle and leaves the rest of the shape unpainted, same as before this existed.
-        /// </summary>
-        private static (PaintPoint P1, PaintPoint P2, (PaintColor PaintColor, double Position)[] Stops) ExpandLinearSpread(
-            SvgElement owner, PaintPoint p1, PaintPoint p2, (PaintColor PaintColor, double Position)[] stops, bool reflect, Rect? boundsOverride = null)
-        {
-            if (stops.Length < 2 || OwnerBounds(owner, boundsOverride) is not { } bbox)
-                return (p1, p2, stops);
-
-            var dx = p2.X - p1.X;
-            var dy = p2.Y - p1.Y;
-            var len2 = dx * dx + dy * dy;
-            if (len2 < 1e-9)
-                return (p1, p2, stops);
-
-            var corners = new[]
-            {
-                new PaintPoint(bbox.X, bbox.Y),
-                new PaintPoint(bbox.X + bbox.Width, bbox.Y),
-                new PaintPoint(bbox.X, bbox.Y + bbox.Height),
-                new PaintPoint(bbox.X + bbox.Width, bbox.Y + bbox.Height),
-            };
-
-            var tMin = double.MaxValue;
-            var tMax = double.MinValue;
-            foreach (var corner in corners)
-            {
-                var t = ((corner.X - p1.X) * dx + (corner.Y - p1.Y) * dy) / len2;
-                tMin = Math.Min(tMin, t);
-                tMax = Math.Max(tMax, t);
-            }
-
-            var kMin = (int)Math.Floor(tMin);
-            var kMax = (int)Math.Ceiling(tMax);
-            if (kMin >= 0 && kMax <= 1)
-                return (p1, p2, stops);
-
-            if (kMax - kMin > MaxSpreadCycles)
-                kMax = kMin + MaxSpreadCycles;
-
-            var cycles = kMax - kMin;
-            var newP1 = new PaintPoint(p1.X + kMin * dx, p1.Y + kMin * dy);
-            var newP2 = new PaintPoint(p1.X + kMax * dx, p1.Y + kMax * dy);
-
-            var expanded = new List<(PaintColor PaintColor, double Position)>(stops.Length * cycles);
-            for (var k = kMin; k < kMax; k++)
-            {
-                var reflectedCycle = reflect && PositiveMod(k, 2) != 0;
-                foreach (var stop in stops)
-                {
-                    var localPos = reflectedCycle ? 1 - stop.Position : stop.Position;
-                    var newPos = (k - kMin + localPos) / cycles;
-                    expanded.Add((stop.PaintColor, Math.Clamp(newPos, 0.0, 1.0)));
-                }
-            }
-
-            expanded.Sort((a, b) => a.Position.CompareTo(b.Position));
-            return (newP1, newP2, expanded.ToArray());
-        }
-
-        /// <summary>Radial counterpart of <see cref="ExpandLinearSpread"/> - tiles concentric rings outward from <paramref name="center"/> to cover <paramref name="owner"/>'s bounding box.</summary>
-        private static (double R, (PaintColor PaintColor, double Position)[] Stops) ExpandRadialSpread(
-            SvgElement owner, PaintPoint center, double r, (PaintColor PaintColor, double Position)[] stops, bool reflect, Rect? boundsOverride = null)
-        {
-            if (stops.Length < 2 || r < 1e-9 || OwnerBounds(owner, boundsOverride) is not { } bbox)
-                return (r, stops);
-
-            var corners = new[]
-            {
-                new PaintPoint(bbox.X, bbox.Y),
-                new PaintPoint(bbox.X + bbox.Width, bbox.Y),
-                new PaintPoint(bbox.X, bbox.Y + bbox.Height),
-                new PaintPoint(bbox.X + bbox.Width, bbox.Y + bbox.Height),
-            };
-
-            var maxDist = 0.0;
-            foreach (var corner in corners)
-            {
-                var ddx = corner.X - center.X;
-                var ddy = corner.Y - center.Y;
-                maxDist = Math.Max(maxDist, Math.Sqrt(ddx * ddx + ddy * ddy));
-            }
-
-            var cycles = (int)Math.Ceiling(maxDist / r);
-            if (cycles <= 1)
-                return (r, stops);
-
-            cycles = Math.Min(cycles, MaxSpreadCycles);
-
-            var newR = r * cycles;
-            var expanded = new List<(PaintColor PaintColor, double Position)>(stops.Length * cycles);
-            for (var k = 0; k < cycles; k++)
-            {
-                var reflectedCycle = reflect && k % 2 != 0;
-                foreach (var stop in stops)
-                {
-                    var localPos = reflectedCycle ? 1 - stop.Position : stop.Position;
-                    var newPos = (k + localPos) / cycles;
-                    expanded.Add((stop.PaintColor, Math.Clamp(newPos, 0.0, 1.0)));
-                }
-            }
-
-            expanded.Sort((a, b) => a.Position.CompareTo(b.Position));
-            return (newR, expanded.ToArray());
-        }
-
-        private static int PositiveMod(int a, int m) => ((a % m) + m) % m;
-
-        /// <summary>
-        /// Resolves one gradient coordinate pair. In <c>userSpaceOnUse</c> mode the raw values are
-        /// already absolute user-space coordinates; in <c>objectBoundingBox</c> mode (the spec
-        /// default) they're 0-1 fractions of <paramref name="owner"/>'s own bounding box, resolved
-        /// here since the same gradient definition can be shared by several differently-sized/
-        /// positioned shapes via <c>fill:url(#id)</c>. Falls back to treating the fraction as a raw
-        /// coordinate if <paramref name="owner"/> has no computable bounding box (e.g. zero-size).
-        /// </summary>
-        private static (double X, double Y) ResolveGradientPoint(SvgElement owner, SvgGradient gradient, double rawX, double rawY, Rect? boundsOverride = null)
-        {
-            if (gradient.GradientUnitsUserSpaceOnUse)
-                return (rawX, rawY);
-
-            if (OwnerBounds(owner, boundsOverride) is not { } bbox)
-                return (rawX, rawY);
-
-            return (bbox.X + rawX * bbox.Width, bbox.Y + rawY * bbox.Height);
-        }
-
-        /// <summary>Same as <see cref="ResolveGradientPoint"/> but for a single scalar radius, scaled by the bounding box's spec-defined diagonal formula.</summary>
-        private static double ResolveGradientRadius(SvgElement owner, SvgGradient gradient, double rawR, Rect? boundsOverride = null)
-        {
-            if (gradient.GradientUnitsUserSpaceOnUse)
-                return rawR;
-
-            if (OwnerBounds(owner, boundsOverride) is not { } bbox)
-                return rawR;
-
-            return rawR * Math.Sqrt((bbox.Width * bbox.Width + bbox.Height * bbox.Height) / 2.0);
         }
 
         private static Pen? ResolveStrokePen(Canvas g, SvgDocument document, SvgElement element, double opacity, Rect? boundsOverride = null,
@@ -4377,11 +4167,11 @@ namespace PeachBrackets.Svg
             {
                 pen = g.GetPen(ApplyOpacity(stroke.PaintColor, opacity));
             }
-            else if (stroke.Kind == SvgPaintKind.GradientRef &&
-                     stroke.ReferenceId is { } id &&
-                     document.Gradients.TryGetValue(id, out var gradient))
+            else if (stroke.Kind is SvgPaintKind.GradientRef or SvgPaintKind.PatternRef)
             {
-                var brush = ResolveGradientBrush(g, element, gradient, opacity, boundsOverride);
+                // Half the width lies outside the shape, and the point of a mitered corner up to the miter limit times that.
+                var reach = element.StrokeWidth / 2 * Math.Max(1, element.StrokeMiterLimit);
+                var brush = ResolvePaintBrush(g, document, element, stroke, opacity, boundsOverride, reach);
                 if (brush is null)
                     return null;
 
@@ -4477,33 +4267,6 @@ namespace PeachBrackets.Svg
             return new PaintPoint(p.X * m.M11 + p.Y * m.M21 + m.M31, p.X * m.M12 + p.Y * m.M22 + m.M32);
         }
 
-        /// <summary>
-        /// The user-space matrix equivalent of a <c>gradientTransform</c>. In <c>objectBoundingBox</c> units the
-        /// transform acts inside the 0-1 box space (SVG 1.1 §13.2.2), so it is conjugated by the box matrix.
-        /// </summary>
-        private static Matrix3x2 GradientTransformInUserSpace(SvgElement owner, SvgGradient gradient, Matrix3x2 gt, Rect? boundsOverride)
-        {
-            if (gradient.GradientUnitsUserSpaceOnUse || OwnerBounds(owner, boundsOverride) is not { } bbox
-                || bbox.Width <= 0 || bbox.Height <= 0)
-                return gt;
-
-            var box = new Matrix3x2((float)bbox.Width, 0, 0, (float)bbox.Height, (float)bbox.X, (float)bbox.Y);
-            return Matrix3x2.Invert(box, out var inverse) ? inverse * gt * box : gt;
-        }
-
-        /// <summary>
-        /// Transforms a radial gradient's radius as a pair of axis vectors (ignoring translation) -
-        /// valid for the translate/scale-only <c>gradientTransform</c> subset. A rotated or skewed
-        /// matrix travels with the brush instead (see <see cref="ResolveGradientBrush"/>).
-        /// </summary>
-        private static (double RadiusX, double RadiusY) ApplyMatrixToRadius(double r, Matrix3x2? matrix)
-        {
-            if (matrix is not { } m)
-                return (r, r);
-
-            return (Math.Abs(r * m.M11), Math.Abs(r * m.M22));
-        }
-
         private static GraphicsPath BuildPath(Canvas g, SvgPathElement path)
         {
             var graphicsPath = g.GetGraphicsPath();
@@ -4568,118 +4331,6 @@ namespace PeachBrackets.Svg
             graphicsPath.FillMode = line.FillRule;
             AppendLineGeometry(graphicsPath, line);
             return graphicsPath;
-        }
-
-        /// <summary>
-        /// Builds a clip path from a resolved <see cref="SvgClipPath"/>'s shapes, mapped through
-        /// <paramref name="unitsMatrix"/>. Internal (not private) so <c>CssClipPathResolver</c> can
-        /// reuse it for an HTML element's <c>clip-path: url(#id)</c> - every coordinate is baked
-        /// directly into the returned path via <see cref="AppendClipShapeGeometry"/>/<see cref="AppendClipLeaf"/>
-        /// rather than relying on any ambient <see cref="Canvas"/> transform still being pushed, so
-        /// the caller can supply a synthetic matrix (translating/scaling into its own box-geometry
-        /// space, already divided by <see cref="Canvas.PixelsPerPoint"/>) instead of the SVG-internal
-        /// <c>objectBoundingBox</c>/<c>userSpaceOnUse</c> mapping <see cref="RenderElement"/> builds.
-        /// </summary>
-        internal static GraphicsPath? BuildClipPath(Canvas g, SvgClipPath clipPath, Matrix3x2? unitsMatrix)
-        {
-            var path = g.GetGraphicsPath();
-            path.FillMode = clipPath.ClipRule;
-            var any = false;
-
-            // unitsMatrix is the objectBoundingBox mapping (0..1 -> referencing element's bbox), or null
-            // for userSpaceOnUse. It enters as the ambient matrix so it composes as the OUTER transform of
-            // every clip shape (after each shape's own transform), reusing the existing transform baking.
-            foreach (var shape in clipPath.Shapes)
-                any |= AppendClipShapeGeometry(g, path, shape, unitsMatrix);
-
-            if (any)
-                return path;
-
-            path.Dispose();
-            return null;
-        }
-
-        /// <summary>
-        /// Appends one clip shape's geometry into the combined clip <paramref name="path"/>, baking in
-        /// any <c>transform</c> along the way. A clip region is a single union path (not the
-        /// graphics-state clip stack, which intersects), so a shape's own <c>transform</c> - and the
-        /// <c>translate</c>/<c>transform</c> a wrapping <c>&lt;use&gt;</c>/<c>&lt;g&gt;</c> contribute -
-        /// cannot be pushed onto the CTM the way the normal render path does; it must be composed
-        /// (<see cref="MultiplyMatrix"/>, innermost first) and applied directly to the shape's points.
-        /// When a transform is in effect the shape is built into its own sub-path, transformed, then
-        /// merged; the common no-transform case appends straight into <paramref name="path"/> unchanged.
-        /// </summary>
-        private static bool AppendClipShapeGeometry(Canvas g, GraphicsPath path, SvgElement shape, Matrix3x2? ambient)
-        {
-            var m = shape.Transform is { } t ? MultiplyMatrix(t, ambient ?? Matrix3x2.Identity) : ambient;
-
-            switch (shape)
-            {
-                case SvgPathElement { Segments.Count: > 0 } p:
-                    return AppendClipLeaf(g, path, m, sub => AppendPathSegments(sub, p.Segments));
-
-                case SvgCircleElement { R: > 0 } c:
-                    return AppendClipLeaf(g, path, m, sub => AppendCircleGeometry(sub, c));
-
-                case SvgPolygonElement { Points.Length: > 0 } poly:
-                    return AppendClipLeaf(g, path, m, sub => AppendPolygonGeometry(sub, poly));
-
-                case SvgPolylineElement { Points.Length: > 0 } polyline:
-                    return AppendClipLeaf(g, path, m, sub => AppendPolylineGeometry(sub, polyline));
-
-                case SvgRectElement { Width: > 0, Height: > 0 } rect:
-                    return AppendClipLeaf(g, path, m, sub => AppendRectGeometry(sub, rect));
-
-                case SvgEllipseElement { Rx: > 0, Ry: > 0 } ellipse:
-                    return AppendClipLeaf(g, path, m, sub => AppendEllipseGeometry(sub, ellipse));
-
-                case SvgLineElement line:
-                    return AppendClipLeaf(g, path, m, sub => AppendLineGeometry(sub, line));
-
-                case SvgUseElement { Target: { } target } use:
-                {
-                    // <use> contributes its own transform (already folded into m above) plus its
-                    // x/y translation; the target's own transform is folded when it's processed below.
-                    var um = use.X != 0 || use.Y != 0
-                        ? MultiplyMatrix(new Matrix3x2(1, 0, 0, 1, (float)use.X, (float)use.Y), m ?? Matrix3x2.Identity)
-                        : m;
-                    return AppendClipShapeGeometry(g, path, target, um);
-                }
-
-                case SvgGroupElement group:
-                {
-                    var any = false;
-                    foreach (var child in group.Children)
-                        any |= AppendClipShapeGeometry(g, path, child, m);
-                    return any;
-                }
-
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>
-        /// Emits one leaf clip shape's geometry. With no active transform (<paramref name="matrix"/> is
-        /// null) the geometry goes straight into the combined <paramref name="path"/> - producing the
-        /// same output as the untransformed path, with no extra sub-path allocation. Otherwise the shape
-        /// is built into a fresh sub-path, transformed by <paramref name="matrix"/>, and merged as a
-        /// disjoint subpath.
-        /// </summary>
-        private static bool AppendClipLeaf(Canvas g, GraphicsPath path, Matrix3x2? matrix, Action<GraphicsPath> build)
-        {
-            if (matrix is not { } m)
-            {
-                build(path);
-                return true;
-            }
-
-            var sub = g.GetGraphicsPath();
-            build(sub);
-            sub.Transform(m);
-            path.AddPath(sub);
-            sub.Dispose();
-            return true;
         }
 
         /// <summary>

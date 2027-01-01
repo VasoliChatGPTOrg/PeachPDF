@@ -262,8 +262,9 @@ namespace PeachBrackets.Engine.Tests.Svg
         [Fact]
         public void AGradientOnTheShapeOfAMarker_IsMappedThroughThePlacementTransform()
         {
-            // The path (its own fill, no context element yet) is a zero-height horizontal segment from
-            // x=10 to x=90 - the gradient's default vector runs the same way, red at x=10 to blue at
+            // The path (its own fill, no context element yet) is a segment from x=10 to x=90 that is 10 units
+            // high - a gradient against the box of a path without height is an error and paints nothing
+            // (SVG 2 §8.12) - and the gradient's default vector runs across it, red at x=10 to blue at
             // x=90. The marker is placed at the path's end (90,50), refX/refY centering it there, so its
             // own frame sits 80 units to the right of - and independent of any rotation from - the
             // path's frame. Mapping the gradient's box through the placement's inverse should land the
@@ -277,7 +278,7 @@ namespace PeachBrackets.Engine.Tests.Svg
                       <rect width="20" height="20" fill="context-fill"/>
                     </marker>
                   </defs>
-                  <path d="M10,50 L90,50" fill="url(#g)" marker-end="url(#m)"/>
+                  <path d="M10,40 L90,50" fill="url(#g)" marker-end="url(#m)"/>
                 </svg>
                 """);
 
@@ -531,7 +532,7 @@ namespace PeachBrackets.Engine.Tests.Svg
                       <rect width="20" height="20" fill="context-fill" filter="url(#f)"/>
                     </marker>
                   </defs>
-                  <path d="M10,50 L90,50" fill="url(#g)" marker-end="url(#m)"/>
+                  <path d="M10,40 L90,50" fill="url(#g)" marker-end="url(#m)"/>
                 </svg>
                 """);
 

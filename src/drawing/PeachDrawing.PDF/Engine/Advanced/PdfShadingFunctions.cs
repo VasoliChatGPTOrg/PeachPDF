@@ -67,7 +67,8 @@ internal static class PdfShadingFunctions
         for (int i = 0; i < segments.Count - 1; i++)
         {
             if (i > 0) bounds.Append(' ');
-            bounds.Append(segments[i].Hi.ToString("G6", CultureInfo.InvariantCulture));
+            // A number in a PDF has no exponent (ISO 32000-1 §7.3.3), which a position very near 0 would be written with.
+            bounds.Append(segments[i].Hi.ToString(PdfNumberFormats.SevenDecimals, CultureInfo.InvariantCulture));
         }
         bounds.Append(']');
         return bounds.ToString();

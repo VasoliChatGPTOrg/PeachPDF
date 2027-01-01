@@ -847,11 +847,10 @@ namespace PeachBrackets.Html.Paint
         /// Maps the CSS-namespace <see cref="BlendMode"/> (the enum-keyword source generator's
         /// <c>enumType</c> codegen hardcodes <c>PeachBrackets.Css</c> as its namespace, so <c>mix-blend-mode</c>
         /// can't bind directly to <see cref="PaintBlendMode"/> despite the two enums being identical in shape)
-        /// onto the <see cref="PaintBlendMode"/> the PDF-writing layer actually understands. The one call site
-        /// that needs this conversion, per CLAUDE.md's guidance to map at paint time rather than duplicate
-        /// <c>PaintBlendMode</c> a second time under a different name.
+        /// onto the <see cref="PaintBlendMode"/> the PDF-writing layer actually understands. Mapped at paint
+        /// time, here and for the elements of an SVG, rather than duplicated as a second <c>PaintBlendMode</c>.
         /// </summary>
-        private static PaintBlendMode ToRBlendMode(BlendMode mode) => mode switch
+        internal static PaintBlendMode ToRBlendMode(BlendMode mode) => mode switch
         {
             BlendMode.Normal => PaintBlendMode.Normal,
             BlendMode.Multiply => PaintBlendMode.Multiply,

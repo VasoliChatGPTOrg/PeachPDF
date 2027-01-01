@@ -2,6 +2,7 @@ using PeachDrawing.Text;
 using PeachDrawing.Text.Outlines;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace PeachDrawing.Core.ColorGlyphs
 {
@@ -555,8 +556,6 @@ namespace PeachDrawing.Core.ColorGlyphs
                 }
             }
 
-            samples.Sort((a, b) => a.Radius.CompareTo(b.Radius));
-
             // Anything left of the center is cut off, with the color at the center worked out by interpolation.
             if (samples[0].Radius > 0)
             {
@@ -664,12 +663,11 @@ namespace PeachDrawing.Core.ColorGlyphs
                 bool mirror = extend == ColorExtend.Reflect && ((p % 2 + 2) % 2 == 1);
                 for (int j = 0; j < positions.Length; j++)
                 {
-                    double local = mirror ? 1.0 - positions[j] : positions[j];
-                    samples.Add((p + local, colors[j]));
+                    int idx = mirror ? positions.Length - 1 - j : j;
+                    double local = mirror ? 1.0 - positions[idx] : positions[idx];
+                    samples.Add((p + local, colors[idx]));
                 }
             }
-
-            samples.Sort((a, b) => a.T.CompareTo(b.T));
 
             // Extend the axis so the new [0,1] parameter spans original t in [-periods, periods+1].
             double dx = p1.X - p0.X;
@@ -695,12 +693,8 @@ namespace PeachDrawing.Core.ColorGlyphs
             positions = newPositions;
         }
 
-        private static List<ColorStop> SortedStops(ColorLine line)
-        {
-            var stops = new List<ColorStop>(line.Stops);
-            stops.Sort((a, b) => a.Offset.CompareTo(b.Offset));
-            return stops;
-        }
+        /// <summary>The stops by offset, and those at one offset in the order the font has them, which is what makes an edge between two colors.</summary>
+        private static List<ColorStop> SortedStops(ColorLine line) => line.Stops.OrderBy(static stop => stop.Offset).ToList();
 
         private PaintColor ResolveColor(int paletteIndex, double alpha)
         {

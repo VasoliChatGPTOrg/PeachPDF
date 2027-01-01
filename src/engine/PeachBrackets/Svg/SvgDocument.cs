@@ -44,6 +44,12 @@ namespace PeachBrackets.Svg
         /// <summary>Gradient definitions keyed by <c>id</c> (ids are case-sensitive per XML).</summary>
         public Dictionary<string, SvgGradient> Gradients { get; init; } = [with(StringComparer.Ordinal)];
 
+        /// <summary>Whether an element blends with what is behind it (<c>mix-blend-mode</c>).</summary>
+        public bool Blends { get; set; }
+
+        /// <summary>Whether what reaches over the edge of the viewport is painted (<c>overflow: visible</c>), which it is not by default.</summary>
+        public bool OverflowVisible { get; set; }
+
         /// <summary>ClipPath definitions keyed by <c>id</c> (ids are case-sensitive per XML).</summary>
         public Dictionary<string, SvgClipPath> ClipPaths { get; init; } = [with(StringComparer.Ordinal)];
 

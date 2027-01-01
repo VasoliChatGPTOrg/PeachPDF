@@ -97,6 +97,12 @@ namespace PeachBrackets.Svg
         ISvgSourceNode? Parent => null;
 
         /// <summary>
+        /// The element with <paramref name="id"/> in another SVG graphic of the document this one is part of: what a reference names that nothing in the graphic
+        /// itself has the id of. Null (the default) when there is none, and for a graphic that is a document of its own.
+        /// </summary>
+        ISvgSourceNode? FindOutside(string id) => null;
+
+        /// <summary>
         /// This node as the root of the instance a <paramref name="use"/> element makes of it: the same element, but its <see cref="Parent"/> is the
         /// <c>&lt;use&gt;</c> (SVG 2 section 5.5.3), and so is that of every descendant's chain, which is what an inherited property takes its value
         /// from below the instance. Selector matching still sees the element where it is declared. A source that does not track parents has no use for it.

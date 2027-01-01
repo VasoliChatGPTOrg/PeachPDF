@@ -121,6 +121,9 @@ internal sealed class PdfShading : PdfDictionary
         bool isEllipse = Math.Abs(rx_v - ry_v) > 0.01;
         const string fmt = PdfNumberFormats.ThreeDecimals;
 
+        // A part of a radius, which is as long as the page or longer where a gradient repeats.
+        const string unitFmt = PdfNumberFormats.SevenDecimals;
+
         // Set for a shading whose /Coords are the unit circle (focal point included) and whose real
         // position, size and orientation ride in this matrix; shared with the alpha soft mask below.
         Matrix3x2? unitMatrix = null;
@@ -128,6 +131,20 @@ internal sealed class PdfShading : PdfDictionary
         // The first stop's circle: its radius in the coordinate space the /Coords below are written in.
         double focalR = 0;
         PaintPoint focal_v = renderer.WorldToView(brush.Focus);
+
+        // Both ways of writing an ellipse draw a unit circle, and the focal point with it.
+        if ((brush.Transform is not null && brush.RadiusX > 0 && brush.RadiusY > 0) || (isEllipse && rx_v > 0 && ry_v > 0))
+        {
+            // With a transform the circle is turned the way the brush is, without one the way the page is, where up is the other way.
+            unitFocalX = brush.Transform is null ? (focal_v.X - center_v.X) / rx_v : (brush.Focus.X - brush.Center.X) / brush.RadiusX;
+            unitFocalY = brush.Transform is null ? (focal_v.Y - center_v.Y) / ry_v : (brush.Focus.Y - brush.Center.Y) / brush.RadiusY;
+            var focalLen = Math.Sqrt(unitFocalX * unitFocalX + unitFocalY * unitFocalY);
+            if (focalLen > 0.9999)
+            {
+                unitFocalX *= 0.9999 / focalLen;
+                unitFocalY *= 0.9999 / focalLen;
+            }
+        }
 
         if (brush.Transform is { } gradientTransform && brush.RadiusX > 0 && brush.RadiusY > 0)
         {
@@ -139,18 +156,10 @@ internal sealed class PdfShading : PdfDictionary
 
             PaintPoint o = Map(0, 0), ux = Map(1, 0), uy = Map(0, 1);
             unitMatrix = PdfMatrix.Create(ux.X - o.X, ux.Y - o.Y, uy.X - o.X, uy.Y - o.Y, o.X, o.Y);
-            unitFocalX = (brush.Focus.X - brush.Center.X) / brush.RadiusX;
-            unitFocalY = (brush.Focus.Y - brush.Center.Y) / brush.RadiusY;
-            var focalLen = Math.Sqrt(unitFocalX * unitFocalX + unitFocalY * unitFocalY);
-            if (focalLen > 0.9999)
-            {
-                unitFocalX *= 0.9999 / focalLen;
-                unitFocalY *= 0.9999 / focalLen;
-            }
 
             focalR = brush.FocusRadius > 0 ? Math.Min(brush.FocusRadius / brush.RadiusX, 0.9999) : 0;
             Elements[Keys.Coords] = new PdfLiteral(
-                "[{0:" + fmt + "} {1:" + fmt + "} {2:" + fmt + "} 0 0 1]", unitFocalX, unitFocalY, focalR);
+                "[{0:" + unitFmt + "} {1:" + unitFmt + "} {2:" + unitFmt + "} 0 0 1]", unitFocalX, unitFocalY, focalR);
             EllipsePatternMatrix = unitMatrix;
         }
         else if (!isEllipse)
@@ -167,7 +176,8 @@ internal sealed class PdfShading : PdfDictionary
         else
         {
             // Ellipse: unit circle at origin; pattern matrix applies scale + translate
-            Elements[Keys.Coords] = new PdfLiteral("[0 0 0 0 0 1]");
+            focalR = brush.FocusRadius > 0 && brush.RadiusX > 0 ? brush.FocusRadius / brush.RadiusX : 0;
+            Elements[Keys.Coords] = new PdfLiteral("[{0:" + unitFmt + "} {1:" + unitFmt + "} {2:" + unitFmt + "} 0 0 1]", unitFocalX, unitFocalY, focalR);
             EllipsePatternMatrix = PdfMatrix.Create(rx_v, 0, 0, ry_v, center_v.X, center_v.Y);
         }
 
@@ -217,6 +227,7 @@ internal sealed class PdfShading : PdfDictionary
         }
 
         const string fmt = PdfNumberFormats.ThreeDecimals;
+        const string unitFmt = PdfNumberFormats.SevenDecimals;
         var grayShading = new PdfDictionary();
         grayShading.Elements["/ShadingType"] = new PdfInteger(3);
         grayShading.Elements["/ColorSpace"] = new PdfName("/DeviceGray");
@@ -227,7 +238,7 @@ internal sealed class PdfShading : PdfDictionary
         {
             grayShading.Elements["/Coords"] = new PdfLiteral(string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
-                "[{0:" + fmt + "} {1:" + fmt + "} {2:" + fmt + "} 0 0 1]", unitFocalX, unitFocalY, focalRadius));
+                "[{0:" + unitFmt + "} {1:" + unitFmt + "} {2:" + unitFmt + "} 0 0 1]", unitFocalX, unitFocalY, focalRadius));
         }
         else if (!isEllipse)
         {
@@ -239,7 +250,8 @@ internal sealed class PdfShading : PdfDictionary
         else
         {
             // Unit circle; Form XObject matrix will scale to ellipse
-            grayShading.Elements["/Coords"] = new PdfLiteral("[0 0 0 0 0 1]");
+            grayShading.Elements["/Coords"] = new PdfLiteral(string.Format(
+                System.Globalization.CultureInfo.InvariantCulture, "[{0:" + unitFmt + "} {1:" + unitFmt + "} {2:" + unitFmt + "} 0 0 1]", unitFocalX, unitFocalY, focalRadius));
         }
 
         var formXObj = new PdfDictionary(_document);

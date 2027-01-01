@@ -102,7 +102,7 @@ namespace PeachDrawing.Core
         public Matrix3x2? Transform { get; } = transform;
 
         /// <summary>The radius of the circle around <see cref="Focus"/> the gradient's first stop fills, in the units of
-        /// <see cref="RadiusX"/> (0, the default, is a point). Meaningful for a circular gradient; with a nonzero value
+        /// <see cref="RadiusX"/> (0, the default, is a point), stretched with the outer ellipse. With a nonzero value
         /// the gradient is the two-circle (conical) gradient from this circle to the outer one.</summary>
         public double FocusRadius { get; init; }
 

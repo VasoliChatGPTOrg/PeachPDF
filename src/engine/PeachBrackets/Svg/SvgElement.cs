@@ -83,6 +83,15 @@ namespace PeachBrackets.Svg
 
         public string? ClipPathRef { get; set; }
 
+        /// <summary>How the finished element is put on what was painted before it (<c>mix-blend-mode</c>, not inherited).</summary>
+        public PeachBrackets.Css.BlendMode BlendMode { get; set; } = PeachBrackets.Css.BlendMode.Normal;
+
+        /// <summary>Whether the element is a group of its own for the blending inside it (<c>isolation: isolate</c>).</summary>
+        public bool Isolated { get; set; }
+
+        /// <summary>The rule (<c>clip-rule</c>, inherited) that says what is inside this shape when it is part of a <c>&lt;clipPath&gt;</c>.</summary>
+        public FillMode ClipRule { get; set; } = FillMode.Nonzero;
+
         /// <summary>Not inherited (like <see cref="ClipPathRef"/>). Id of a <c>&lt;mask&gt;</c> def (see <see cref="SvgDocument.Masks"/>), or null for none.</summary>
         public string? MaskRef { get; set; }
 
@@ -556,6 +565,9 @@ namespace PeachBrackets.Svg
     /// </summary>
     internal sealed class SvgNestedSvgElement : SvgElement
     {
+        /// <summary>Whether what reaches over the edge of the viewport is painted (<c>overflow: visible</c>), which it is not by default.</summary>
+        public bool OverflowVisible { get; set; }
+
         public double X { get; set; }
         public double Y { get; set; }
         public double Width { get; set; }
@@ -573,6 +585,9 @@ namespace PeachBrackets.Svg
     /// </summary>
     internal sealed class SvgSymbolElement : SvgElement
     {
+        /// <summary>Whether what reaches over the edge of the viewport is painted (<c>overflow: visible</c>), which it is not by default.</summary>
+        public bool OverflowVisible { get; set; }
+
         public Rect? ViewBox { get; set; }
         public SvgPreserveAspectRatio PreserveAspectRatio { get; set; } = SvgPreserveAspectRatio.Default;
         public List<SvgElement> Children { get; } = [];
@@ -586,6 +601,9 @@ namespace PeachBrackets.Svg
     /// </summary>
     internal sealed class SvgMarkerElement
     {
+        /// <summary>Whether what reaches over the edge of the viewport is painted (<c>overflow: visible</c>), which it is not by default.</summary>
+        public bool OverflowVisible { get; set; }
+
         public double RefX { get; set; }
         public double RefY { get; set; }
 

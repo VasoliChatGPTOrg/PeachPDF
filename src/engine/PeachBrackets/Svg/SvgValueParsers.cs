@@ -240,7 +240,7 @@ namespace PeachBrackets.Svg
         }
 
         /// <summary>Is <paramref name="value"/> a CSS math function (<c>calc</c>/<c>min</c>/<c>max</c>/<c>clamp</c>) call?</summary>
-        private static bool IsCalcExpression(string value) =>
+        internal static bool IsCalcExpression(string value) =>
             value.StartsWith("calc(", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("min(", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("max(", StringComparison.OrdinalIgnoreCase)
@@ -496,7 +496,17 @@ namespace PeachBrackets.Svg
             {
                 if (TryParseUrlFragment(trimmed) is { } referenceId)
                 {
-                    paint = SvgPaint.GradientRef(referenceId);
+                    // A color or none may stand behind the address, for when there is nothing at it.
+                    var behind = trimmed[(trimmed.IndexOf(')') + 1)..].Trim();
+                    var fallback = SvgPaint.None;
+                    if (behind.Length > 0 && (behind.StartsWith("url(", StringComparison.OrdinalIgnoreCase)
+                        || !TryParsePaint(behind, renderContext, contextColor, out fallback) || fallback.Kind is not (SvgPaintKind.None or SvgPaintKind.Solid)))
+                    {
+                        paint = SvgPaint.None;
+                        return false;
+                    }
+
+                    paint = SvgPaint.GradientRef(referenceId, fallback.Kind == SvgPaintKind.Solid ? fallback.PaintColor : null);
                     return true;
                 }
 
@@ -506,7 +516,7 @@ namespace PeachBrackets.Svg
 
             if (trimmed.Equals("currentColor", StringComparison.OrdinalIgnoreCase))
             {
-                paint = SvgPaint.Solid(contextColor);
+                paint = SvgPaint.CurrentColor(contextColor);
                 return true;
             }
 

@@ -60,6 +60,18 @@ public class BrushTests
     }
 
     [Fact]
+    public void The_focus_of_an_ellipse_is_where_it_is_stated()
+    {
+        // The circle the gradient is drawn as is squeezed about its centre, and the focus was squeezed with it, to 17 here.
+        using var scene = Scene.Create(80, 40);
+        using var brush = scene.Canvas.GetRadialGradientBrush(new PaintPoint(40, 20), 40, 16, [(Red, 0), (Blue, 1)], focalCenter: new PaintPoint(40, 12));
+        scene.Canvas.DrawRectangle(brush, 0, 0, 80, 40);
+
+        Assert.True(scene.Px(40, 12).R > 230);
+        Assert.True(scene.Px(40, 12).R > scene.Px(40, 17).R + 20);
+    }
+
+    [Fact]
     public void A_conic_gradient_changes_with_the_angle_around_its_centre()
     {
         using var scene = Scene.Create(40, 40);

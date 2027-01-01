@@ -77,13 +77,17 @@ namespace PeachBrackets.Engine.Tests.Svg
             Assert.Equal(1, Paths(Render("<g visibility=\"visible\"><rect width=\"10\" height=\"10\" visibility=\"bogus\"/></g>")));
         }
 
-        [Fact]
-        public void AHiddenShape_StillSizesAClipPath()
+        [Theory]
+        [InlineData("<rect width=\"10\" height=\"10\" visibility=\"hidden\"/>", 0)]
+        [InlineData("<rect width=\"10\" height=\"10\" visibility=\"hidden\"/><rect width=\"5\" height=\"5\"/>", 1)]
+        public void AHiddenShape_IsNoPartOfAClipPath(string shapes, int painted)
         {
-            var g = Render("<defs><clipPath id=\"c\"><rect width=\"10\" height=\"10\" visibility=\"hidden\"/></clipPath></defs><rect width=\"50\" height=\"50\" clip-path=\"url(#c)\"/>");
-            var clip = Assert.Single(g.ClipPaths);
-            Assert.NotEmpty(clip.Points);
-            Assert.Equal(1, Paths(g));
+            // CSS Masking 1 §6.1: "If a child element is made invisible by display or visibility it does not contribute to the clipping path", and
+            // "An empty clipping path will completely clip away the element". An earlier form of this test had the hidden shape clip.
+            var g = Render($"<defs><clipPath id=\"c\">{shapes}</clipPath></defs><rect width=\"50\" height=\"50\" clip-path=\"url(#c)\"/>");
+            Assert.Equal(painted, Paths(g));
+            Assert.Equal(painted, g.ClipPaths.Count);
+            Assert.All(g.ClipPaths, clip => Assert.Equal(5, clip.Points.Max(p => p.X)));
         }
 
         [Fact]

@@ -67,10 +67,18 @@ namespace PeachBrackets.Svg
         /// Runs <paramref name="paint"/> with no root viewport recorded: inside a plane's source bitmap the space is the plane's own, which differs from the
         /// one the viewport was recorded in by the very map being applied, so a nested warp there limits itself to the bitmap's bounds instead.
         /// </summary>
-        private static void InSourceBitmap(Action paint)
+        private static void InSourceBitmap(Action paint) => WithVisible(null, paint);
+
+        /// <summary>
+        /// Runs <paramref name="paint"/> for what goes on a tile of its own, which shows <paramref name="region"/> of the user space it is painted in: a tile has
+        /// its own transforms, which say nothing about the viewport outside it.
+        /// </summary>
+        private static void OnTile(Canvas tile, Rect region, Action paint) => WithVisible((region, tile.CurrentTransform), paint);
+
+        private static void WithVisible((Rect Viewport, Matrix3x2 Entry)? visible, Action paint)
         {
             var saved = s_viewportClip;
-            s_viewportClip = null;
+            s_viewportClip = visible;
             try
             {
                 paint();

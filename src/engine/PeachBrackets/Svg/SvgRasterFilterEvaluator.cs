@@ -35,9 +35,9 @@ namespace PeachBrackets.Svg
         /// <summary>The inputs that are painted through a nested raster scope rather than computed.</summary>
         private enum PaintedInput { Paint, Image, Backdrop }
 
-        public static void Render(Canvas g, SvgFilter filter, SvgElement element, Rect? viewportBounds, Action<Canvas> paintSourceGraphic, SvgFilterInputs? inputs = null)
+        public static void Render(Canvas g, SvgFilter filter, SvgElement element, Rect? bounds, Action<Canvas> paintSourceGraphic, SvgFilterInputs? inputs = null)
         {
-            var bbox = SvgFilterEvaluator.ElementBounds(element, viewportBounds);
+            var bbox = SvgFilterEvaluator.ElementBounds(element, bounds);
             var (x, y, width, height) = SvgFilterEvaluator.ResolveFilterRect(filter, bbox);
             if (!(width > 0) || !(height > 0))
                 return;

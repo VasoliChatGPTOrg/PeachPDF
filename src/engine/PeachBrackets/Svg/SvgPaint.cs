@@ -55,13 +55,30 @@ namespace PeachBrackets.Svg
         /// </summary>
         public SvgElement? ContextElement { get; private init; }
 
+        /// <summary>The color written behind a <c>url(#id)</c>, painted when the gradient or pattern is not there or cannot be used; null for none, which is also what <c>none</c> means there.</summary>
+        public PaintColor? Fallback { get; private init; }
+
+        /// <summary>What is painted instead of a gradient or pattern that is not there or cannot be used (SVG 2 §13.2).</summary>
+        public SvgPaint Instead => Fallback is { } color ? Solid(color) : None;
+
+        /// <summary>
+        /// Whether the color is that of <c>currentColor</c>: an element that inherits the paint inherits the keyword, and so paints with its own <c>color</c> (CSS Color 4 §9).
+        /// </summary>
+        public bool IsCurrentColor { get; private init; }
+
+        /// <summary>This paint for an element whose <c>color</c> is <paramref name="color"/> and that inherits it.</summary>
+        public SvgPaint InheritedWith(PaintColor color) => IsCurrentColor ? CurrentColor(color) : this;
+
         public static readonly SvgPaint None = new() { Kind = SvgPaintKind.None };
 
         public static SvgPaint Solid(PaintColor color) => new() { Kind = SvgPaintKind.Solid, PaintColor = color };
 
-        public static SvgPaint GradientRef(string id) => new() { Kind = SvgPaintKind.GradientRef, ReferenceId = id };
+        /// <summary>The keyword <c>currentColor</c> on an element whose <c>color</c> is <paramref name="color"/>.</summary>
+        public static SvgPaint CurrentColor(PaintColor color) => new() { Kind = SvgPaintKind.Solid, PaintColor = color, IsCurrentColor = true };
 
-        public static SvgPaint PatternRef(string id) => new() { Kind = SvgPaintKind.PatternRef, ReferenceId = id };
+        public static SvgPaint GradientRef(string id, PaintColor? fallback = null) => new() { Kind = SvgPaintKind.GradientRef, ReferenceId = id, Fallback = fallback };
+
+        public static SvgPaint PatternRef(string id, PaintColor? fallback = null) => new() { Kind = SvgPaintKind.PatternRef, ReferenceId = id, Fallback = fallback };
 
         /// <summary>The unresolved <c>context-fill</c> keyword.</summary>
         public static readonly SvgPaint ContextFill = new() { Kind = SvgPaintKind.ContextFill };

@@ -701,7 +701,7 @@ namespace PeachBrackets.Html.Handlers
                             if (adj >= lo - eps && adj <= hi + eps)
                             {
                                 allC.Add(colors[i]);
-                                allA.Add(Math.Clamp(adj, lo, hi));
+                                allA.Add(Math.Max(Math.Clamp(adj, lo, hi), allA.Count > 0 ? allA[^1] : lo));
                             }
                         }
                     }
@@ -739,8 +739,15 @@ namespace PeachBrackets.Html.Handlers
                         result.Add((stops[i].PaintColor, Math.Clamp(adjPos, 0.0, 1.0)));
                 }
             }
-            result.Sort((a, b) => a.Position.CompareTo(b.Position));
             if (result.Count == 0) return stops;
+
+            // The tiles follow one another, and so do the stops in them: only the last of a tile, a hair before the next begins, can have come before a stop at the
+            // same place. Not sorted: which of two stops at one place comes first is what makes an edge between two colors, and a sort does not keep it.
+            for (int i = 1; i < result.Count; i++)
+            {
+                if (result[i].Position < result[i - 1].Position) result[i] = (result[i].PaintColor, result[i - 1].Position);
+            }
+
             if (result[0].Position > eps)
                 result.Insert(0, (SampleRepeatingColor(stops, tileStart, tileLen, 0.0), 0.0));
             if (result[^1].Position < 1.0 - eps)

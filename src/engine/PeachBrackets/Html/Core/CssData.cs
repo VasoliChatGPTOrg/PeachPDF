@@ -2820,6 +2820,7 @@ namespace PeachBrackets.Html
             // was written), counted in one walk: how many there are and where the node is among them.
             var count = 0;
             var where = -1;
+            var among = node.AmongSiblings;
             foreach (var sibling in parent.Children)
             {
                 if (sibling.TagName is not { } siblingTag
@@ -2827,7 +2828,7 @@ namespace PeachBrackets.Html
                     || !DoesSelectorMatch(childSelector.Kind, sibling))
                     continue;
 
-                if (where < 0 && sibling.Equals(node))
+                if (where < 0 && sibling.Equals(among))
                     where = count;
 
                 count++;
@@ -3087,7 +3088,7 @@ namespace PeachBrackets.Html
             }
 
             var siblings = parent.Children.Where(b => b.TagName is not null).ToList();
-            var idx = siblings.IndexOf(node);
+            var idx = siblings.IndexOf(node.AmongSiblings);
             return idx >= 0 && idx + 1 < siblings.Count ? siblings[idx + 1] : null;
         }
 
@@ -3108,7 +3109,7 @@ namespace PeachBrackets.Html
             {
                 var scanned = parent.Children.Where(b => b.TagName is not null).ToList();
                 siblings = scanned;
-                idx = scanned.IndexOf(node);
+                idx = scanned.IndexOf(node.AmongSiblings);
             }
 
             if (idx < 0) yield break;
@@ -3162,6 +3163,7 @@ namespace PeachBrackets.Html
                 return at > 0 ? index.Elements[at - 1] : null;
             }
 
+            node = node.AmongSiblings;
             ICssDomNode? previous = null;
             for (var i = 0; i < children.Count; i++)
             {
@@ -3181,6 +3183,7 @@ namespace PeachBrackets.Html
         {
             if (node.TagName is null) return -1;
 
+            node = node.AmongSiblings;
             for (var i = 0; i < children.Count; i++)
             {
                 if (children[i].Equals(node)) return i;
