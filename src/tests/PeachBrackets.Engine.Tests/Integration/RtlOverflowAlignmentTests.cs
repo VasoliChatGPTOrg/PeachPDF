@@ -8,10 +8,10 @@ namespace PeachBrackets.Engine.Tests.Integration
     /// <summary>
     /// Regression coverage for the horizontal analog of issue #797's vertical fix:
     /// <c>CssLayoutEngine.ApplyRightAlignment</c>'s overflow guard used to discard a negative
-    /// <c>diff</c>, leaving an overflowing RTL nowrap line (or any overflowing <c>text-align:right</c>
-    /// line) exactly where natural (always left-to-right-flowing) layout put it - flush left, spilling
+    /// <c>diff</c>, leaving an overflowing RTL nowrap line exactly where natural (always left-to-right-flowing) layout put it - flush left, spilling
     /// off the physical right edge like LTR content would, instead of staying flush-right and spilling
     /// off the physical left edge the way real browsers render it.
+    /// A left-to-right line starts at the left whatever its alignment: css-text-3 section 6.1 has contents too long for the line start-aligned.
     /// </summary>
     public class RtlOverflowAlignmentTests
     {
@@ -43,10 +43,10 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         [Fact]
-        public async Task LtrTextAlignRight_NowrapLine_WiderThanContainer_StaysFlushRight_SpillsPastLeftEdge()
+        public async Task LtrTextAlignRight_NowrapLine_WiderThanContainer_StartsAtTheLeft_SpillsPastRightEdge()
         {
-            // The same guard also governed plain text-align:right overflow for LTR content - not an
-            // RTL-only bug.
+            // Left-to-right text starts at the left whatever text-align says once it does not fit: css-text-3 section 6.1, "the contents are start-aligned: any content that
+            // doesn't fit overflows the line box's end edge". Chromium does the same. This test used to assert that it stays flush right.
             var (root, _) = await LayoutHarness.LayoutAsync(
                 LayoutHarness.Wrap(
                     "<div id='d' style='margin:0;width:50pt;white-space:nowrap;text-align:right;font-size:18pt'>" +
@@ -59,10 +59,7 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.True(word.Width > d.ClientRight - d.ClientLeft,
                 "fixture must actually overflow the container for this test to be meaningful");
 
-            Assert.Equal(d.ClientRight, word.Right, 1);
-            Assert.True(word.Left < d.ClientLeft,
-                $"expected the overflowing right-aligned line to spill past the left edge (word.Left={word.Left:F2} " +
-                $"should be < ClientLeft={d.ClientLeft:F2}) - it stayed flush-left instead");
+            Assert.Equal(d.ClientLeft, word.Left, 1);
         }
     }
 }

@@ -4825,6 +4825,9 @@ namespace PeachBrackets.Html
         /// <summary>Whether <paramref name="contextRoot"/> has recorded columns in any slot.</summary>
         internal bool HoldsCapturedInstances(CssBox contextRoot) => _emitter?.OwnsCapturedInstances(contextRoot) ?? false;
 
+        /// <inheritdoc cref="FragmentEmitter.MoveVerticalColumns"/>
+        internal void MoveVerticalColumns(CssBox contextRoot, double dx, double dy) => _emitter?.MoveVerticalColumns(contextRoot, dx, dy);
+
         /// <summary>Whether every column <paramref name="contextRoot"/> recorded is in one slot.</summary>
         internal bool RecordedInOneSlotOnly(CssBox contextRoot) => _emitter?.RecordedInOneSlotOnly(contextRoot) ?? false;
 

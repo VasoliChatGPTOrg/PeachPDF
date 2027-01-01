@@ -749,13 +749,16 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The inline size of <paramref name="block"/>'s content box, which a percentage padding refers to (CSS Box 3: the
-        /// "logical width" of the containing block). In a vertical writing mode that is the block's height, which its own
-        /// declared height supplies; an undeclared one is as tall as it is laid out so far.
+        /// "logical width" of the containing block). In a vertical writing mode that is the block's height, which the block around it or its own
+        /// declared height supplies; one that neither gives is as tall as it is laid out so far.
         /// </summary>
-        private static double ContainingBlockInlineSize(CssBox block)
+        internal static double ContainingBlockInlineSize(CssBox block)
         {
             if (!block.WritingMode.Value.IsVertical())
                 return block.AvailableWidth;
+
+            if (block.StripInlineExtent is { } extent)
+                return extent;
 
             var height = CssLayoutEngine.ResolveDefiniteHeightValue(block) ?? block.ActualBoxSizingHeight;
             return Math.Max(0, height - block.ActualBorderTopWidth - block.ActualBorderBottomWidth
@@ -1248,7 +1251,8 @@ namespace PeachBrackets.Html.Dom
         /// validated it at parse time).</summary>
         private void EnsureTextIndentResolved()
         {
-            if (!double.IsNaN(_actualTextIndent)) return;
+            // A percentage is worked out each time: the size it is of can change from one layout to the next.
+            if (!double.IsNaN(_actualTextIndent) && !Style.Text.TextIndent.Contains('%')) return;
 
             // The initial `0` - nearly every box - is a zero indent with neither keyword, without tokenizing it.
             if (Style.Text.TextIndent.AsSpan().Trim().SequenceEqual("0"))

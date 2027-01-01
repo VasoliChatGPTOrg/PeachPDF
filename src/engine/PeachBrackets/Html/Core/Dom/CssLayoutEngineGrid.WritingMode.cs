@@ -210,6 +210,8 @@ namespace PeachBrackets.Html.Dom
             }
 
             var savedHeight = box.Height;
+            box.StripInlineExtent = null;
+            box.VerticalInlineRoom = box.WritingMode.Value.IsVertical() ? CssLayoutEngineFlex.UnlimitedLineRoom : null;
 
             async ValueTask LayOutAsync()
             {
@@ -231,11 +233,11 @@ namespace PeachBrackets.Html.Dom
             {
                 box.Height = FormatLayoutUnits(0, box);
                 await LayOutAsync();
-                var reach = CssBox.GetMaximumBottom(box, box.Location.Y) - box.Location.Y;
-                min = Math.Min(max, reach + box.ActualPaddingBottom + box.ActualBorderBottomWidth);
+                min = Math.Min(max, box.MinContentExtentAfterLayoutWithoutRoom());
                 box.Height = savedHeight;
             }
 
+            box.VerticalInlineRoom = null;
             return (min, max);
         }
 

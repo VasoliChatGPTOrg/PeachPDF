@@ -3,6 +3,7 @@ using PeachDrawing.PDF;
 using PeachBrackets.Html;
 using PeachBrackets.Html.Dom;
 using PeachDrawing.PDF.Engine.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace PeachBrackets.Engine.Tests.Integration
@@ -79,7 +80,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             var (root, _) = await BuildAndLayout("<p id='p'>a<wbr id='w'>b</p>");
 
-            Assert.Empty(FindById(root, "w")!.Boxes);
+            // The break opportunity itself is generated content (HTML section 15.3.4: wbr:before { content: "\200B" }); nothing of the paragraph is in the element.
+            Assert.Equal("\u200B", Assert.Single(Assert.Single(FindById(root, "w")!.Boxes).Words).Text);
+            Assert.Equal(["a", "b"], FindById(root, "p")!.Boxes.Where(box => box.HtmlTag is null).SelectMany(box => box.Words).Select(word => word.Text));
         }
 
         private static async Task<(CssBox root, HtmlContainerInt container)> BuildAndLayout(string body)

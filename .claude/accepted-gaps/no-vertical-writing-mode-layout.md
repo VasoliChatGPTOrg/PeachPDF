@@ -104,13 +104,7 @@ only at this point — see below for what `display: table` still doesn't handle 
 `rowspan` row-axis sizing** ([#762](https://github.com/jhaygood86/PeachPDF/issues/762)) are closed too, in
 the same "grow forward as if `vertical-lr`, mirror once via `ReflectRowAxisForVerticalRl`" shape the
 simple-table work above already established. A `<caption>` now stacks along the row axis and sizes across
-the full column axis (`LayoutCaptionGroup`) rather than always physical-Y/full-physical-width; getting this
-right for `vertical-rl` needed the caption's own `Height` CSS string set to a real value before its content
-lays out (`CreateVerticalLineBoxes` reads that string, not a pre-set `ActualBottom`, for its own wrap
-limit — a caption bypasses the ordinary block-flow frame that would otherwise resolve it) and a real
-subtree re-anchor (`OffsetLeft`) after layout, since `CreateVerticalLineBoxes`'s own auto-width shrink
-(issue #761) anchors to the caption's own real block-start edge (`ActualRight` for `vertical-rl`), which
-disagrees with this method's forward-growth convention. `<thead>`/`<tfoot>` proxies are placed along the
+the full column axis (`LayoutCaptionGroup`) rather than always physical-Y/full-physical-width; its length is that of the table unless it states one (`StateInlineExtentOf`). `<thead>`/`<tfoot>` proxies are placed along the
 row axis now (`CreateHeaderProxy`/`CreateFooterProxy`), and — the one piece that also needed the *detached*
 header/footer row objects themselves, not just their proxies, joining the whole-table reflection sweep —
 `GetGridLineY`/`GetGridLineX` (collapsed-border geometry) read `TableGrid.RowAt`/`CellAt` directly, not the
@@ -571,16 +565,8 @@ A document whose `html` or `body` is vertical, and a vertical block in horizonta
   instead of merely failing to break it — see
   [text-decoration-skip-ink-and-atomic-inline-exclusion-are-horizontal-only.md](text-decoration-skip-ink-and-atomic-inline-exclusion-are-horizontal-only.md),
   which also records why that guard must not be removed as dead code.
-- **Floats in a vertical box are not yet complete** (what remains of
-  [#796](https://github.com/jhaygood86/PeachPDF/issues/796), see
-  [the fix](../recent-fixes/2026-09-24-vertical-floats-and-clear-are-line-relative.md) for what shipped): a float
-  in a *nested* block does not take part in `clear` of a later sibling of its parent (only the box's own floats
-  do, where horizontal flow also scans descendants); an orthogonal float (a `horizontal-tb` float inside a
-  vertical box, css-writing-modes-4 §7.3) is not sized by the two-phase rule that lets its block size feed the
-  parent's shrink-to-fit; a bottom float in an auto-height box is placed against the height the box ends up
-  with, but text beside it wraps against the provisional (page-height) edge until then; and text in a *nested*
-  vertical block whose own height is auto wraps against the page rather than its parent's height, so a bottom
-  float only cuts its columns when that block has an explicit height.
+- **A float in a block of a stated length whose lines run upwards** (`sideways-lr`, or `direction: rtl`): a block shorter than its container is moved to
+  the bottom edge only after its siblings are laid out, so a float in a later block that looks for room beside one in such a block measures from the place it had before.
 - **An explicit `writing-mode` override on a non-atomic nested inline element** (e.g. a `<span>`, not an
   `inline-block`/`inline-table`) is laid out using its containing block's writing-mode (correct — a plain
   inline never establishes its own flow) but may paint using its own, different, cascaded `WritingMode`

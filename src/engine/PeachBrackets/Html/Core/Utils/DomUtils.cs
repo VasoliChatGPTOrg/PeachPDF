@@ -1794,20 +1794,23 @@ namespace PeachBrackets.Html.Utils
         /// which is what <c>CssBox.VerticalFloatOccupancy</c> records for the scan below.
         /// </para>
         /// </remarks>
-        public static (double Top, double Bottom) GetVerticalFloatInsets(
+        /// <returns>the two reaches, and the physical X at which the first of the floats found ends (null when none is beside the column)</returns>
+        public static (double Top, double Bottom, double? NearestEnd) GetVerticalFloatInsets(
             CssBox reference, double columnBlockAxisPoint, bool blockStartIsRight, double readerTop, double readerBottom, double columnBlockExtent = 0)
         {
             var container = reference.HtmlContainer;
             container?.RecordFloatScanCall();
 
             // See GetFirstIntersectingFloatBox above for why this short-circuit exists.
-            if (container?.HasFloatedBoxes != true)
+            // A float and an absolutely positioned box hold floats of their own alone.
+            if (container?.HasFloatedBoxes != true || reference.IsMeasuredAlongItsLines || reference.IsOutOfFlow)
             {
-                return (0, 0);
+                return (0, 0, null);
             }
 
             var boxesVisited = 0;
             double top = 0, bottom = 0;
+            double? nearestEnd = null;
 
             while (reference.ParentBox is not null)
             {
@@ -1818,18 +1821,54 @@ namespace PeachBrackets.Html.Utils
                     if (reference.ParentBox.Boxes[i].FloatFree) continue;
 
                     ScanForVerticalFloatInsets(reference.ParentBox.Boxes[i], columnBlockAxisPoint, blockStartIsRight,
-                        readerTop, readerBottom, columnBlockExtent, ref top, ref bottom, ref boxesVisited);
+                        readerTop, readerBottom, columnBlockExtent, ref top, ref bottom, ref nearestEnd, ref boxesVisited);
                 }
 
                 reference = reference.ParentBox;
+                if (reference.IsOutOfFlow || ContainsItsFloats(reference)) break;
             }
 
             container.RecordFloatScanBoxVisits(boxesVisited);
-            return (top, bottom);
+            return (top, bottom, nearestEnd);
+        }
+
+        /// <summary>
+        /// The placed floats before <paramref name="reference"/> in its vertical block formatting context, in the boxes before it and, with <paramref name="outside"/>, also those
+        /// before <paramref name="within"/>, the block that holds it.
+        /// </summary>
+        internal static IEnumerable<CssBox> VerticalFloatsBefore(CssBox reference, CssBox within, bool outside)
+        {
+            while (reference.ParentBox is { } parent)
+            {
+                if (ReferenceEquals(reference, within) && !outside) yield break;
+
+                foreach (var earlier in parent.Boxes)
+                {
+                    if (ReferenceEquals(earlier, reference)) break;
+
+                    foreach (var floated in VerticalFloatsIn(earlier)) yield return floated;
+                }
+
+                reference = parent;
+                if (reference.IsOutOfFlow || ContainsItsFloats(reference)) yield break;
+            }
+        }
+
+        private static IEnumerable<CssBox> VerticalFloatsIn(CssBox box)
+        {
+            if (box.FloatFree) yield break;
+
+            if (box.IsFloated && box.VerticalFloatOccupancy is not null) yield return box;
+            if (box.IsOutOfFlow || ContainsItsFloats(box)) yield break;
+
+            foreach (var child in box.Boxes)
+            {
+                foreach (var floated in VerticalFloatsIn(child)) yield return floated;
+            }
         }
 
         private static void ScanForVerticalFloatInsets(CssBox box, double columnBlockAxisPoint, bool blockStartIsRight,
-            double readerTop, double readerBottom, double columnBlockExtent, ref double top, ref double bottom, ref int boxesVisited)
+            double readerTop, double readerBottom, double columnBlockExtent, ref double top, ref double bottom, ref double? nearestEnd, ref int boxesVisited)
         {
             boxesVisited++;
 
@@ -1840,16 +1879,24 @@ namespace PeachBrackets.Html.Utils
                 && VerticalFloatCoversBlockPoint(box, columnBlockAxisPoint, blockStartIsRight, columnBlockExtent))
             {
                 reach.GrowInsets(readerTop, readerBottom, ref top, ref bottom);
+                nearestEnd = NearerVerticalFloatEnd(box, blockStartIsRight, nearestEnd);
             }
+
+            if (box.IsOutOfFlow || ContainsItsFloats(box)) return;
 
             foreach (var childBox in box.Boxes)
             {
                 if (childBox.FloatFree) continue;
 
                 ScanForVerticalFloatInsets(childBox, columnBlockAxisPoint, blockStartIsRight, readerTop, readerBottom, columnBlockExtent,
-                    ref top, ref bottom, ref boxesVisited);
+                    ref top, ref bottom, ref nearestEnd, ref boxesVisited);
             }
         }
+
+        /// <summary>The physical X at which <paramref name="floated"/> ends along the block axis, or <paramref name="other"/> when a column going that way reaches it first.</summary>
+        internal static double NearerVerticalFloatEnd(CssBox floated, bool blockStartIsRight, double? other) => blockStartIsRight
+            ? Math.Max(other ?? double.NegativeInfinity, floated.FlowLeftEdge - floated.ActualMarginLeft)
+            : Math.Min(other ?? double.PositiveInfinity, floated.FlowRightEdge + floated.ActualMarginRight);
 
         /// <summary>
         /// Whether a column whose leading (not-yet-consumed) edge is at <paramref name="columnBlockAxisPoint"/> lies

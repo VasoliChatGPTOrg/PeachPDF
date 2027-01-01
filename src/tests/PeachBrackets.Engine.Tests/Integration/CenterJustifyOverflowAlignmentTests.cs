@@ -12,20 +12,16 @@ namespace PeachBrackets.Engine.Tests.Integration
     /// around the overflow.
     /// </summary>
     /// <remarks>
-    /// <c>center</c> still works that way. <c>justify</c> no longer does, and deliberately: issue #1013
-    /// read the rule the other way round out of the spec itself -
-    /// <see href="https://www.w3.org/TR/css-text-3/#text-align-property">css-text-3 §6.1</see> says an
-    /// overflowing line's contents "are start-aligned: any content that doesn't fit overflows the line
-    /// box's end edge", and Chromium does exactly that. The difference is real rather than an
-    /// inconsistency: centering an overflowing line is a shift with no correct alternative, while
-    /// justifying one would have to distribute negative space, which the spec makes optional and no
-    /// browser does. The multi-word case below is unaffected either way - #840's floor-at-natural-
-    /// spacing walk already reproduced natural placement exactly.
+    /// Neither works that way any more: <see href="https://www.w3.org/TR/css-text-3/#text-align-property">css-text-3 §6.1</see> says
+    /// "If (after justification, if any) the inline contents of a line box are too long to fit within it, then the contents are start-aligned: any content that
+    /// doesn't fit overflows the line box's end edge". It names no value of <c>text-align</c>, and Chromium does it for all of them: <c>justify</c> was corrected with
+    /// issue #1013, <c>center</c> and <c>right</c> after a caption of long words lost the start of each at the left edge of the page. The multi-word case below is
+    /// unaffected - #840's floor-at-natural-spacing walk already reproduced natural placement exactly.
     /// </remarks>
     public class CenterJustifyOverflowAlignmentTests
     {
         [Fact]
-        public async Task Center_NowrapLine_WiderThanContainer_SpillsSymmetricallyPastBothEdges()
+        public async Task Center_NowrapLine_WiderThanContainer_StartsAtTheStart_SpillsPastTheEnd()
         {
             var (root, _) = await LayoutHarness.LayoutAsync(
                 LayoutHarness.Wrap(
@@ -40,13 +36,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.True(word.Width > boxWidth,
                 "fixture must actually overflow the container for this test to be meaningful");
 
-            var leftOverhang = d.ClientLeft - word.Left;
-            var rightOverhang = word.Right - d.ClientRight;
-
-            Assert.True(leftOverhang > 0 && rightOverhang > 0,
-                $"expected the overflowing centered line to spill past both edges (leftOverhang={leftOverhang:F2}, " +
-                $"rightOverhang={rightOverhang:F2}) - the pre-fix guard left it flush-left instead");
-            Assert.Equal(leftOverhang, rightOverhang, 1);
+            // This test used to assert that it spills past both edges alike; see the remarks of this class for the rule.
+            Assert.Equal(d.ClientLeft, word.Left, 1);
         }
 
         [Fact]

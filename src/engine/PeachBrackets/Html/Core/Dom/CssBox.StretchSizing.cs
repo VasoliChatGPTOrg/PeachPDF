@@ -32,6 +32,7 @@ namespace PeachBrackets.Html.Dom
         internal void ResolveStretchSizes()
         {
             ResolveCalcSizes();
+            DropPercentagesOfAnUnknownBlockSize();
 
             if (!IsStretchKeyword(Width) && !IsStretchKeyword(MinWidth) && !IsStretchKeyword(MaxWidth)
                 && !IsStretchKeyword(Height) && !IsStretchKeyword(MinHeight) && !IsStretchKeyword(MaxHeight))

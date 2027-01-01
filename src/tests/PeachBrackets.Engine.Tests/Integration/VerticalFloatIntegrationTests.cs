@@ -409,8 +409,8 @@ namespace PeachBrackets.Engine.Tests.Integration
         public async Task AFloatFollowingAWordThatWrapsInTwo_StaysAfterBothHalves()
         {
             // 'overflow-wrap: anywhere' splits the long word across columns, which puts one more word in the stream
-            // ahead of the float that follows it in the source. The float must go beside the columns after the whole
-            // word, not beside its last piece.
+            // ahead of the float that follows it in the source. The float goes no further toward block-start than the column
+            // of the last piece (CSS 2.1 section 9.5.1 rules 6 and 8, the axes swapped), which makes room for it where there is some.
             var (_, b) = await LayoutAsync(
                 $"<div id='wrapper' style='writing-mode:vertical-rl; {Wrapper}'><p id='p' style='width:200pt; height:60pt; margin:0; overflow-wrap:anywhere'>" +
                 "Supercalifragilisticexpialidocious<span id='f' style='float:left; width:20pt; height:20pt'></span> after</p></div>", "p", "f");
@@ -418,15 +418,19 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var pieces = WordsOf(b["p"]).Where(w => w.Text is not null && "Supercalifragilisticexpialidocious".Contains(w.Text.Trim('-'))).ToList();
             Assert.True(pieces.Count > 1, "the long word wrapped");
-            Assert.All(pieces, w => Assert.True(f.ActualRight <= w.Left + 0.5,
+            Assert.All(pieces.SkipLast(1), w => Assert.True(f.ActualRight <= w.Left + 0.5,
                 $"the float ends at X {f.ActualRight}, beside the piece at X {w.Left}"));
+            var last = pieces[^1];
+            Assert.True(f.ActualRight <= last.Left + 0.5 || last.Top >= f.ActualBottom - 0.01,
+                $"the float ends at X {f.ActualRight}, Y {f.ActualBottom}, over the last piece at X {last.Left}, Y {last.Top}");
         }
 
         [Fact]
         public async Task ATallerWordArrivingAfterAFloatInTheSameColumn_DoesNotReachIntoIt()
         {
             // The float is reached with a small word already in the column, and a much larger one follows it in the
-            // same column, making the column thicker. The float goes beside the column that follows the whole thing.
+            // same column, making the column thicker. The float stands at the start of that column, as far toward block-start as it can (CSS 2.1 section 9.5.1
+            // rule 8, the axes swapped), and every word of the column after it, however thick the column gets. Measured in Chromium.
             var (_, b) = await LayoutAsync(
                 $"<div id='wrapper' style='writing-mode:vertical-rl; {Wrapper}'><p id='p' style='width:250pt; height:150pt; margin:0'>" +
                 "a<span id='f' style='float:left; width:20pt; height:20pt'></span><span style='font-size:40pt'>B</span> c d e f g</p></div>", "p", "f");
@@ -434,10 +438,9 @@ namespace PeachBrackets.Engine.Tests.Integration
 
             var firstColumn = WordsOf(b["p"]).Where(w => w.Text is "a" or "B").ToList();
             Assert.Equal(2, firstColumn.Count);
-            // A glyph's own rectangle can sit a little inside its line box, so allow for that; a float placed
-            // against only the small word's thickness would overlap by about twenty points.
-            Assert.All(firstColumn, w => Assert.True(f.ActualRight <= w.Left + 2,
-                $"the float ends at X {f.ActualRight}, beside '{w.Text}' at X {w.Left}"));
+            Assert.Equal(b["p"].ClientRight, f.ActualRight, 2);
+            Assert.Equal(b["p"].ClientTop, f.Location.Y, 2);
+            Assert.All(firstColumn, w => Assert.True(w.Top >= f.ActualBottom - 0.01, $"'{w.Text}' starts at Y {w.Top}, the float ends at {f.ActualBottom}"));
         }
 
         [Theory]

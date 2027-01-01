@@ -91,8 +91,9 @@ namespace PeachBrackets.Html.Dom
             // What the element asks of a box that is sized to its content does not depend on that box: a percentage of the width that is being worked out is
             // no width, and no limit (css-sizing-3 section 5.2.1), and an element that can be that narrow gives way entirely (section 5.2.2).
             var owner = word.OwnerBox;
-            var isCompressible = new CssLength(owner.Width).IsPercentage || new CssLength(owner.MaxWidth).IsPercentage;
-            if (isCompressible || new CssLength(owner.MinWidth).IsPercentage)
+            owner.DropPercentagesOfAnUnknownBlockSize();
+            var isCompressible = CssValueParser.DependsOnPercentage(owner.Width) || CssValueParser.DependsOnPercentage(owner.MaxWidth);
+            if (isCompressible || CssValueParser.DependsOnPercentage(owner.MinWidth))
             {
                 MeasureReplacedSize(word, intrinsicWidth, intrinsicHeight, hasIntrinsicRatio, ratioOnly, percentagesAreAutomatic: true);
                 var least = !isCompressible ? word.Width : CssValueParser.IsValidLength(owner.MinWidth) && !CssValueParser.DependsOnPercentage(owner.MinWidth)
@@ -138,8 +139,11 @@ namespace PeachBrackets.Html.Dom
             intrinsicWidth *= Length.PointsPerPx * pixelsPerPoint;
             intrinsicHeight *= Length.PointsPerPx * pixelsPerPoint;
 
-            var width = new CssLength(percentagesAreAutomatic && new CssLength(word.OwnerBox.Width).IsPercentage ? Keywords.Auto : word.OwnerBox.Width);
-            var height = new CssLength(word.OwnerBox.Height);
+            double? WidthBasis() => percentagesAreAutomatic ? null : PercentageBasisWidth(word.OwnerBox);
+            var width = percentagesAreAutomatic && new CssLength(word.OwnerBox.Width).IsPercentage
+                ? new CssLength(Keywords.Auto)
+                : SizeOfAReplacedElement(word.OwnerBox.Width, word.OwnerBox, WidthBasis, pixelsPerPoint);
+            var height = SizeOfAReplacedElement(word.OwnerBox.Height, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
 
             var hasImageTagWidth = TryResolveLength(width, word.OwnerBox, pixelsPerPoint, out var widthUnits) || IsWrittenZero(width);
             var hasImageTagHeight = TryResolveLength(height, word.OwnerBox, pixelsPerPoint, out var heightUnits) || IsWrittenZero(height);
@@ -208,10 +212,10 @@ namespace PeachBrackets.Html.Dom
 
             // The limits the width is kept to; -1 when there is none (or a percentage whose containing block has no width to speak of yet).
             double maxWidthVal = -1, minWidthVal = -1;
-            var maxWidth = new CssLength(word.OwnerBox.MaxWidth);
-            if (maxWidth.Number > 0 && !(percentagesAreAutomatic && maxWidth.IsPercentage))
+            var maxWidth = SizeOfAReplacedElement(word.OwnerBox.MaxWidth, word.OwnerBox, () => WidthBasis() is > 0 and var basis ? basis : null, pixelsPerPoint);
+            if ((maxWidth.Number > 0 || IsWrittenZero(maxWidth)) && !(percentagesAreAutomatic && maxWidth.IsPercentage))
             {
-                if (TryResolveLength(maxWidth, word.OwnerBox, pixelsPerPoint, out var maxWidthUnits))
+                if (TryResolveLength(maxWidth, word.OwnerBox, pixelsPerPoint, out var maxWidthUnits) || IsWrittenZero(maxWidth))
                 {
                     maxWidthVal = maxWidthUnits;
                 }
@@ -230,7 +234,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var minWidth = new CssLength(word.OwnerBox.MinWidth);
+            var minWidth = SizeOfAReplacedElement(word.OwnerBox.MinWidth, word.OwnerBox, WidthBasis, pixelsPerPoint);
             if (minWidth.Number > 0 && !(percentagesAreAutomatic && minWidth.IsPercentage))
             {
                 if (TryResolveLength(minWidth, word.OwnerBox, pixelsPerPoint, out var minWidthUnits))
@@ -283,11 +287,11 @@ namespace PeachBrackets.Html.Dom
             // ratio (mirroring the max-width/min-width handling above). A width the author states is used as
             // it is, and the picture is as wide as that however low the limit makes it (CSS 2.1 section 10.4).
             var widthIsStated = hasImageTagWidth || widthIsPercentage;
-            var maxHeight = new CssLength(word.OwnerBox.MaxHeight);
-            if (maxHeight.Number > 0)
+            var maxHeight = SizeOfAReplacedElement(word.OwnerBox.MaxHeight, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
+            if (maxHeight.Number > 0 || IsWrittenZero(maxHeight))
             {
                 double maxHeightVal = -1;
-                if (TryResolveLength(maxHeight, word.OwnerBox, pixelsPerPoint, out var maxHeightUnits))
+                if (TryResolveLength(maxHeight, word.OwnerBox, pixelsPerPoint, out var maxHeightUnits) || IsWrittenZero(maxHeight))
                 {
                     maxHeightVal = maxHeightUnits;
                 }
@@ -307,7 +311,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            var minHeight = new CssLength(word.OwnerBox.MinHeight);
+            var minHeight = SizeOfAReplacedElement(word.OwnerBox.MinHeight, word.OwnerBox, () => PercentageBasisHeight(word.OwnerBox), pixelsPerPoint);
             if (minHeight.Number > 0)
             {
                 double minHeightVal = -1;
@@ -346,6 +350,7 @@ namespace PeachBrackets.Html.Dom
 
             // The word is as high as the border box, on a line and where the element is laid out by itself (CssBox.IsLaidOutAsItsOwnWord).
             word.Height += word.OwnerBox.ActualBorderBottomWidth + word.OwnerBox.ActualBorderTopWidth + word.OwnerBox.ActualPaddingTop + word.OwnerBox.ActualPaddingBottom;
+            word.NaturalSize = null;
         }
 
         /// <summary>
@@ -386,7 +391,7 @@ namespace PeachBrackets.Html.Dom
         private static double PercentageBasisWidth(CssBox box) =>
             PositionedBoxOf(box) is { } positioned
                 ? ContainingWidthOfPositioned(positioned, null)
-                : box.ContainingBlock.Size.Width;
+                : ContainerOfAReplacedElement(box).Size.Width;
 
         /// <summary>The height counterpart of <see cref="PercentageBasisWidth"/>, or null when the containing block's height is not definite.</summary>
         private static double? PercentageBasisHeight(CssBox box)
@@ -394,10 +399,12 @@ namespace PeachBrackets.Html.Dom
             if (PositionedBoxOf(box) is { } positioned)
                 return ContainingHeightOfPositioned(positioned);
 
-            return IsHeightDefinite(box.ContainingBlock)
-                ? ResolveDefiniteHeightValue(box.ContainingBlock) ?? box.ContainingBlock.Size.Height
-                : null;
+            var container = ContainerOfAReplacedElement(box);
+            return IsHeightDefinite(container) ? ResolveDefiniteHeightValue(container) ?? container.Size.Height : null;
         }
+
+        /// <summary>The containing block of a replaced element in the flow: not the block the parser put around a block-level one, which is sized by the element.</summary>
+        private static CssBox ContainerOfAReplacedElement(CssBox box) => box.ParentBox is { IsReplacedBlockWrapper: true } holder ? holder.ContainingBlock : box.ContainingBlock;
 
         /// <summary>
         /// The absolutely positioned box a replaced element's percentages are resolved for: itself, or the block the parser put around it to take its place
@@ -461,6 +468,25 @@ namespace PeachBrackets.Html.Dom
 
             // `auto <ratio>` prefers the natural ratio; a bare `<ratio>` overrides it.
             return hasAuto ? intrinsicRatio ?? ratio.Value : ratio.Value;
+        }
+
+        /// <summary>
+        /// The size <paramref name="declared"/> states for a replaced element: a <c>calc()</c>, <c>min()</c>, <c>max()</c> or <c>clamp()</c> as the length it comes to, and as no size at
+        /// all where a percentage in it has nothing to refer to (css-values-4 section 10.11: it is then treated as the percentage is).
+        /// </summary>
+        /// <param name="declared">the value of the property</param>
+        /// <param name="box">the element</param>
+        /// <param name="percentageBasis">what a percentage is of, or null when that is not known; asked only when it counts</param>
+        /// <param name="unitsPerPoint">layout units in a point</param>
+        private static CssLength SizeOfAReplacedElement(string declared, CssBox box, Func<double?> percentageBasis, double unitsPerPoint)
+        {
+            if (!declared.Contains('(') || !CssValueParser.IsCalcFunction(declared)) return new CssLength(declared);
+
+            double? basis = CssValueParser.DependsOnPercentage(declared) ? percentageBasis() : 0;
+            if (basis is null) return new CssLength(Keywords.Auto);
+
+            var points = Math.Max(0, CssValueParser.ParseLength(declared, basis.Value, box)) / unitsPerPoint;
+            return new CssLength(string.Create(CultureInfo.InvariantCulture, $"{points:0.######}pt"));
         }
 
         /// <summary>Whether <paramref name="length"/> is a zero that was written (<c>0</c>, <c>0px</c>): a size of nothing, which a replaced element is drawn at, not an absent size that falls back to its intrinsic one.</summary>
@@ -1296,6 +1322,21 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         internal static async ValueTask CreateVerticalLineBoxes(Canvas g, CssBox blockBox)
         {
+            var (used, contentDependsOnTheLength) = await FillVerticalLines(g, blockBox);
+            if (used is not > 0 || !contentDependsOnTheLength) return;
+
+            // What is a percentage of the length of the lines counted for nothing while that length followed from the content; now it is known (css-sizing-3 section 5.2.1).
+            blockBox.StripInlineExtent = blockBox.FitInlineExtent(used.Value);
+            await FillVerticalLines(g, blockBox);
+            blockBox.StripInlineExtent = null;
+        }
+
+        /// <summary>
+        /// One layout of the lines of <paramref name="blockBox"/>. Gives how long the longest of them is where nothing but them says how long the box is, and whether something in them
+        /// is a percentage of that.
+        /// </summary>
+        private static async ValueTask<(double? Used, bool ContentDependsOnTheLength)> FillVerticalLines(Canvas g, CssBox blockBox)
+        {
             RestoreWordSplits(blockBox);
             RestoreLineClampMutations(blockBox);
             blockBox.LineBoxes.Clear();
@@ -1308,7 +1349,11 @@ namespace PeachBrackets.Html.Dom
             var inlineEvents = new VerticalInlineBoxEvents();
             await MeasureAndCollectWordsInDocumentOrder(g, blockBox, words, outOfFlowDescendants, emptyInlineThickness, inlineEvents);
 
-            var clientTop = blockBox.ClientTop;
+            // The word of a replaced element laid out by itself is as high as its border box (CssBox.IsLaidOutAsItsOwnWord).
+            var holdsItsOwnWord = blockBox.IsLaidOutAsItsOwnWord;
+            var edgesInTheWord = holdsItsOwnWord ? blockBox.ActualPaddingTop + blockBox.ActualPaddingBottom + blockBox.ActualBorderTopWidth + blockBox.ActualBorderBottomWidth : 0;
+            var edgesBelow = holdsItsOwnWord ? 0 : blockBox.ActualPaddingBottom + blockBox.ActualBorderBottomWidth;
+            var clientTop = holdsItsOwnWord ? blockBox.Location.Y : blockBox.ClientTop;
             var clientLeft = blockBox.ClientLeft;
             var clientRight = blockBox.ClientRight;
 
@@ -1331,12 +1376,14 @@ namespace PeachBrackets.Html.Dom
             // A box laid out in a multi-column strip (CssBox.StripInlineExtent) has the strip's inline extent
             // as its definite one: it wraps against it and fills it, as a block-level box fills its column.
             var stripExtent = blockBox.StripInlineExtent;
-            var heightIsAuto = stripExtent is null && !CssValueParser.IsValidLength(blockBox.Height);
-            var wrapLimit = stripExtent is { } strip
+            // A percentage of a height nothing states is auto (CSS 2.1 section 10.5).
+            var heightIsAuto = stripExtent is null
+                && (!CssValueParser.IsValidLength(blockBox.Height) || CssValueParser.DependsOnPercentage(blockBox.Height) && !IsHeightDefinite(blockBox));
+            var wrapLimit = edgesInTheWord + (stripExtent is { } strip
                 ? Math.Max(1, strip)
                 : heightIsAuto
                     ? blockBox.VerticalLineRoom()
-                    : Math.Max(1, DefiniteContentHeight(blockBox));
+                    : Math.Max(1, DefiniteContentHeight(blockBox)));
 
             var frame = WritingModeFrame.ForContentBox(
                 clientLeft, clientTop, clientRight, clientTop + wrapLimit, blockBox.WritingMode.Value, blockBox.Direction.Value);
@@ -1357,7 +1404,7 @@ namespace PeachBrackets.Html.Dom
             var widthIsAuto = !CssValueParser.IsValidLength(blockBox.Width)
                               && !(blockBox.Position.Value is PositionMode.Absolute or PositionMode.Fixed && blockBox.Left.Value.IsValue && blockBox.Right.Value.IsValue);
 
-            var placedFloats = new List<CssBox.VerticalFloatPlacement>();
+            var placedFloats = new List<CssBox>();
             var bottomFloats = new List<(CssBox Box, double InlineFromBottom)>();
             var nextFloat = 0;
             var floatsInOrder = outOfFlowDescendants.Where(o => o.Box.IsFloated
@@ -1371,8 +1418,8 @@ namespace PeachBrackets.Html.Dom
 
                 while (nextFloat < floatsInOrder.Count && floatsInOrder[nextFloat].WordIndex <= wordIndex)
                 {
-                    await CssBox.PlaceVerticalFloat(g, floatsInOrder[nextFloat].Box, frame, clientTop, atBlockOffset,
-                        placedFloats, bottomFloats, heightIsAuto ? null : wrapLimit);
+                    await CssBox.PlaceVerticalFloat(g, floatsInOrder[nextFloat].Box, frame, clientTop, atBlockOffset, bottomFloats, heightIsAuto ? null : wrapLimit);
+                    placedFloats.Add(floatsInOrder[nextFloat].Box);
                     nextFloat++;
                     placedAny = true;
                 }
@@ -1416,10 +1463,17 @@ namespace PeachBrackets.Html.Dom
                 await PlaceFloatsUpTo(int.MaxValue, 0);
                 blockBox.SetPendingBottomFloats(bottomFloats);
 
-                if (heightIsAuto) blockBox.ActualBottom = clientTop;
+                // Nothing but floats: they stand side by side as far as there is room, and a box of the size of its content is as long as all of them.
+                var (floatsAlong, longest) = (default(CssBox.FloatsAlongALine), 0d);
+                if (heightIsAuto)
+                {
+                    foreach (var (floated, _) in floatsInOrder) longest = Math.Max(longest, floatsAlong.With(floated));
+                }
+
+                if (heightIsAuto) blockBox.ActualBottom = clientTop + Math.Min(longest, wrapLimit) + edgesBelow;
                 if (widthIsAuto) ShrinkAutoWidthTo(blockBox, frame, 0);
                 await LayoutOutOfFlowDescendants(g, blockBox, outOfFlowDescendants);
-                return;
+                return (longest, longest > 0);
             }
 
             var line = new CssLineBox(blockBox);
@@ -1452,16 +1506,36 @@ namespace PeachBrackets.Html.Dom
 
             blockBox.HangingFirstWidth = MeasureHangingFirst(g, blockBox);
 
+            // The room along the column the word at `wordIndex` needs when it opens one.
+            double FirstWordExtentAt(int wordIndex) =>
+                wordIndex >= words.Count || words[wordIndex].IsLineBreak || words[wordIndex].IsSpaces ? 0 : InlineSpacingAt(wordIndex).Open + NaturalWordSize(g, words[wordIndex]).Width;
+
             // The span of the column being started: what floats leave of it, less the indent of the line at its start (css-text-3 section 8.1), which alignment keeps clear of as well.
             (double StartInset, double WrapLimit, double TopInset, double BottomInset) SpanOfColumn(int wordIndex)
             {
-                var (startInset, limit, topInset, bottomInset) =
-                    ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(wordIndex), placedFloats);
-                var indent = GetLineTextIndent(blockBox, isFirstLine: ReferenceEquals(line, blockBox.LineBoxes[0]), line.FollowsForcedBreak);
+                var indent = IndentOfColumn();
+
+                // A column the floats beside it leave no room for its first word starts after the one that ends first, until the word fits or no float is left
+                // (CSS 2.1 section 9.5, the axes swapped).
+                while (true)
+                {
+                    var span = ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(wordIndex), placedFloats);
+                    if (span.ToTheEndOfAFloat is not > 0.01 || span.StartInset + indent + FirstWordExtentAt(wordIndex) <= span.WrapLimit + LineFitTolerance) return WithIndent(span, indent);
+
+                    blockOffset += span.ToTheEndOfAFloat.Value;
+                }
+            }
+
+            double IndentOfColumn() => GetLineTextIndent(blockBox, isFirstLine: ReferenceEquals(line, blockBox.LineBoxes[0]), line.FollowsForcedBreak);
+
+            (double StartInset, double WrapLimit, double TopInset, double BottomInset) WithIndent(
+                (double StartInset, double WrapLimit, double TopInset, double BottomInset, double? ToTheEndOfAFloat) span, double indent)
+            {
+                var start = span.StartInset + indent;
 
                 return frame.InlineStartIsBottom
-                    ? (startInset + indent, Math.Max(startInset + indent, limit), topInset, bottomInset + indent)
-                    : (startInset + indent, Math.Max(startInset + indent, limit), topInset + indent, bottomInset);
+                    ? (start, Math.Max(start, span.WrapLimit), span.TopInset, span.BottomInset + indent)
+                    : (start, Math.Max(start, span.WrapLimit), span.TopInset + indent, span.BottomInset);
             }
 
             var (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(0);
@@ -1478,6 +1552,9 @@ namespace PeachBrackets.Html.Dom
 
             var currentWordIndex = 0;
 
+            // The floats at the far end of the column stand beside its words, so a box of the size of its content is long enough for both.
+            double RoomOfFloatsAtTheEnd() => !heightIsAuto ? 0 : frame.InlineStartIsBottom ? columnTopInset : columnBottomInset;
+
             async ValueTask StartNewLine()
             {
                 AlignVerticalLine(line, frame, lineExtent, SteppedThickness(lineThickness), blockOffset, isCentral);
@@ -1488,7 +1565,7 @@ namespace PeachBrackets.Html.Dom
                 consecutiveHyphenatedColumns = currentColumnHyphenated ? consecutiveHyphenatedColumns + 1 : 0;
                 currentColumnHyphenated = false;
 
-                maxInlineExtentUsed = Math.Max(maxInlineExtentUsed, inlineOffset);
+                maxInlineExtentUsed = Math.Max(maxInlineExtentUsed, inlineOffset + RoomOfFloatsAtTheEnd());
                 blockOffset += SteppedThickness(lineThickness);
                 lineThickness = 0;
                 trailingRegionalIndicatorCount = 0;
@@ -1499,11 +1576,46 @@ namespace PeachBrackets.Html.Dom
                 // otherwise have reached into a float placed against the thickness so far.
                 await PlaceFloatsUpTo(currentWordIndex, blockOffset);
 
+                // What follows a <br clear> starts after the floats it clears.
+                if (line.ClosingBreak is { } closingBreak && ElementOf(closingBreak) is { } br && blockBox.EndOfTheVerticalFloatsClearedBy(br, frame, clientTop, heightIsAuto ? null : wrapLimit) is { } cleared)
+                    blockOffset = Math.Max(blockOffset, cleared);
+
                 line = new CssLineBox(blockBox) { FollowsForcedBreak = line.PrecedesForcedBreak };
                 (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(currentWordIndex);
                 inlineOffset = columnStartInset;
                 line.VerticalTopInset = columnTopInset;
                 line.VerticalBottomInset = columnBottomInset;
+            }
+
+            // Places the floats the word stream has reached beside the words the column already holds, as far as it has the room (CSS 2.1 section 9.5.1 rule 8: as far toward block-start as
+            // possible), and moves the words out of the way of one at the start of the column. The others wait for the next column.
+            async ValueTask PlaceFloatsBesideTheWords(int wordIndex)
+            {
+                while (nextFloat < floatsInOrder.Count && floatsInOrder[nextFloat].WordIndex <= wordIndex)
+                {
+                    var floated = floatsInOrder[nextFloat].Box;
+                    await CssBox.PlaceVerticalFloat(g, floated, frame, clientTop, blockOffset, bottomFloats, heightIsAuto ? null : wrapLimit);
+                    placedFloats.Add(floated);
+
+                    var span = WithIndent(ComputeColumnInlineSpan(blockBox, frame, clientTop, wrapLimit, blockOffset, ProspectiveColumnExtent(wordIndex), placedFloats), IndentOfColumn());
+                    var shift = span.StartInset - columnStartInset;
+
+                    if (inlineOffset + shift > span.WrapLimit + LineFitTolerance)
+                    {
+                        placedFloats.RemoveAt(placedFloats.Count - 1);
+                        bottomFloats.RemoveAll(f => ReferenceEquals(f.Box, floated));
+                        floated.VerticalFloatOccupancy = null;
+                        return;
+                    }
+
+                    foreach (var placed in line.Words) placed.Top += frame.InlineStartIsBottom ? -shift : shift;
+
+                    (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = span;
+                    line.VerticalTopInset = columnTopInset;
+                    line.VerticalBottomInset = columnBottomInset;
+                    inlineOffset += shift;
+                    nextFloat++;
+                }
             }
 
             var pendingWordSeparator = false;
@@ -1537,16 +1649,20 @@ namespace PeachBrackets.Html.Dom
 
                 // A float the word stream has just reached is no higher than the column being built (CSS 2.1
                 // section 9.5.1 rule 6, axes swapped): at its block-axis position while the column is still empty.
-                // Once words are on the column it waits for the next one (StartNewLine), so it never overlaps words
-                // already placed or yet to come.
-                if (nextFloat < floatsInOrder.Count && floatsInOrder[nextFloat].WordIndex <= i
-                    && line.Words.Count == 0
-                    && await PlaceFloatsUpTo(i, blockOffset))
+                // Once words are on the column it goes beside them when the column has the room, and else waits for the next one (StartNewLine).
+                if (nextFloat < floatsInOrder.Count && floatsInOrder[nextFloat].WordIndex <= i)
                 {
-                    (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(currentWordIndex);
-                    inlineOffset = columnStartInset;
-                    line.VerticalTopInset = columnTopInset;
-                    line.VerticalBottomInset = columnBottomInset;
+                    if (line.Words.Count > 0)
+                    {
+                        await PlaceFloatsBesideTheWords(i);
+                    }
+                    else if (await PlaceFloatsUpTo(i, blockOffset))
+                    {
+                        (columnStartInset, effectiveWrapLimit, columnTopInset, columnBottomInset) = SpanOfColumn(currentWordIndex);
+                        inlineOffset = columnStartInset;
+                        line.VerticalTopInset = columnTopInset;
+                        line.VerticalBottomInset = columnBottomInset;
+                    }
                 }
 
                 var word = words[i];
@@ -1560,6 +1676,20 @@ namespace PeachBrackets.Html.Dom
                     // See CssLineBox.PrecedesForcedBreak: the column this break closes is the last one of
                     // its paragraph, so text-align-last governs it (css-text-3 §6.1/§6.3).
                     line.PrecedesForcedBreak = true;
+                    line.ClosingBreak = word;
+                    word.Line = line;
+                    var placeOfTheBreak = frame.ToPhysical(new Rect(columnStartInset, blockOffset, 0, NaturalWordSize(g, word).Height));
+                    (word.Left, word.Top, word.Width, word.Height) = (placeOfTheBreak.X, placeOfTheBreak.Y, placeOfTheBreak.Width, placeOfTheBreak.Height);
+
+                    // A line that holds nothing but its break is as high as one of text (CSS 2.1 section 9.4.2: a preserved newline makes it a line).
+                    if (emptyInlineThickness.TryGetValue(i, out var emptyBeforeTheBreak)) lineThickness = Math.Max(lineThickness, emptyBeforeTheBreak);
+                    if (line.Words.TrueForAll(IsEmptyInline))
+                    {
+                        lineExtent = lineExtent.Union(LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false, isCentral, line));
+                        lineThickness = Math.Max(lineThickness, lineExtent.Height);
+                        if (line.Words.Count == 0) line.ReportExistanceOf(word);
+                    }
+
                     await StartNewLine();
                     continue;
                 }
@@ -1777,11 +1907,18 @@ namespace PeachBrackets.Html.Dom
                 // what the word's own rectangle and its inline box's background/border area are sized from.
                 // Same rule and same shared helper as FlowBox's horizontal counterpart, so a declared
                 // line-height means the same thing in both writing modes; replaced content (IsImage) is
-                // still sized from its own box, exactly as it is there.
-                lineExtent = lineExtent.Union(word.IsImage
-                    ? RaisedBy(OwnExtentInVerticalLine(word, wordBlock, isCentral), CumulativeRaiseOf(word.OwnerBox, blockBox))
-                    : LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false, isCentral));
-                lineThickness = Math.Max(lineThickness, lineExtent.Height);
+                // sized from its own box besides, exactly as it is there.
+                lineExtent = lineExtent.Union(LineBoxContributionOf(word, blockBox, pixelsPerPoint: 0, reserveDoubleOverlineReach: false, isCentral, line));
+
+                if (word.IsImage)
+                {
+                    var own = OwnExtentInVerticalLine(word, wordBlock, isCentral, blockBox);
+                    var raised = RaisedBy(own, RaiseInVerticalLine(word, own, blockBox, isCentral));
+                    if (EdgeAlignedBoxAround(word, blockBox) is { } edgeAligned) line.HoldEdgeAlignedText(edgeAligned, raised);
+                    else lineExtent = lineExtent.Union(raised);
+                }
+
+                lineThickness = Math.Max(lineThickness, IncludeEdgeAlignedHeights(lineExtent, line).Height);
 
                 // An empty inline before the word still has a line box of its own (CSS 2.1 section 9.4.2), sized from its own font
                 // (section 10.8.1); it goes with the word that follows it, as FlowBox's PlaceEmptyInline does.
@@ -1792,11 +1929,13 @@ namespace PeachBrackets.Html.Dom
             if (emptyInlineThickness.TryGetValue(words.Count, out var trailingEmptyThickness))
                 lineThickness = Math.Max(lineThickness, trailingEmptyThickness);
 
+            if (line.Words.Count > 0) await PlaceFloatsBesideTheWords(int.MaxValue);
+
             AlignVerticalLine(line, frame, lineExtent, SteppedThickness(lineThickness), blockOffset, isCentral);
 
-            maxInlineExtentUsed = Math.Max(maxInlineExtentUsed, inlineOffset);
+            maxInlineExtentUsed = Math.Max(maxInlineExtentUsed, inlineOffset + RoomOfFloatsAtTheEnd());
 
-            // Floats after the last word, and the ones pinned to the bottom edge, which
+            // Floats after the last word that the last column has no room for, and the ones pinned to the bottom edge, which
             // CssBox.PerformLayoutEpilogue moves there once that edge is final. Placed before the auto width
             // settles, as the ones in the loop above were, so shrinking moves them all together.
             await PlaceFloatsUpTo(int.MaxValue, blockOffset + SteppedThickness(lineThickness));
@@ -1808,13 +1947,11 @@ namespace PeachBrackets.Html.Dom
             // to after settling - safe, since neither ever reads blockBox.ActualBottom/ActualRight.
             if (stripExtent is not null)
             {
-                blockBox.ActualBottom = clientTop + wrapLimit
-                    + blockBox.ActualPaddingBottom + blockBox.ActualBorderBottomWidth;
+                blockBox.ActualBottom = clientTop + wrapLimit + edgesBelow;
             }
             else if (heightIsAuto)
             {
-                blockBox.ActualBottom = clientTop + Math.Min(maxInlineExtentUsed, wrapLimit)
-                    + blockBox.ActualPaddingBottom + blockBox.ActualBorderBottomWidth;
+                blockBox.ActualBottom = clientTop + Math.Min(maxInlineExtentUsed, wrapLimit) + edgesBelow;
             }
 
             if (widthIsAuto)
@@ -1865,6 +2002,25 @@ namespace PeachBrackets.Html.Dom
             }
 
             await LayoutOutOfFlowDescendants(g, blockBox, outOfFlowDescendants);
+
+            return heightIsAuto ? (Math.Min(maxInlineExtentUsed, wrapLimit), DependsOnTheLengthOfItsLines(blockBox, words, floatsInOrder)) : (null, false);
+        }
+
+        /// <summary>Whether the indent of the text of a vertical box, or a picture, an atomic box or a float in its lines, is a percentage of how long the lines are.</summary>
+        private static bool DependsOnTheLengthOfItsLines(CssBox blockBox, List<CssRect> words, List<(CssBox Box, int WordIndex)> floats)
+        {
+            if (blockBox.TextIndent.Contains('%')) return true;
+
+            foreach (var word in words)
+            {
+                if (word.IsImage && !ReferenceEquals(word.OwnerBox, blockBox) && DependsOnIt(word.OwnerBox)) return true;
+            }
+
+            return floats.Exists(static floated => DependsOnIt(floated.Box));
+
+            static bool DependsOnIt(CssBox box) =>
+                CssValueParser.DependsOnPercentage(box.Height) || CssValueParser.DependsOnPercentage(box.MinHeight) || CssValueParser.DependsOnPercentage(box.MaxHeight)
+                || box.HasPercentageInMarginOrPadding;
         }
 
         /// <summary>
@@ -2017,6 +2173,11 @@ namespace PeachBrackets.Html.Dom
                 BubbleRectangles(blockBox, lineBox);
                 RegisterAtomicInlineRectangles(blockBox, lineBox);
                 lineBox.AssignRectanglesToBoxes();
+
+                if (lineBox.ClosingBreak is not { } closingBreak || ReferenceEquals(closingBreak, lineBox.Words[0])) continue;
+
+                var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
+                closingBreak.Top = finalFrame.InlineStartIsBottom ? contentTop : contentBottom;
             }
         }
 
@@ -2029,15 +2190,16 @@ namespace PeachBrackets.Html.Dom
         /// not per word) since a column's own block-axis position, unlike a horizontal line's right-float wrap
         /// boundary, never changes mid-column.
         /// </summary>
-        private static (double StartInset, double WrapLimit, double TopInset, double BottomInset) ComputeColumnInlineSpan(
+        /// <returns>the span, the insets it was made from, and how far along the block axis the first of the floats beside the column ends (null when none is)</returns>
+        private static (double StartInset, double WrapLimit, double TopInset, double BottomInset, double? ToTheEndOfAFloat) ComputeColumnInlineSpan(
             CssBox blockBox, WritingModeFrame frame,
-            double clientTop, double wrapLimit, double blockOffset, double columnExtent, List<CssBox.VerticalFloatPlacement>? ownFloats = null)
+            double clientTop, double wrapLimit, double blockOffset, double columnExtent, List<CssBox>? ownFloats = null)
         {
             var columnBlockAxisPoint = frame.ToPhysical(0, blockOffset).X;
 
             // The same provisional bottom edge frame itself was built from (clientTop + wrapLimit), not
             // blockBox.ClientBottom - which, for an auto-height box, is not yet resolved at this point.
-            var (topInset, bottomInset) = DomUtils.GetVerticalFloatInsets(
+            var (topInset, bottomInset, nearestEnd) = DomUtils.GetVerticalFloatInsets(
                 blockBox, columnBlockAxisPoint, frame.BlockStartIsRight, clientTop, clientTop + wrapLimit, columnExtent);
 
             // Floats this box's own inline flow placed are its children, which the scan of preceding siblings
@@ -2046,11 +2208,12 @@ namespace PeachBrackets.Html.Dom
             {
                 foreach (var own in ownFloats)
                 {
-                    if (own.Box.VerticalFloatOccupancy is not { } reach) continue;
+                    if (own.VerticalFloatOccupancy is not { } reach) continue;
 
-                    if (DomUtils.VerticalFloatCoversBlockPoint(own.Box, columnBlockAxisPoint, frame.BlockStartIsRight, columnExtent))
+                    if (DomUtils.VerticalFloatCoversBlockPoint(own, columnBlockAxisPoint, frame.BlockStartIsRight, columnExtent))
                     {
                         reach.GrowInsets(clientTop, clientTop + wrapLimit, ref topInset, ref bottomInset);
+                        nearestEnd = DomUtils.NearerVerticalFloatEnd(own, frame.BlockStartIsRight, nearestEnd);
                     }
                 }
             }
@@ -2060,7 +2223,7 @@ namespace PeachBrackets.Html.Dom
             var (startInset, endInset) = frame.InlineStartIsBottom ? (bottomInset, topInset) : (topInset, bottomInset);
 
             // A float covering the whole column leaves no usable extent, but a column still holds one word.
-            return (startInset, Math.Max(startInset, wrapLimit - endInset), topInset, bottomInset);
+            return (startInset, Math.Max(startInset, wrapLimit - endInset), topInset, bottomInset, nearestEnd is { } end ? Math.Abs(end - columnBlockAxisPoint) : null);
         }
 
         /// <summary>
@@ -2368,7 +2531,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal static double DefiniteContentHeight(CssBox box)
         {
-            var borderBoxHeight = CssValueParser.ParseLength(box.Height, box.ContainingBlock.Size.Height, box) + box.ActualBoxSizeIncludedHeight;
+            // A block of vertical text knows how long it is before it is laid out, which its own height does not show yet.
+            var basis = !box.IsAbsolutelyPositioned && box.ContainingBlock.StripInlineExtent is { } alongTheLines ? alongTheLines : box.ContainingBlock.Size.Height;
+            var borderBoxHeight = CssValueParser.ParseLength(box.Height, basis, box) + box.ActualBoxSizeIncludedHeight;
 
             return borderBoxHeight - box.ActualPaddingTop - box.ActualPaddingBottom
                 - box.ActualBorderTopWidth - box.ActualBorderBottomWidth;
@@ -2617,8 +2782,12 @@ namespace PeachBrackets.Html.Dom
                 var shiftX = word.Left + atomic.ActualMarginLeft - atomic.Location.X;
                 var shiftY = word.Top + atomic.ActualMarginTop - atomic.Location.Y;
 
-                if (Math.Abs(shiftX) > 1e-6) atomic.OffsetLeft(shiftX);
-                if (Math.Abs(shiftY) > 1e-6) atomic.OffsetTop(shiftY);
+                if (Math.Abs(shiftX) > 1e-6) MoveAlongTheLine(atomic, shiftX);
+                if (Math.Abs(shiftY) > 1e-6)
+                {
+                    atomic.OffsetTop(shiftY);
+                    MoveStaticallyPlacedDescendants(atomic, atomic, shiftY, isVertical: false);
+                }
 
                 atomic.FirstHostingLineBox = lineBox;
                 atomic.LastHostingLineBox = lineBox;
@@ -2657,10 +2826,11 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The margin, border and padding on the physical top (<paramref name="top"/>) or bottom side of
-        /// <paramref name="box"/> - what an inline box takes along a vertical box's inline axis at that end of itself.
+        /// <paramref name="box"/> - what an inline box takes along a vertical box's inline axis at that end of itself. The word of a replaced element is as
+        /// high as its border box, so only its margin is left.
         /// </summary>
-        private static double InlineAxisSpacing(CssBox box, bool top) => top
-            ? box.ActualMarginTop + box.ActualBorderTopWidth + box.ActualPaddingTop
+        private static double InlineAxisSpacing(CssBox box, bool top) => box.IsLaidOutAsItsOwnWord ? top ? box.ActualMarginTop : box.ActualMarginBottom
+            : top ? box.ActualMarginTop + box.ActualBorderTopWidth + box.ActualPaddingTop
             : box.ActualMarginBottom + box.ActualBorderBottomWidth + box.ActualPaddingBottom;
 
         /// <summary>
@@ -3318,7 +3488,7 @@ namespace PeachBrackets.Html.Dom
         {
             foreach (var child in box.Boxes)
             {
-                if (!child.EscapesTranslationOf(translationRoot))
+                if (!(isVertical ? child.EscapesSidewaysTranslationOf(translationRoot) : child.EscapesTranslationOf(translationRoot)))
                 {
                     MoveStaticallyPlacedDescendants(child, translationRoot, dist, isVertical);
                     continue;
@@ -3862,6 +4032,7 @@ namespace PeachBrackets.Html.Dom
             if (box.ContainingBlock is not { } container || box.VerticalFlowWidth is not null) return;
 
             var (location, right, bottom) = (box.Location, box.ActualRight, box.ActualBottom);
+            var (staticRight, staticBottom) = (box.StaticRightEdge, box.StaticBottomEdge);
 
             box.Location = new PaintPoint(container.ClientLeft, container.ClientTop);
             box.ActualRight = box.Location.X + Math.Max(1, PageAwareWidthBasis(container, container.ClientTop));
@@ -3876,6 +4047,9 @@ namespace PeachBrackets.Html.Dom
             box.Location = location;
             box.ActualRight = right;
             box.ActualBottom = bottom;
+
+            // The edges its static position puts it at are for the layout at its place, which this was not.
+            (box.StaticRightEdge, box.StaticBottomEdge) = (staticRight, staticBottom);
         }
 
         public static async ValueTask<double> GetFitContentWidth(Canvas g, CssBox box, double contentAreaWidth)
@@ -4735,7 +4909,7 @@ namespace PeachBrackets.Html.Dom
             // HasDefiniteHeight -> IsHeightDefinite(PercentageBase(box) == box). A detached box has no
             // page to be definite against, so it correctly answers false here rather than looping.
             if (box == box.ContainingBlock) return box.HtmlContainer is not null;
-            if (box.AlgorithmicDefiniteHeight is not null) return true;
+            if (box.AlgorithmicDefiniteHeight is not null || box.InlineExtentGivenByItsContainer is not null) return true;
             if (HasDefiniteHeight(box)) return true;
             return TryGetAspectRatioHeight(box, out _);
         }
@@ -4801,6 +4975,9 @@ namespace PeachBrackets.Html.Dom
             // HtmlContainer is set.
             if (box == box.ContainingBlock)
                 return box.HtmlContainer?.FirstPageBandHeight;
+
+            // In vertical text a block is as long as the one around it makes it, which stated that with its limits taken into account.
+            if (box.InlineExtentGivenByItsContainer is { } stated && box.AlgorithmicDefiniteHeight is null) return stated;
 
             // The percentage basis for box's own Height/MinHeight/MaxHeight alike — computed at most once
             // per property (not per read) since none of them can change within this call. A fixed box
@@ -5213,6 +5390,14 @@ namespace PeachBrackets.Html.Dom
         }
 
         #region Private methods
+
+        /// <summary>The <c>br</c> that <paramref name="lineBreak"/> is of: its text is that of the element or of what is generated in it.</summary>
+        private static CssBox? ElementOf(CssRect lineBreak) => lineBreak.OwnerBox switch
+        {
+            { IsBrElement: true } br => br,
+            { ParentBox: { IsBrElement: true } parent } => parent,
+            _ => null,
+        };
 
         /// <summary>
         /// Moves the line just opened after the line break <paramref name="br"/> down to the bottom of the floats the break's <c>clear</c> names,
@@ -8004,7 +8189,7 @@ namespace PeachBrackets.Html.Dom
         private static bool AlignsLinesOnTheCentralBaseline(CssBox blockBox) => blockBox.EffectiveTextOrientation is not TextOrientation.Sideways;
 
         /// <summary>What the content area of <paramref name="word"/> takes on the two sides of the baseline of a vertical line.</summary>
-        private static LineBoxExtent OwnExtentInVerticalLine(CssRect word, double thickness, bool isCentral)
+        private static LineBoxExtent OwnExtentInVerticalLine(CssRect word, double thickness, bool isCentral, CssBox blockBox)
         {
             if (word is CssRectAtomicInline { OwnerBox: var atomic } && VerticalBaselineOf(atomic) is { } own)
             {
@@ -8014,12 +8199,31 @@ namespace PeachBrackets.Html.Dom
                 return new LineBoxExtent(above, thickness - above);
             }
 
+            // A picture takes its margin box of the line (CSS 2.1 section 10.8.1), as in a horizontal one.
+            var (over, under) = EdgesOfAPictureAcross(word, blockBox);
+            thickness += over + under;
+
             if (isCentral) return new LineBoxExtent(thickness / 2, thickness / 2);
             if (word.IsImage) return new LineBoxExtent(thickness, 0);
 
             var ascent = (word.FirstLineStyle ?? word.OwnerBox).ActualFont.Ascent;
 
             return new LineBoxExtent(ascent, thickness - ascent);
+        }
+
+        /// <summary>
+        /// The margin, border and padding of a picture in a vertical line of <paramref name="blockBox"/> on the side over its text and on the other one; none for a word that is no
+        /// picture, and for one that is laid out by itself, whose edges are those of the block.
+        /// </summary>
+        private static (double Over, double Under) EdgesOfAPictureAcross(CssRect word, CssBox blockBox)
+        {
+            if (!word.IsImage || word is CssRectAtomicInline || ReferenceEquals(word.OwnerBox, blockBox)) return (0, 0);
+
+            var box = word.OwnerBox;
+            var left = box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+            var right = box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
+
+            return box.WritingMode.Value == WritingMode.SidewaysLr ? (left, right) : (right, left);
         }
 
         /// <summary>
@@ -8063,16 +8267,16 @@ namespace PeachBrackets.Html.Dom
         {
             var block = line.OwnerBox;
             var overIsBlockStart = frame.BlockStartIsRight || block.WritingMode.Value == WritingMode.SidewaysLr;
-            var baseline = (thickness - extent.Height) / 2 + extent.AboveBaseline;
+            extent = IncludeEdgeAlignedHeights(extent, line);
+            var lineOver = (thickness - extent.Height) / 2;
+            var baseline = lineOver + extent.AboveBaseline;
 
             double first = double.MaxValue, last = double.MinValue;
 
             foreach (var word in line.Words)
             {
-                if (word.IsLineBreak) continue;
-
-                var own = OwnExtentInVerticalLine(word, word.Width, isCentral);
-                var over = baseline - own.AboveBaseline - CumulativeRaiseOf(word.OwnerBox, block);
+                var own = OwnExtentInVerticalLine(word, word.Width, isCentral, block);
+                var over = BaselineOf(word) - own.AboveBaseline - RaiseInVerticalLine(word, own, block, isCentral) + EdgesOfAPictureAcross(word, block).Over;
                 var start = overIsBlockStart ? over : thickness - over - word.Width;
 
                 word.Left = frame.ToPhysical(new Rect(0, blockOffset + start, word.Height, word.Width)).X;
@@ -8085,6 +8289,58 @@ namespace PeachBrackets.Html.Dom
             line.VerticalStartLeading = first;
             line.VerticalEndLeading = thickness - last;
             line.VerticalBaselineOffset = overIsBlockStart ? baseline : thickness - baseline;
+
+            // What `vertical-align` puts at an edge of the line has a baseline of its own there (CSS 2.1 section 10.8.1).
+            double BaselineOf(CssRect word)
+            {
+                if (EdgeAlignedBoxAround(word, block) is not { } aligned || !line.EdgeAlignedText.TryGetValue(aligned, out var held)) return baseline;
+
+                return aligned.VerticalAlign.Value.Keyword is VerticalAlignment.Top ? lineOver + held.AboveBaseline : lineOver + extent.Height - held.BelowBaseline;
+            }
+        }
+
+        /// <summary>
+        /// The box that <c>vertical-align: top</c> or <c>bottom</c> puts at an edge of a vertical line of <paramref name="blockBox"/> with <paramref name="word"/> in it: a picture or
+        /// an atomic box itself, or an inline around the word. Null when the baseline of the line governs it.
+        /// </summary>
+        private static CssBox? EdgeAlignedBoxAround(CssRect word, CssBox blockBox)
+        {
+            var box = word.OwnerBox;
+            if (ReferenceEquals(box, blockBox)) return null;
+            if (word.IsImage && box.VerticalAlign.Value is { IsValue: false, Keyword: VerticalAlignment.Top or VerticalAlignment.Bottom }) return box;
+
+            return EdgeAlignedInlineAround(box, blockBox);
+        }
+
+        /// <summary>
+        /// <see cref="CumulativeRaiseOf"/> of a word of a vertical line that takes <paramref name="own"/> of it: a picture and an atomic box are aligned by their margin box
+        /// where <c>vertical-align</c> refers to the extent of the box itself (CSS 2.1 section 10.8.1).
+        /// </summary>
+        private static double RaiseInVerticalLine(CssRect word, LineBoxExtent own, CssBox blockBox, bool isCentral)
+        {
+            var box = word.OwnerBox;
+            var raise = CumulativeRaiseOf(box, blockBox, isCentral);
+
+            return word.IsImage && !ReferenceEquals(box, blockBox) && HasStyleOfItsOwn(box) && box.VerticalAlign.Value is { IsValue: false, Keyword: var keyword }
+                ? raise + RaiseByItsExtent(keyword, (box.ParentBox ?? box).ActualFont, own, isCentral)
+                : raise;
+        }
+
+        /// <summary>
+        /// How far <c>vertical-align: middle</c>, <c>text-top</c> or <c>text-bottom</c> raises a box that takes <paramref name="own"/> of its line above the baseline of its parent, whose
+        /// font is <paramref name="parentFont"/>; 0 for every other keyword. With <paramref name="isCentral"/> the baseline is the middle of the content area.
+        /// </summary>
+        private static double RaiseByItsExtent(VerticalAlignment? keyword, Font parentFont, LineBoxExtent own, bool isCentral)
+        {
+            var parentAbove = isCentral ? parentFont.Height / 2 : parentFont.Ascent;
+
+            return keyword switch
+            {
+                VerticalAlignment.Middle => XHeightOf(parentFont) / 2 - (own.AboveBaseline - own.BelowBaseline) / 2,
+                VerticalAlignment.TextTop => parentAbove - own.AboveBaseline,
+                VerticalAlignment.TextBottom => own.BelowBaseline - (parentFont.Height - parentAbove),
+                _ => 0
+            };
         }
 
         /// <summary>
@@ -8248,9 +8504,7 @@ namespace PeachBrackets.Html.Dom
                     : HalfLeadingExtentOf(box.ActualFont, box.ActualLineHeight);
                 if (text) extent = WithEmphasisReach(box, extent);
 
-                // Seen from the middle of the content area instead of from the alphabetic baseline.
-                var toCenter = box.ActualFont.Ascent - box.ActualFont.Height / 2;
-                return isCentral ? new LineBoxExtent(extent.AboveBaseline - toCenter, extent.BelowBaseline + toCenter) : extent;
+                return isCentral ? FromTheCenter(extent, box.ActualFont) : extent;
             }
 
             // A replaced flex/grid item is its own block container (the cascade blockifies it and
@@ -8269,7 +8523,7 @@ namespace PeachBrackets.Html.Dom
             // boxes where they end up, so a raised box reaches further above the baseline. Each box on the
             // chain from the word's owner outwards is shifted by its own offset plus every enclosing one's,
             // running down from the total as the loop passes each.
-            var raise = CumulativeRaiseOf(ownerBox, blockBox);
+            var raise = CumulativeRaiseOf(ownerBox, blockBox, isCentral);
 
             // A replaced element's own line-height does not contribute; its margin box is added by
             // GrowLineToItsExtent instead. A non-replaced inline ancestor around it still owns an
@@ -8277,7 +8531,7 @@ namespace PeachBrackets.Html.Dom
             if (!word.IsImage)
                 extent = Hold(ownerBox, extent, RaisedBy(ExtentOf(word.FirstLineStyle ?? ownerBox), raise));
 
-            if (!ReferenceEquals(ownerBox, blockBox)) raise = AlignsItsTextToAnEdge(ownerBox) ? EnclosingRaiseOf(ownerBox, blockBox) : raise - OwnRaiseOf(ownerBox);
+            if (!ReferenceEquals(ownerBox, blockBox)) raise = AlignsItsTextToAnEdge(ownerBox) ? EnclosingRaiseOf(ownerBox, blockBox, isCentral) : raise - OwnRaiseOf(ownerBox, isCentral);
 
             // A word owned by the block itself has no inline ancestors. Starting at its parent in
             // that case would walk *outside* the line's formatting context and let an outer element's
@@ -8289,14 +8543,14 @@ namespace PeachBrackets.Html.Dom
                 // An ancestor with no text of its own to put on the line does not size it in quirks mode (Quirks Mode Standard 3.3).
                 if (IsQuirkyEmptyInline(inlineAncestor))
                 {
-                    raise -= OwnRaiseOf(inlineAncestor);
+                    raise -= OwnRaiseOf(inlineAncestor, isCentral);
                     continue;
                 }
 
                 // On the first line an inline ancestor contributes the font it has there, which inherits from ::first-line.
                 extent = Hold(inlineAncestor, extent, RaisedBy(
                     ExtentOf(word.FirstLineStyle is null ? inlineAncestor : inlineAncestor.FirstLineInlineStyle ?? inlineAncestor), raise));
-                raise = AlignsItsTextToAnEdge(inlineAncestor) ? EnclosingRaiseOf(inlineAncestor, blockBox) : raise - OwnRaiseOf(inlineAncestor);
+                raise = AlignsItsTextToAnEdge(inlineAncestor) ? EnclosingRaiseOf(inlineAncestor, blockBox, isCentral) : raise - OwnRaiseOf(inlineAncestor, isCentral);
             }
 
             return extent;
@@ -8309,6 +8563,9 @@ namespace PeachBrackets.Html.Dom
                 return ofTheLine;
             }
         }
+
+        /// <summary><paramref name="extent"/> of a box with the font <paramref name="font"/>, seen from the middle of the content area instead of from the alphabetic baseline.</summary>
+        private static LineBoxExtent FromTheCenter(LineBoxExtent extent, Font font) => RaisedBy(extent, font.Height / 2 - font.Ascent);
 
         /// <summary>
         /// Whether <paramref name="box"/> has a <c>vertical-align</c> of its own: an element, a pseudo-element, or a picture in generated content, which is on the
@@ -8349,7 +8606,7 @@ namespace PeachBrackets.Html.Dom
         /// extent, so it is read from the box's half-leading extent here - what the line is sized from -
         /// and not for an atomic box, which those keywords align by its margin box instead.
         /// </remarks>
-        private static double OwnRaiseOf(CssBox box)
+        private static double OwnRaiseOf(CssBox box, bool isCentral = false)
         {
             if (!HasStyleOfItsOwn(box)) return 0;
 
@@ -8377,12 +8634,7 @@ namespace PeachBrackets.Html.Dom
 
             var own = HalfLeadingExtentOf(box.ActualFont, box.ActualLineHeight);
 
-            return keyword switch
-            {
-                VerticalAlignment.Middle => XHeightOf(parentFont) / 2 - (own.AboveBaseline - own.BelowBaseline) / 2,
-                VerticalAlignment.TextTop => parentFont.Ascent - own.AboveBaseline,
-                _ => own.BelowBaseline - (parentFont.Height - parentFont.Ascent)
-            };
+            return RaiseByItsExtent(keyword, parentFont, isCentral ? FromTheCenter(own, box.ActualFont) : own, isCentral);
         }
 
         /// <summary>
@@ -8390,7 +8642,7 @@ namespace PeachBrackets.Html.Dom
         /// inline's, up to but not including <paramref name="blockBox"/>, which owns the line. Inside an inline aligned to an edge of the line it is the raise from that
         /// inline's own baseline (<see cref="AlignsItsTextToAnEdge"/>).
         /// </summary>
-        private static double CumulativeRaiseOf(CssBox box, CssBox blockBox)
+        private static double CumulativeRaiseOf(CssBox box, CssBox blockBox, bool isCentral = false)
         {
             var total = 0d;
 
@@ -8398,7 +8650,7 @@ namespace PeachBrackets.Html.Dom
             {
                 if (ReferenceEquals(inline, blockBox) || AlignsItsTextToAnEdge(inline)) return total;
 
-                total += OwnRaiseOf(inline);
+                total += OwnRaiseOf(inline, isCentral);
             }
 
             // The line's owner is not above this box, so no inline between them is enclosing it.
@@ -8413,10 +8665,10 @@ namespace PeachBrackets.Html.Dom
         /// <paramref name="lineOwner"/>: nothing for the owner itself or for a box outside it, which the
         /// line's own alignment (a table cell's, say) governs rather than a raise.
         /// </summary>
-        private static double EnclosingRaiseOf(CssBox box, CssBox lineOwner) =>
+        private static double EnclosingRaiseOf(CssBox box, CssBox lineOwner, bool isCentral = false) =>
             ReferenceEquals(box, lineOwner) || box.ParentBox is not { } parent
                 ? 0
-                : CumulativeRaiseOf(parent, lineOwner);
+                : CumulativeRaiseOf(parent, lineOwner, isCentral);
 
         /// <summary><paramref name="extent"/> moved up by <paramref name="raise"/> (down when negative).</summary>
         private static LineBoxExtent RaisedBy(LineBoxExtent extent, double raise) =>
@@ -8557,6 +8809,25 @@ namespace PeachBrackets.Html.Dom
                     _ => word.Top + shift
                 };
             }
+        }
+
+        /// <summary>
+        /// Whether nothing stands after <paramref name="lineBreak"/> in the inline content of <paramref name="blockBox"/>. The line such a break opens holds nothing, and takes no room.
+        /// </summary>
+        private static bool EndsItsBlock(CssRect lineBreak, CssBox blockBox)
+        {
+            var box = lineBreak.OwnerBox;
+            if (!ReferenceEquals(box.Words[^1], lineBreak)) return false;
+
+            for (; !ReferenceEquals(box, blockBox) && box.ParentBox is { } parent; box = parent)
+            {
+                for (var i = parent.Boxes.Count - 1; !ReferenceEquals(parent.Boxes[i], box); i--)
+                {
+                    if (parent.Boxes[i] is { IsOutOfFlow: false } after && !after.IsSpaceOrEmpty) return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -9255,7 +9526,7 @@ namespace PeachBrackets.Html.Dom
                                 coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak);
                         }
 
-                        var overflows = b.WhiteSpacePermitsWrapping
+                        var overflows = (b.WhiteSpacePermitsWrapping || LastContentWordOf(coordinates.Line, out _) is { OwnerBox.IsTheTextOfAWordBreak: true })
                                          && coordinates.CurrentX + word.Width - TrailingLetterSpacing(word) + rightSpacing + clonedTrailing > actualLimitRight + LineFitTolerance
                                          && (!b.PreservedSpacesHang || !word.IsSpaces);
 
@@ -9420,7 +9691,7 @@ namespace PeachBrackets.Html.Dom
 
                             // <br clear>: what follows the break starts below the floats it clears (the HTML Standard maps the attribute to
                             // `clear`; the break's line is extended to them, so a block after it starts there too).
-                            if (word.IsLineBreak && (b.IsBrElement ? b : b.ParentBox is { IsBrElement: true } parentBreak ? parentBreak : null) is { } br
+                            if (word.IsLineBreak && ElementOf(word) is { } br
                                 && br.EffectiveClear != ClearMode.None)
                             {
                                 ClearAfterBreak(blockBox, br, coordinates);
@@ -9716,7 +9987,7 @@ namespace PeachBrackets.Html.Dom
                             // of it moves to the next fragmentainer rather than leaving its shorter words
                             // behind. A line too deep for any fragmentainer is not moved, since it would
                             // straddle again on every one (LineFitsNoFragmentainer).
-                            var straddles = word.WouldStraddleFragmentainer();
+                            var straddles = word.WouldStraddleFragmentainer() && !(word.IsLineBreak && wordOpensTheLine && EndsItsBlock(word, blockBox));
                             var lineFitsNowhere = straddles
                                 && word.LineFitsNoFragmentainer(coordinates.Line.FlowTop ?? word.Top);
 
@@ -11735,6 +12006,10 @@ namespace PeachBrackets.Html.Dom
 
             switch (textAlign)
             {
+                case HorizontalAlignment.Left:
+                    // A right-to-left line too long for its box starts at the right all the same.
+                    if (lineBox.OwnerBox.Direction.Value == DirectionMode.Rtl) ApplyRightAlignment(lineBox, onlyWhatDoesNotFit: true);
+                    break;
                 case HorizontalAlignment.Right:
                     ApplyRightAlignment(lineBox);
                     break;
@@ -12242,8 +12517,11 @@ namespace PeachBrackets.Html.Dom
         {
             // A vertical column's inline-start edge is physical bottom under direction:rtl, so that is the
             // pair start/end - and text-align-last's own start/end - resolve against here.
-            var towardStart = finalFrame.InlineStartIsBottom ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            var towardEnd = finalFrame.InlineStartIsBottom ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            // Left is the top, except in sideways-lr, whose lines run upwards (css-writing-modes-4 section 6.4).
+            var leftIsAtBottom = lineBox.OwnerBox.WritingMode.Value == WritingMode.SidewaysLr;
+            var startsAtLeft = finalFrame.InlineStartIsBottom == leftIsAtBottom;
+            var towardStart = startsAtLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            var towardEnd = startsAtLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
 
             // See ApplyHorizontalAlignment's own IsReplacedBlockWrapper remarks - the same css-text-3
             // §6.1 reasoning exempts this synthetic wrapper's column from text-align/text-align-last
@@ -12279,10 +12557,10 @@ namespace PeachBrackets.Html.Dom
             switch (textAlign)
             {
                 case HorizontalAlignment.Left:
-                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: false, clientTop, clientBottom);
+                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: leftIsAtBottom, clientTop, clientBottom);
                     break;
                 case HorizontalAlignment.Right:
-                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: true, clientTop, clientBottom);
+                    ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: !leftIsAtBottom, clientTop, clientBottom);
                     break;
                 case HorizontalAlignment.Center:
                     ApplyVerticalCenterAlignment(lineBox, finalFrame, clientTop, clientBottom);
@@ -12310,6 +12588,9 @@ namespace PeachBrackets.Html.Dom
             if (lineBox.Words.Count == 0) return;
 
             var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
+
+            // What does not fit runs over the end of the line, never over its start (css-text-3 section 6.1).
+            if (contentBottom - contentTop > clientBottom - clientTop) toBottom = finalFrame.InlineStartIsBottom;
             var targetTop = toBottom ? clientBottom - (contentBottom - contentTop) : clientTop;
             var diff = targetTop - contentTop;
 
@@ -12346,6 +12627,12 @@ namespace PeachBrackets.Html.Dom
             var (contentTop, contentBottom) = GetColumnContentExtent(lineBox, finalFrame);
             var availableExtent = clientBottom - clientTop;
             var contentExtent = contentBottom - contentTop;
+            if (contentExtent > availableExtent)
+            {
+                ApplyVerticalFlushAlignment(lineBox, finalFrame, toBottom: finalFrame.InlineStartIsBottom, clientTop, clientBottom);
+                return;
+            }
+
             var diff = clientTop + (availableExtent - contentExtent) / 2 - contentTop;
 
             if (!(Math.Abs(diff) > 0)) return;
@@ -13873,17 +14160,9 @@ namespace PeachBrackets.Html.Dom
             var right = line.AlignmentRight - (isRtl ? indent : 0);
             var diff = (right - LineContentEnd(line)) / 2;
 
-            // right - lastWord.Right is, by construction, exactly the shift needed to center the line
-            // around its target - there is no direction in which a nonzero diff should be discarded. The
-            // previous positive-only guard assumed natural (pre-alignment, left-to-right-flowing) placement
-            // is never further right than the target, which holds whenever the line's content fits; an
-            // overflowing line (an unbreakable nowrap run wider than the box) needs the same negative-diff
-            // shift to center around the overflow, spilling symmetrically past both edges instead of being
-            // left un-shifted at its natural position. Mirrors ApplyRightAlignment's identical fix (issue
-            // #797/#840) - a uniform shift like this one can never overlap words (every word moves by the
-            // same amount, so their relative order and spacing are preserved), unlike
-            // ApplyJustifyAlignment's own per-word spacing, which needed a different fix for the same
-            // underlying issue.
+            // A line too long for its box is not centred: it starts at the line's start and runs over its end (css-text-3 section 6.1).
+            if (diff < 0) diff = isRtl ? diff * 2 : 0;
+
             if (!(Math.Abs(diff) > 0)) return;
 
             ShiftLineContentLeft(line, diff);
@@ -13893,7 +14172,8 @@ namespace PeachBrackets.Html.Dom
         /// Applies right alignment to the text on the line-box
         /// </summary>
         /// <param name="line"></param>
-        private static void ApplyRightAlignment(CssLineBox line)
+        /// <param name="onlyWhatDoesNotFit">Leave a line that fits where it is.</param>
+        private static void ApplyRightAlignment(CssLineBox line, bool onlyWhatDoesNotFit = false)
         {
             if (line.Words.Count == 0 && !HasAtomicLineUnit(line))
                 return;
@@ -13918,15 +14198,8 @@ namespace PeachBrackets.Html.Dom
             var right = line.AlignmentRight - (isRtl ? indent : 0);
             var diff = right - LineContentEnd(line);
 
-            // right - lastWord.Right is, by construction, exactly the shift needed to flush the line to
-            // its target right edge - there is no direction in which a nonzero diff should be discarded.
-            // The previous positive-only guard assumed natural (pre-alignment, always left-to-right-flowing)
-            // placement is never further right than the target, which holds whenever the line's content
-            // fits; a line wider than its container (an overflowing nowrap line, or one unbreakable word
-            // wider than the box) needs the same negative-diff shift to stay flush-right and spill past the
-            // *left* edge instead of being left un-shifted at its natural position, spilling past the right
-            // edge like left-aligned content would. Mirrors ApplyVerticalFlushAlignment's identical fix
-            // (issue #797) for the horizontal axis - see that method's own remarks for the full reasoning.
+            // A line too long for its box starts at the line's start and runs over its end (css-text-3 section 6.1), which is the left edge only where the text runs from the right.
+            if (diff < 0 ? !isRtl : onlyWhatDoesNotFit) return;
             if (!(Math.Abs(diff) > 0)) return;
 
             ShiftLineContentLeft(line, diff);

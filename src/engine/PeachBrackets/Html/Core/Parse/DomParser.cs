@@ -3943,6 +3943,9 @@ namespace PeachBrackets.Html.Parse
                 return;
             }
 
+            // A line of vertical text that holds nothing but its break is a line without this: the newline of the generated content makes it, and a second one would make another.
+            if (box.WritingMode.Value.IsVertical() && box.Boxes.Count > 0) return;
+
             var previousSibling = DomUtils.GetPreviousSibling(box);
 
             if (previousSibling is null or { IsBlock: true })
@@ -4286,8 +4289,8 @@ namespace PeachBrackets.Html.Parse
             {
                 if (!IsAnonymousTextRun(box.Boxes[i])) continue;
 
-                // A single run is already its own anonymous item - see the remarks above.
-                if (i + 1 >= box.Boxes.Count || !IsAnonymousTextRun(box.Boxes[i + 1])) continue;
+                // A single run is already its own anonymous item - see the remarks above. A line break is not: it is a break in a line of the item.
+                if (box.Boxes[i].HtmlTag is null && (i + 1 >= box.Boxes.Count || !IsAnonymousTextRun(box.Boxes[i + 1]))) continue;
 
                 var wrapper = CssBox.CreateBlock(box, null, box.Boxes[i++]);
                 while (i < box.Boxes.Count && IsAnonymousTextRun(box.Boxes[i]))
@@ -4297,8 +4300,14 @@ namespace PeachBrackets.Html.Parse
             }
         }
 
+        /// <summary>
+        /// Whether <paramref name="box"/> is part of a sequence of text in a flex or grid container: text, or a <c>br</c> or <c>wbr</c>, which browsers take for text too, so that the lines
+        /// before and after a <c>br</c> are one item.
+        /// </summary>
         private static bool IsAnonymousTextRun(CssBox box) =>
-            box.HtmlTag is null && !box.IsPseudoElement && box.Text is not null;
+            box.HtmlTag is null
+                ? !box.IsPseudoElement && box.Text is not null
+                : (box.IsBrElement || box.HtmlTag.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase)) && box is { IsInline: true, IsOutOfFlow: false };
 
         /// <summary>
         /// Whether <paramref name="box"/> is one of the inline boxes an anonymous block is created to hold.

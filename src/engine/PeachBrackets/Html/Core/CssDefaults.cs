@@ -232,6 +232,8 @@ namespace PeachBrackets.Html
             mark            { background-color: yellow; color: black }
             
             br:before       { content: "\A" }
+            wbr:before      { content: "\200B" }
+            nobr            { white-space: nowrap }
             q:before        { content: open-quote }
             q:after         { content: close-quote }
             :before, :after { white-space: pre-line }

@@ -55,11 +55,11 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// Minimum overlap between a rectangle and a content band for the rectangle to be considered
-        /// part of that band. Matches <c>CssBox.IsRectVisible</c>'s own epsilon, so the fragment tree
-        /// contains exactly the rectangles the painter would have drawn — a rectangle that merely
-        /// touches a band edge belongs to the neighbouring band alone, not to both.
+        /// part of that band: a rectangle that merely touches a band edge belongs to the neighbouring band alone,
+        /// not to both. Wider than the noise of what is made of measured words, whose advances are single
+        /// precision: a box that ends with one at the foot of a page reached 7e-6 past it.
         /// </summary>
-        private const double BandOverlapEpsilon = 1e-6;
+        private const double BandOverlapEpsilon = 1e-4;
 
         /// <summary>
         /// Tolerance for deciding that a decoration rectangle's edge coincides with the unbroken box's own
@@ -184,8 +184,13 @@ namespace PeachBrackets.Html.Fragmentation
                     && Math.Abs(placedEarlier.Left - rect.Left) <= EdgeEpsilon && Math.Abs(placedEarlier.Top - rect.Top) <= EdgeEpsilon;
             }
 
+            /// <summary>Whether <paramref name="rect"/> is in this fragmentainer.</summary>
+            /// <remarks>
+            /// The strips of a vertical container follow one another along its lines, and each states the lines it holds. A line too long for its strip overflows it at the
+            /// foot, as one of a horizontal column does at its side, and still belongs to the strip that holds it: how far down it is says nothing.
+            /// </remarks>
             internal bool Contains(Rect rect) =>
-                Math.Min(rect.Bottom, Bottom) - Math.Max(rect.Top, Top) > BandOverlapEpsilon
+                (BlockAxisIsHorizontal && rect.Height > BandOverlapEpsilon || Math.Min(rect.Bottom, Bottom) - Math.Max(rect.Top, Top) > BandOverlapEpsilon)
                 && ContainsInlineAxis(rect);
 
             private bool ContainsInlineAxis(Rect rect)
@@ -1615,6 +1620,27 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             return slot is not null;
+        }
+
+        /// <summary>
+        /// Moves what the columns of <paramref name="contextRoot"/>, a box of vertical text, hold with the box. They state the places of their content themselves, since the boxes hold those of
+        /// the last column alone, and a vertical box is placed once its width is known, which is after its columns.
+        /// </summary>
+        internal void MoveVerticalColumns(CssBox contextRoot, double dx, double dy)
+        {
+            foreach (var (key, instances) in _capturedInstances)
+            {
+                if (!ReferenceEquals(key.Root, contextRoot)) continue;
+
+                for (var i = 0; i < instances.Count; i++)
+                {
+                    var region = instances[i].Region;
+                    if (!region.BlockAxisIsHorizontal || instances[i].DetachedSourceRoot is not null) continue;
+
+                    instances[i].Geometry.Translate(dx, dy);
+                    instances[i] = instances[i] with { Region = region with { Top = region.Top + dy, Bottom = region.Bottom + dy, Left = region.Left + dx, Right = region.Right + dx } };
+                }
+            }
         }
 
         /// <summary>

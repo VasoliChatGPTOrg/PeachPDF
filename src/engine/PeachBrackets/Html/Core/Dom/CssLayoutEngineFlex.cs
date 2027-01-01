@@ -261,7 +261,7 @@ namespace PeachBrackets.Html.Dom
             double? resolvedHeight =
                 hasExplicitHeight || CssLayoutEngine.TryGetAspectRatioHeight(_flexBox, out _)
                     ? CssLayoutEngine.GetBoxHeight(_flexBox)
-                    : null;
+                    : _flexBox.InlineExtentGivenByItsContainer;
             bool hasDefiniteHeight = resolvedHeight is not null;
             if (hasDefiniteHeight)
             {
@@ -318,6 +318,7 @@ namespace PeachBrackets.Html.Dom
             {
                 ItemContentCommit.UnpinIfPinned(rawItem);
                 rawItem.AlgorithmicDefiniteHeight = null;
+                StateTheRoomForLines(rawItem, hasDefiniteHeight);
             }
 
             // A wrapping row can only know which page a line lands on once it has been laid out, and the
@@ -332,7 +333,7 @@ namespace PeachBrackets.Html.Dom
             List<double>? hints = null;
             var initialBottom = _flexBox.ActualBottom;
             List<FlexLine> lines;
-            var growIntoMinHeight = false;
+            var mainSizeIsSettled = false;
 
             for (var attempt = 0; ; attempt++)
             {
@@ -348,8 +349,21 @@ namespace PeachBrackets.Html.Dom
                 foreach (var box in rawItems)
                     items.Add(await MeasureFlexItem(g, box, mainSize, mainSizeIndefinite));
 
+                if (mainSizeIndefinite && _flexBox.WritingMode.Value.IsVertical())
+                {
+                    // The lines of a container in vertical text run along its height, which fits its content into the room there is, as the width of one in horizontal text does
+                    // (css-flexbox-1 section 9.9.1): what the items share is that size, whatever their `flex-basis` says.
+                    var content = Math.Max(0, items.Count - 1) * ParseMainGap(0);
+                    foreach (var item in items) content += await MaxContentContributionAlongTheLines(g, item) + item.MarginBefore + item.MarginAfter;
+
+                    mainSize = _flexBox.FitInlineExtent(content);
+                    mainSizeIsSettled = true;
+
+                    for (var i = 0; i < items.Count; i++) items[i] = await MeasureFlexItem(g, items[i].Box, mainSize, mainSizeIndefinite: false);
+                }
+
                 // For column with indefinite main size, mainSize = sum of hypothetical sizes (no grow/shrink) + gaps
-                if (mainSizeIndefinite)
+                else if (mainSizeIndefinite)
                 {
                     // Nothing in it is stretched or shrunk, and the smallest height an item may have still counts: `flex: 1` starts from nothing.
                     await ResolveColumnAutoMinimums(g, new FlexLine(items), 0, itemsFlex: false, overflows: false);
@@ -362,7 +376,7 @@ namespace PeachBrackets.Html.Dom
                     // An auto-height column is as tall as its items - unless its `min-height` is taller (CSS Flexbox 1 section 9.2 step 3 clamps
                     // the container's main size by its min and max). The items then have free space to grow into, so a `flex: 1` item pushes the
                     // footer after it to the bottom of a `min-height: 100dvh` body. A percentage minimum has nothing to resolve against here.
-                    growIntoMinHeight = false;
+                    mainSizeIsSettled = false;
                     if (!_mainAxisIsPhysicalX && CssValueParser.IsValidLength(_flexBox.MinHeight) && !CssValueParser.DependsOnPercentage(_flexBox.MinHeight))
                     {
                         var minContent = CssValueParser.ParseLength(_flexBox.MinHeight, 0, _flexBox) + _flexBox.ActualBoxSizeIncludedHeight
@@ -371,7 +385,7 @@ namespace PeachBrackets.Html.Dom
                         if (minContent > mainSize + 0.01)
                         {
                             mainSize = minContent;
-                            growIntoMinHeight = true;
+                            mainSizeIsSettled = true;
                         }
                     }
                 }
@@ -388,7 +402,7 @@ namespace PeachBrackets.Html.Dom
                 {
                     // Already resolved line by line: each line's own measure is what it resolves against.
                 }
-                else if (!mainSizeIndefinite || growIntoMinHeight)
+                else if (!mainSizeIndefinite || mainSizeIsSettled)
                 {
                     foreach (var line in lines)
                         await ResolveFlexibleLengths(g, line, mainSize);
@@ -461,7 +475,7 @@ namespace PeachBrackets.Html.Dom
 
                 // Phase 7: justify-content — main-axis positions
                 foreach (var line in lines)
-                    ComputeMainOffsets(line, line.MainSize ?? mainSize, mainSizeIndefinite && !growIntoMinHeight);
+                    ComputeMainOffsets(line, line.MainSize ?? mainSize, mainSizeIndefinite && !mainSizeIsSettled);
 
                 // Phase 8: align-items / align-self — cross-axis positions
                 foreach (var line in lines)
@@ -646,6 +660,9 @@ namespace PeachBrackets.Html.Dom
         }
 
         private const int MaxPerPageAttempts = 3;
+
+        /// <summary>The room for the lines of a vertical item that is measured at the length of its content: more than any text needs.</summary>
+        internal const double UnlimitedLineRoom = 1e6;
 
         /// <summary>
         /// The measure - the content width a container starting at <paramref name="top"/> would have -
@@ -1155,16 +1172,24 @@ namespace PeachBrackets.Html.Dom
                     if (await ReplacedContentSuggestionAsync(g, item) is not { } suggestion) continue;
                     content = suggestion;
                 }
+                else if (box.WritingMode.Value.IsVertical())
+                {
+                    // The height of vertical text is the length of its lines: what it cannot be less than is its longest word, as with the width of horizontal text.
+                    if (!hypotheticalFromAuto) await ResizeItemToItsContent(g, item);
+                    content = box.ActualBoxSizingHeight;
+
+                    if (box.WhiteSpacePermitsWrapping)
+                    {
+                        await ResizeItem(g, item, 0);
+                        content = Math.Min(content, box.MinContentExtentAfterLayoutWithoutRoom());
+                    }
+
+                    await ResizeItem(g, item, item.FlexBaseSize);
+                }
                 else if (!hypotheticalFromAuto)
                 {
-                    var saved = box.Height;
-                    box.Height = Keywords.Auto;
-                    box.Location = new PaintPoint(_flexBox.ClientLeft, _flexBox.ClientTop);
-                    box.ActualBottom = box.Location.Y;
-                    box.RectanglesReset();
-                    await PerformLayoutBlockified(g, box);
+                    await ResizeItemToItsContent(g, item);
                     content = box.ActualBoxSizingHeight;
-                    box.Height = saved;
 
                     await ResizeItem(g, item, item.FlexBaseSize);
                 }
@@ -1217,6 +1242,65 @@ namespace PeachBrackets.Html.Dom
         /// next to content that already fills the line still leaves the item its content (see <see cref="DistributeFlex"/>).
         /// </summary>
         private static void RecordAutoMinimum(FlexItem item, double minimum) => item.AutoMinMainSize = minimum;
+
+        /// <summary>
+        /// States how long the lines of <paramref name="item"/>, one in vertical text, may be while nothing gives it a height: as long as they are where they run along the main axis, which
+        /// shares the room out afterwards, and as long as the container is high where they run across it.
+        /// </summary>
+        private void StateTheRoomForLines(CssBox item, bool hasDefiniteHeight)
+        {
+            if (!item.WritingMode.Value.IsVertical()) return;
+
+            item.StripInlineExtent = null;
+
+            if (!_mainAxisIsPhysicalX)
+            {
+                item.VerticalInlineRoom = UnlimitedLineRoom;
+                return;
+            }
+
+            var room = hasDefiniteHeight ? _flexBox.ClientBottom - _flexBox.ClientTop : _flexBox.WritingMode.Value.IsVertical() ? _flexBox.VerticalLineRoom() : (double?)null;
+            item.VerticalInlineRoom = room is { } known
+                ? Math.Max(1, known - item.ActualMarginTop - item.ActualMarginBottom - item.ActualPaddingTop - item.ActualPaddingBottom - item.ActualBorderTopWidth - item.ActualBorderBottomWidth)
+                : null;
+        }
+
+        /// <summary>The border-box height an item has in a container as high as its content: its <c>height</c>, or the length of its lines, within its <c>min-height</c> and <c>max-height</c>.</summary>
+        private async ValueTask<double> MaxContentContributionAlongTheLines(Canvas g, FlexItem item)
+        {
+            var box = item.Box;
+            double size;
+
+            if (CssValueParser.IsValidLength(box.Height) && !CssValueParser.DependsOnPercentage(box.Height))
+            {
+                size = CssValueParser.ParseLength(box.Height, 0, box) + MainBoxSizeIncluded(box);
+            }
+            else
+            {
+                await ResizeItemToItsContent(g, item);
+                size = box.ActualBoxSizingHeight;
+            }
+
+            if (CssValueParser.IsValidLength(box.MaxHeight) && !CssValueParser.DependsOnPercentage(box.MaxHeight))
+                size = Math.Min(size, CssValueParser.ParseLength(box.MaxHeight, 0, box) + MainBoxSizeIncluded(box));
+            if (CssValueParser.IsValidLength(box.MinHeight) && !CssValueParser.DependsOnPercentage(box.MinHeight))
+                size = Math.Max(size, CssValueParser.ParseLength(box.MinHeight, 0, box) + MainBoxSizeIncluded(box));
+
+            return size;
+        }
+
+        /// <summary>Lays an item of a container whose main axis is the height out at the height of its content.</summary>
+        private async ValueTask ResizeItemToItsContent(Canvas g, FlexItem item)
+        {
+            var box = item.Box;
+            var saved = box.Height;
+            box.Height = Keywords.Auto;
+            box.Location = new PaintPoint(_flexBox.ClientLeft, _flexBox.ClientTop);
+            box.ActualBottom = box.Location.Y;
+            box.RectanglesReset();
+            await PerformLayoutBlockified(g, box);
+            box.Height = saved;
+        }
 
         private async ValueTask ResizeItem(Canvas g, FlexItem item, double finalSize)
         {
@@ -1273,6 +1357,9 @@ namespace PeachBrackets.Html.Dom
 
             // Only auto-width items shrink; a definite width is already the item's cross size.
             if (CssValueParser.IsValidLength(box.Width)) return;
+
+            // A box of vertical text is as wide as its lines are, and it has as many as its height makes.
+            if (box.WritingMode.Value.IsVertical() && !box.IsLaidOutAsItsOwnWord) return;
 
             // Available cross size: the container's inner width minus the item's own cross margins (0 when
             // the container cross size is unknown → no cap). Subtracting the margins keeps an overflowing item

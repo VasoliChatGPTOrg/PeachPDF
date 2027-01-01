@@ -879,6 +879,12 @@ namespace PeachBrackets.Html.Dom
                 word.Top += dy;
             }
 
+            if (line.ClosingBreak is { } closingBreak && !ReferenceEquals(closingBreak, line.Words[0]))
+            {
+                closingBreak.Left += dx;
+                closingBreak.Top += dy;
+            }
+
             foreach (var box in line.Rectangles.Keys.ToList())
             {
                 var rect = line.Rectangles[box];

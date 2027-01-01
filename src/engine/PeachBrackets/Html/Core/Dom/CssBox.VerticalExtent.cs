@@ -35,6 +35,17 @@ namespace PeachBrackets.Html.Dom
             ?? (HtmlContainer?.PageSize.Height ?? 1) - VerticalInlineEdges - Math.Max(0, ActualMarginTop) - Math.Max(0, ActualMarginBottom));
 
         /// <summary>
+        /// The height (border box) that the block around this vertical box gives it, for a container that lays out its content itself, or null for a box as long as its content along the lines.
+        /// </summary>
+        internal double? InlineExtentGivenByItsContainer => WritingMode.Value.IsVertical() && StripInlineExtent is { } extent ? extent + VerticalInlineEdges : null;
+
+        /// <summary>
+        /// How long this vertical box is along its lines after it was laid out with no room, so that each line holds one word: its min-content size there, which no narrower box can have.
+        /// </summary>
+        internal double MinContentExtentAfterLayoutWithoutRoom() =>
+            GetMaximumBottom(this, Location.Y) - Location.Y + ActualPaddingBottom + ActualBorderBottomWidth;
+
+        /// <summary>
         /// The root element and the body of a printed document are as long as the page along their lines, whatever they hold: their writing mode is that of the page
         /// (<see href="https://www.w3.org/TR/css-writing-modes-4/#principal-flow">CSS Writing Modes 4 section 8</see>), so they are not orthogonal flows sized to their content.
         /// </summary>
@@ -62,6 +73,41 @@ namespace PeachBrackets.Html.Dom
         internal bool IsRootOrBodyOfTheDocument => IsTheElement("html") || IsTheElement("body") && ParentBox?.IsTheElement("html") == true;
 
         private bool IsInFlow => !IsOutOfFlow && !PositionAssignedByEngine;
+
+        /// <summary>How long the lines of this box of vertical text are when its content wants <paramref name="content"/>: no longer than the room it has, within its <c>min-height</c> and <c>max-height</c>.</summary>
+        internal double FitInlineExtent(double content) => WithinStatedInlineExtents(Math.Min(content, VerticalLineRoom()));
+
+        /// <summary>A length along the lines of this box of vertical text, kept within its <c>min-height</c> and <c>max-height</c>.</summary>
+        private double WithinStatedInlineExtents(double extent)
+        {
+            var most = DeclaredVerticalInlineExtent(MaxHeight, null) ?? double.PositiveInfinity;
+            var least = DeclaredVerticalInlineExtent(MinHeight, null) ?? 0;
+
+            return Math.Max(least, Math.Min(most, extent));
+        }
+
+        /// <summary>The floats that stand side by side along one line of vertical text, which a box of the size of its content is long enough for (css-sizing-3 section 5.1).</summary>
+        internal struct FloatsAlongALine
+        {
+            private double _left;
+            private double _right;
+
+            /// <summary>Takes in a float that has been laid out, which starts its side again when it clears it, and gives how long all of them are.</summary>
+            internal double With(CssBox floated)
+            {
+                if (floated.EffectiveClear is ClearMode.Left or ClearMode.Both) _left = 0;
+                if (floated.EffectiveClear is ClearMode.Right or ClearMode.Both) _right = 0;
+
+                var along = floated.ActualBottom - floated.Location.Y + floated.ActualMarginTop + floated.ActualMarginBottom;
+                if (floated.EffectiveFloatSide == Floating.Right) _right += along;
+                else _left += along;
+
+                return _left + _right;
+            }
+        }
+
+        /// <summary>Whether this box is being laid out only for how long its content is: it is laid out again once the box around it knows its own length.</summary>
+        internal bool IsMeasuredAlongItsLines => VerticalInlineRoom is not null && StripInlineExtent is null;
 
         /// <summary>The content size along the lines that <paramref name="declared"/> states for this box, or null for one that states none (a percentage of an unknown size does not).</summary>
         private double? DeclaredVerticalInlineExtent(string declared, double? basis)
@@ -91,8 +137,26 @@ namespace PeachBrackets.Html.Dom
             else child.VerticalInlineRoom = Math.Max(1, Math.Max(least, Math.Min(most, available)));
         }
 
+        /// <summary>
+        /// States how long this block and the ones its first child's margin is in are before that margin is asked for: a percentage in one is of the length of the lines of the
+        /// box around it (CSS 2.1 section 8.3). Each of them gets its length again when it is placed.
+        /// </summary>
+        private void StateInlineExtentsForTheStartMargin(PhysicalSide startSide, double? stripExtent, double room, double? percentageBasis)
+        {
+            if (!WritingMode.Value.IsVertical() || ChildWithAdjoiningStartMargin(startSide, emptyBefore: null) is null) return;
+
+            StateInlineExtentOf(this, stripExtent, room, percentageBasis);
+
+            var around = this;
+            for (var depth = 0; depth < 1000 && around.ChildWithAdjoiningStartMargin(startSide, emptyBefore: null) is { } child; depth++)
+            {
+                StateInlineExtentOf(child, around.StripInlineExtent, around.StripInlineExtent ?? around.VerticalLineRoom(), around.StripInlineExtent);
+                around = child;
+            }
+        }
+
         /// <summary>Shares out what <paramref name="child"/> leaves of the inline axis of its container to its <c>auto</c> margins there (CSS 2.1 section 10.3.3 along the lines).</summary>
-        private static void PlaceByAutoInlineMargins(CssBox child, double extent, bool startsAtBottom)
+        internal static void PlaceByAutoInlineMargins(CssBox child, double extent, bool startsAtBottom)
         {
             var (start, end) = startsAtBottom ? (child.MarginBottom.Value, child.MarginTop.Value) : (child.MarginTop.Value, child.MarginBottom.Value);
             if (!start.IsKeyword) return;

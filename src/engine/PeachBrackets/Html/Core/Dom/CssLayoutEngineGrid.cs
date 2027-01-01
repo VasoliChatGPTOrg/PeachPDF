@@ -177,7 +177,7 @@ namespace PeachBrackets.Html.Dom
             var resolvedHeight = CssValueParser.IsValidLength(_gridBox.Height)
                                  || CssLayoutEngine.TryGetAspectRatioHeight(_gridBox, out _)
                 ? CssLayoutEngine.GetBoxHeight(_gridBox)
-                : null;
+                : _gridBox.InlineExtentGivenByItsContainer;
             var hasDefiniteHeight = resolvedHeight is not null;
 
             // The block axis is the height of a horizontal grid and the width of a vertical one, and what
@@ -278,7 +278,9 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                (explicitColDefs, autoFitRange) = ResolveColumnTemplate(colTemplate, contentWidth, columnGap);
+                (explicitColDefs, autoFitRange) = inlineIsIndefinite
+                    ? ResolveTemplateOfUnknownHeight(colTemplate, columnGap)
+                    : ResolveColumnTemplate(colTemplate, contentWidth, columnGap);
             }
 
             // A row template's repeat(auto-fill|auto-fit, ...) repeats as often as fits the container's definite block size, and once without one.
@@ -290,7 +292,9 @@ namespace PeachBrackets.Html.Dom
             }
             else if (rowTemplate is { AutoRepeat: not GridAutoRepeatKind.None } && !_vertical)
             {
-                (explicitRowDefs, rowAutoFitRange) = ResolveColumnTemplate(rowTemplate, hasDefiniteBlock ? BlockContentSize : 0, rowGap);
+                (explicitRowDefs, rowAutoFitRange) = hasDefiniteBlock
+                    ? ResolveColumnTemplate(rowTemplate, BlockContentSize, rowGap)
+                    : ResolveTemplateOfUnknownHeight(rowTemplate, rowGap);
             }
             else
             {
@@ -393,9 +397,9 @@ namespace PeachBrackets.Html.Dom
                     await MeasureColumnIntrinsics(g, placements, colDefs, colCount, contentWidth, columnGap, colLineNames, FixedAreaHeightOf);
 
                 // A vertical grid with an auto height has no inline space to fill: it is as long as its
-                // columns' max-content sizes (css-grid-2 section 11.1 with an indefinite available space).
+                // columns' max-content sizes (css-grid-2 section 11.1 with an indefinite available space), as far as there is room for its lines.
                 if (inlineIsIndefinite)
-                    contentWidth = MaxContentInlineSize(colDefs, colMaxContent, collapsed, columnGap);
+                    contentWidth = _gridBox.FitInlineExtent(MaxContentInlineSize(colDefs, colMaxContent, collapsed, columnGap));
 
                 stretchColumns = IsStretch(_gridBox.JustifyContent.ToString());
             }
@@ -1617,13 +1621,10 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static void ExpandFlexibleRowsIndefinite(Track[] rows, List<(Placement Item, double Natural)> spanning, double rowGap)
         {
-            static double FlexOf(Track row) => !IsFlexTrack(row.Def) ? 0
-                : row.Def.Kind == GridTrackKind.Flex ? row.Def.Flex : row.Def.Max.Flex;
-
             double fraction = 0;
             foreach (var row in rows)
             {
-                var flex = FlexOf(row);
+                var flex = FlexOf(row.Def);
                 if (flex > 0) fraction = Math.Max(fraction, row.Size / Math.Max(flex, 1));
             }
 
@@ -1631,7 +1632,7 @@ namespace PeachBrackets.Html.Dom
             {
                 var first = Math.Max(0, item.RowStart);
                 var last = Math.Min(rows.Length, item.RowStart + item.RowSpan);
-                if (last - first < 2 || !Enumerable.Range(first, last - first).Any(r => FlexOf(rows[r]) > 0)) continue;
+                if (last - first < 2 || !Enumerable.Range(first, last - first).Any(r => FlexOf(rows[r].Def) > 0)) continue;
 
                 var bases = new double[last - first];
                 var flexes = new double[last - first];
@@ -1639,7 +1640,7 @@ namespace PeachBrackets.Html.Dom
                 for (var r = first; r < last; r++)
                 {
                     bases[r - first] = rows[r].Size;
-                    flexes[r - first] = FlexOf(rows[r]);
+                    flexes[r - first] = FlexOf(rows[r].Def);
                     if (flexes[r - first] <= 0) nonFlexSize += rows[r].Size;
                 }
 
@@ -1649,7 +1650,7 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var row in rows)
             {
-                var flex = FlexOf(row);
+                var flex = FlexOf(row.Def);
                 if (flex > 0) row.Size = Math.Max(row.Size, flex * fraction);
             }
         }
@@ -1659,17 +1660,22 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The length a vertical grid with an auto height takes: each fixed column at its length, every other
-        /// one at its max-content contribution, and the gaps between the columns that remain.
+        /// one at its max-content contribution, and the gaps between the columns that remain. The flexible ones keep their proportions, each at least as long as its content (section 12.7.1).
         /// </summary>
         private double MaxContentInlineSize(IReadOnlyList<GridTrackSize> defs, double[] maxContent, bool[] collapsed, double gap)
         {
-            double total = 0;
+            double total = 0, fraction = 0;
             var live = 0;
+            for (var i = 0; i < defs.Count; i++)
+                if (!collapsed[i] && IsFlexTrack(defs[i])) fraction = Math.Max(fraction, maxContent[i] / Math.Max(FlexOf(defs[i]), 1));
+
             for (var i = 0; i < defs.Count; i++)
             {
                 if (collapsed[i]) continue;
                 live++;
-                total += defs[i].Kind == GridTrackKind.Length ? ResolveFixedLength(defs[i], 0) : maxContent[i];
+                total += defs[i].Kind == GridTrackKind.Length ? ResolveFixedLength(defs[i], 0)
+                    : IsFlexTrack(defs[i]) ? Math.Max(maxContent[i], FlexOf(defs[i]) * fraction)
+                    : maxContent[i];
             }
 
             return total + (live > 1 ? gap * (live - 1) : 0);
@@ -3687,7 +3693,7 @@ namespace PeachBrackets.Html.Dom
         /// range of the repeated tracks so empty ones can be collapsed after placement.
         /// </summary>
         private (List<GridTrackSize> Defs, (int Start, int Length)? AutoFitRange) ResolveColumnTemplate(
-            GridTemplate? template, double contentWidth, double gap, int? repeatCount = null)
+            GridTemplate? template, double contentWidth, double gap, int? repeatCount = null, bool fills = false)
         {
             if (template is null)
                 return ([], null);
@@ -3715,7 +3721,8 @@ namespace PeachBrackets.Html.Dom
                 // repFloor already includes the group's internal gaps, so one more repetition costs the
                 // group's floor plus a single separating gap (not one gap per repeated track).
                 var perRepetition = repFloor + gap;
-                count = Math.Max(1, (int)Math.Floor((available + gap) / perRepetition));
+                var repetitions = (available + gap) / perRepetition;
+                count = Math.Max(1, (int)(fills ? Math.Ceiling(repetitions - 1e-6) : Math.Floor(repetitions)));
             }
 
             var defs = new List<GridTrackSize>();
@@ -3729,6 +3736,21 @@ namespace PeachBrackets.Html.Dom
                 ? ((int, int)?)(rangeStart, rangeLen)
                 : null;
             return (defs, autoFitRange);
+        }
+
+        /// <summary>
+        /// <see cref="ResolveColumnTemplate"/> for an axis along the height of a container that has no height of its own: as many repetitions as fit its <c>max-height</c>, or, with only a
+        /// <c>min-height</c>, as few as fill it (css-grid-1 section 7.2.3.2), else one.
+        /// </summary>
+        private (List<GridTrackSize> Defs, (int Start, int Length)? AutoFitRange) ResolveTemplateOfUnknownHeight(GridTemplate? template, double gap)
+        {
+            double? ContentOf(string declared) => declared != "0" && CssValueParser.IsValidLength(declared) && !CssValueParser.DependsOnPercentage(declared)
+                ? CssValueParser.ParseLength(declared, 0, _gridBox) + _gridBox.ActualBoxSizeIncludedHeight - PaddingBorderInline(_gridBox)
+                : null;
+
+            return ContentOf(_gridBox.MaxHeight) is { } most ? ResolveColumnTemplate(template, most, gap)
+                : ContentOf(_gridBox.MinHeight) is { } least ? ResolveColumnTemplate(template, least, gap, fills: true)
+                : ResolveColumnTemplate(template, 0, gap);
         }
 
         /// <summary>The definite floor size of a track for auto-fill/auto-fit repetition counting: a length/

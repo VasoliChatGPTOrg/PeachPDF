@@ -2703,6 +2703,42 @@ namespace PeachBrackets.Html.Dom
             _columnCount = Math.Max(_columnCount, _columnPlacementsColumnCount);
         }
 
+        /// <summary>Where the grid ends along the row axis by the <c>height</c> and <c>min-height</c> of the table (<c>width</c> in vertical text), or null for a table that states neither.</summary>
+        private double? StatedGridFarEdge()
+        {
+            // height/width's initial value is "auto", but min-height/min-width's is the literal string
+            // "0" (unlike height's "auto"), so IsValidLength alone is true for it on every table whether
+            // or not an author ever wrote it - see RowHeightFloor's own remarks on the identical trap.
+            // Excluded here purely to skip the GetBoxHeight/GetBoxWidth call on the overwhelmingly common
+            // table with no explicit size at all; unlike a row, a table safely went through
+            // PerformLayoutPrologue, so calling either resolver on _tableBox itself would still resolve
+            // correctly either way - the surplus check below is the real gate.
+            var sizeProperty = _isVertical ? _tableBox.Width : _tableBox.Height;
+            var minSizeProperty = _isVertical ? _tableBox.MinWidth : _tableBox.MinHeight;
+            var hasExplicitSize = CssValueParser.IsValidLength(sizeProperty);
+            var hasExplicitMinSize = minSizeProperty != "0" && CssValueParser.IsValidLength(minSizeProperty);
+            if (!hasExplicitSize && !hasExplicitMinSize) return null;
+
+            // The same number ApplyHeight's own generic epilogue call would already assign to
+            // _tableBox.ActualBottom/ActualRight for a non-shrinking table box - see its own remarks on
+            // the "maximum of specified and content" carve-out this mirrors, applied here one layer
+            // earlier so the extra size actually reaches row/cell/border geometry instead of only this
+            // bookkeeping field.
+            var resolvedSize =
+                (_isVertical ? CssLayoutEngine.GetBoxWidth(_tableBox) : CssLayoutEngine.GetBoxHeight(_tableBox))
+                ?? 0;
+
+            // It is the size of the rows with their border, which the captions come on top of (CSS 2.1 section 17.5.3 with 17.4): the one before them is in what they reached.
+            foreach (var caption in _topCaptions)
+            {
+                resolvedSize += _isVertical
+                    ? caption.ActualRight - caption.Location.X + caption.ActualMarginLeft + caption.ActualMarginRight
+                    : caption.ActualBottom - caption.Location.Y + caption.ActualMarginTop + caption.ActualMarginBottom;
+            }
+
+            return (_isVertical ? _tableBox.Location.X : _tableBox.Location.Y) + resolvedSize;
+        }
+
         /// <summary>
         /// The row-axis counterpart of <see cref="Distribute"/>: called once, by
         /// <see cref="PerformLayout"/>, right after this instance's own (natural, unfloored) pass has
@@ -2727,27 +2763,9 @@ namespace PeachBrackets.Html.Dom
         {
             floors = null;
 
-            // height/width's initial value is "auto", but min-height/min-width's is the literal string
-            // "0" (unlike height's "auto"), so IsValidLength alone is true for it on every table whether
-            // or not an author ever wrote it - see RowHeightFloor's own remarks on the identical trap.
-            // Excluded here purely to skip the GetBoxHeight/GetBoxWidth call on the overwhelmingly common
-            // table with no explicit size at all; unlike a row, a table safely went through
-            // PerformLayoutPrologue, so calling either resolver on _tableBox itself would still resolve
-            // correctly either way - the surplus check below is the real gate.
-            var sizeProperty = _isVertical ? _tableBox.Width : _tableBox.Height;
-            var minSizeProperty = _isVertical ? _tableBox.MinWidth : _tableBox.MinHeight;
-            var hasExplicitSize = CssValueParser.IsValidLength(sizeProperty);
-            var hasExplicitMinSize = minSizeProperty != "0" && CssValueParser.IsValidLength(minSizeProperty);
-            if (!hasExplicitSize && !hasExplicitMinSize) return false;
+            if (StatedGridFarEdge() is not { } statedFarEdge) return false;
 
-            // The same number ApplyHeight's own generic epilogue call would already assign to
-            // _tableBox.ActualBottom/ActualRight for a non-shrinking table box - see its own remarks on
-            // the "maximum of specified and content" carve-out this mirrors, applied here one layer
-            // earlier so the extra size actually reaches row/cell/border geometry instead of only this
-            // bookkeeping field.
-            var resolvedSize =
-                (_isVertical ? CssLayoutEngine.GetBoxWidth(_tableBox) : CssLayoutEngine.GetBoxHeight(_tableBox))
-                ?? 0;
+            var resolvedSize = statedFarEdge - (_isVertical ? _tableBox.Location.X : _tableBox.Location.Y);
 
             double surplus;
 
@@ -2772,9 +2790,7 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                var rowAxisStart = _isVertical ? _tableBox.Location.X : _tableBox.Location.Y;
-                var desiredFarEdge = rowAxisStart + resolvedSize;
-                surplus = desiredFarEdge - _naturalGridFarEdge;
+                surplus = statedFarEdge - _naturalGridFarEdge;
             }
 
             // Also covers the ordinary case of a min-size smaller than content, and a plain size this
@@ -2985,14 +3001,20 @@ namespace PeachBrackets.Html.Dom
             foreach (var caption in _captionBoxes)
             {
                 double width;
-                if (CssValueParser.IsValidLength(caption.Width) && !CssValueParser.DependsOnPercentage(caption.Width))
-                    width = CssValueParser.ParseLength(caption.Width, 0, caption) + caption.ActualBoxSizeIncludedWidth;
+                var stated = CellInlineSize(caption);
+                if (CssValueParser.IsValidLength(stated) && !CssValueParser.DependsOnPercentage(stated))
+                    width = CssValueParser.ParseLength(stated, 0, caption) + (_isVertical ? caption.ActualBoxSizeIncludedHeight : caption.ActualBoxSizeIncludedWidth);
                 else if (!_isVertical)
                     width = await CssLayoutEngine.GetMinContentWidth(g, caption);
                 else
-                    continue;
+                    width = Math.Max(await MeasureVerticalCell(g, caption, 0), caption.MinContentExtentAfterLayoutWithoutRoom());
 
-                _leastCaptionWidth = Math.Max(_leastCaptionWidth, width + (_isVertical ? 0 : caption.ActualMarginLeft + caption.ActualMarginRight));
+                var most = _isVertical ? caption.MaxHeight : caption.MaxWidth;
+                if (CssValueParser.IsValidLength(most) && !CssValueParser.DependsOnPercentage(most))
+                    width = Math.Min(width, CssValueParser.ParseLength(most, 0, caption) + (_isVertical ? caption.ActualBoxSizeIncludedHeight : caption.ActualBoxSizeIncludedWidth));
+
+                _leastCaptionWidth = Math.Max(_leastCaptionWidth, width
+                    + (_isVertical ? caption.ActualMarginTop + caption.ActualMarginBottom : caption.ActualMarginLeft + caption.ActualMarginRight));
             }
         }
 
@@ -3000,13 +3022,11 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// Grows the columns until the table is as wide as its <c>min-width</c> (CSS 2.1 §10.4: the minimum wins over the maximum), the extra
-        /// shared in proportion to the widths the columns already have. A vertical table's minimum is its height, which another step settles.
+        /// shared in proportion to the widths the columns already have. A vertical table's <c>min-height</c> is settled by another step; its captions count here.
         /// </summary>
         private void EnforceMinimumTableWidth()
         {
-            if (_isVertical) return;
-
-            var minWidth = LeastTableWidth();
+            var minWidth = _isVertical ? _leastCaptionWidth : LeastTableWidth();
             if (minWidth <= 0) return;
             var widthSum = GetWidthSum();
             if (!(minWidth > widthSum + 0.1) || _columnWidths!.Length == 0) return;
@@ -3352,30 +3372,18 @@ namespace PeachBrackets.Html.Dom
 
                 if (_isVertical)
                 {
-                    caption.ActualBottom = columnAxisStart + columnAxisExtent;
-
-                    // A caption bypasses the ordinary block-flow frame (this method's own remarks), so
-                    // nothing else ever resolves its box model before LayoutContentAtItsAssignedPosition
-                    // runs - unlike an ordinary block child, ResolveOwnInlineSize never sees it. For
-                    // horizontal-tb that's fine: ActualRight above is exactly what CreateLineBoxes/FlowBox
-                    // consult for wrap width. But a caption inherits the table's own writing-mode too, so
-                    // for a vertical table its content dispatches to CreateVerticalLineBoxes, which reads
-                    // the CSS Height *string* (not ActualBottom) for its own wrap limit - CSS 2.1 §17.4's
-                    // "full width of the table" is the caption's own inline axis under this reinterpretation
-                    // (physical Y here), so it has to be stated as a real Height value or the caption
-                    // silently falls back to an auto one-page-tall wrap limit and then shrinks to content
-                    // instead of spanning the column axis. Formatted as "pt" (the identity unit for this
-                    // engine's own internal layout units) rather than "px", which resolves at 0.75pt and
-                    // would silently shrink this to 75% of the intended extent. columnAxisExtent is
-                    // already in caption's own internal layout coordinate space, which
-                    // CssValueParser's absolute-length resolution now scales by PixelsPerPoint on the
-                    // way back out (issue #814) - pre-divide by that same factor here so the re-parse
-                    // round-trips to this exact value instead of PixelsPerPoint times it.
-                    var captionPixelsPerPoint = caption.HtmlContainer?.RenderContext?.LayoutUnitsPerPoint ?? 1.0;
-                    caption.Height = (columnAxisExtent / captionPixelsPerPoint)
-                        .ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "pt";
+                    // The lines of a caption run along the table, which it is as long as (CSS 2.1 section 17.4) unless it states a height of its own.
+                    CssBox.StateInlineExtentOf(caption, columnAxisExtent, columnAxisExtent, columnAxisExtent);
+                    caption.Location = caption.Location with { Y = columnAxisStart + caption.ActualMarginTop };
+                    caption.ActualBottom = caption.Location.Y;
+                    if (CssLayoutEngine.GetBoxWidth(caption) is { } thickness) caption.ActualRight = caption.Location.X + thickness;
+                    else if (!caption.WritingMode.Value.IsVertical()) caption.ActualRight = caption.Location.X + await CssLayoutEngine.GetMaxContentWidth(g, caption);
 
                     await caption.LayoutContentAtItsAssignedPosition(g);
+
+                    var startsAtBottom = WritingModeFrame.For(_tableBox).InlineStartIsBottom;
+                    if (startsAtBottom) caption.OffsetTop(columnAxisStart + columnAxisExtent - caption.ActualMarginBottom - caption.ActualBottom);
+                    CssBox.PlaceByAutoInlineMargins(caption, columnAxisExtent, startsAtBottom);
 
                     // CreateVerticalLineBoxes' own auto-width shrink (issue #761) is anchored to whichever
                     // physical edge is THIS caption's own real block-start - ActualRight for vertical-rl
@@ -4887,6 +4895,10 @@ namespace PeachBrackets.Html.Dom
             // TableInlinePaddingEnd above.
             var gridBorderBoxBottom = contentBottom + TableRowAxisBorderEnd + TableRowAxisPaddingEnd;
 
+            // With no row to take it, the stated size is room between the edges of the grid, and a caption below comes after it.
+            if (_bodyRows.Count == 0 && GetHeaderAndFooterRows().Count == 0 && StatedGridFarEdge() is { } stated)
+                gridBorderBoxBottom = Math.Max(gridBorderBoxBottom, stated);
+
             // The row grid's own natural (content-driven) far edge, captured here rather than re-derived
             // from border/padding/spacing arithmetic a second time - read by TryComputeRowHeightRedistribution
             // once this pass returns, in the same row-axis/border-box basis GetBoxHeight's own resolved
@@ -4907,7 +4919,7 @@ namespace PeachBrackets.Html.Dom
                 // no further axis conversion needed for that argument.
                 var columnAxisStart = _isVertical ? _tableBox.Location.Y : _tableBox.Location.X;
                 var bottomCaptionStart = columnAxisStart;
-                var bottomCaptionExtent = GetWidthSum();
+                var bottomCaptionExtent = Math.Max(GetWidthSum(), _leastCaptionWidth);
                 if (_isVertical && _firstSliceEnd is not null)
                 {
                     // Cut along the column axis, a bottom caption belongs to the last slice alone.
@@ -8495,7 +8507,9 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private double ColumnAxisBorderSpacing => _isVertical ? _tableBox.ActualBorderSpacingVertical : _tableBox.ActualBorderSpacingHorizontal;
 
-        private double RowAxisBorderSpacing => _isVertical ? _tableBox.ActualBorderSpacingHorizontal : _tableBox.ActualBorderSpacingVertical;
+        /// <summary>The spacing between rows and before the first and after the last; a table without rows has none.</summary>
+        private double RowAxisBorderSpacing => _allRows.Count == 0 ? 0
+            : _isVertical ? _tableBox.ActualBorderSpacingHorizontal : _tableBox.ActualBorderSpacingVertical;
 
         /// <summary>The table's own border width consumed at the row axis's start edge - see <see cref="TableInlineBorderStart"/>.</summary>
         private double TableRowAxisBorderStart => _isVertical ? _tableBox.ActualBorderLeftWidth : _tableBox.ActualBorderTopWidth;

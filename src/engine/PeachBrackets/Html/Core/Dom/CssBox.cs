@@ -514,6 +514,9 @@ namespace PeachBrackets.Html.Dom
         private double _appliedPositionedAutoMarginTop { get => _rare is null ? default(double) : _rare._appliedPositionedAutoMarginTop; set { if (_rare is null) { if (EqualityComparer<double>.Default.Equals(value, default(double))) return; _rare = new BoxRareState(); } _rare._appliedPositionedAutoMarginTop = value; } }
         private double _placedPercentageInsetTop { get => _rare is null ? default(double) : _rare._placedPercentageInsetTop; set { if (_rare is null) { if (EqualityComparer<double>.Default.Equals(value, default(double))) return; _rare = new BoxRareState(); } _rare._placedPercentageInsetTop = value; } }
 
+        /// <summary>Whether this is the text generated for a <c>wbr</c>, after which a line may end whatever <c>white-space</c> says around it (HTML section 15.3.4, <c>nobr wbr</c>).</summary>
+        internal bool IsTheTextOfAWordBreak => HtmlTag is null && ParentBox?.HtmlTag is { } tag && tag.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>
         /// Is the box is of "br" element.
         /// </summary>
@@ -1523,6 +1526,9 @@ namespace PeachBrackets.Html.Dom
         {
             get
             {
+                // A line break is content: it makes a line.
+                if (IsBrElement && DerivedStyle.ActualDisplay != Keywords.None) return false;
+
                 foreach (CssRect word in Words)
                 {
                     if (!word.IsSpaces)
@@ -3289,7 +3295,7 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
-        private bool HasPercentageInMarginOrPadding =>
+        internal bool HasPercentageInMarginOrPadding =>
             PaddingLeft.Contains('%') || PaddingRight.Contains('%') || PaddingTop.Contains('%') || PaddingBottom.Contains('%')
             || IsPercentage(MarginLeft.Value) || IsPercentage(MarginRight.Value) || IsPercentage(MarginTop.Value) || IsPercentage(MarginBottom.Value);
 
@@ -3298,7 +3304,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>What a percentage in a margin of this box is of.</summary>
         internal double MarginPercentageBasis =>
             IsInABoxSizedToItsContent ? 0
-            : IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(this) : GridAreaInlineSize ?? ContainingBlock.AvailableWidth;
+            : IsAbsolutelyPositioned ? CssLayoutEngine.ContainingInlineSizeOfPositioned(this) : GridAreaInlineSize ?? DerivedStyle.ContainingBlockInlineSize(ContainingBlock);
 
         /// <summary>Whether the margins of this box are those of a box around it, which has been placed with them: it has none of its own where it stands.</summary>
         internal bool IsInTheMarginAboveItsParent { get; private set; }
@@ -3824,7 +3830,7 @@ namespace PeachBrackets.Html.Dom
         /// Set on a float that a vertical writing-mode block placed (<see cref="LayoutVerticalBlockChildren"/>):
         /// how far along the inline axis it reaches, and from which edge of the box that placed it.
         /// </summary>
-        internal VerticalFloatReach? VerticalFloatOccupancy { get => _rare is null ? default(VerticalFloatReach?) : _rare.VerticalFloatOccupancy; private set { if (_rare is null) { if (EqualityComparer<VerticalFloatReach?>.Default.Equals(value, default(VerticalFloatReach?))) return; _rare = new BoxRareState(); } _rare.VerticalFloatOccupancy = value; } }
+        internal VerticalFloatReach? VerticalFloatOccupancy { get => _rare is null ? default(VerticalFloatReach?) : _rare.VerticalFloatOccupancy; set { if (_rare is null) { if (EqualityComparer<VerticalFloatReach?>.Default.Equals(value, default(VerticalFloatReach?))) return; _rare = new BoxRareState(); } _rare.VerticalFloatOccupancy = value; } }
 
         /// <summary>
         /// What a vertical-mode float takes of the inline axis, in terms of the box that placed it: whether it is
@@ -3848,17 +3854,14 @@ namespace PeachBrackets.Html.Dom
             /// </summary>
             internal void GrowInsets(double readerTop, double readerBottom, ref double top, ref double bottom)
             {
-                if (AtBottom)
-                {
-                    bottom = Math.Max(bottom, ContainerBottom is { } containerBottom
-                        ? readerBottom - (containerBottom - To)
-                        : To);
-                }
-                else
-                {
-                    top = Math.Max(top, ContainerTop + To - readerTop);
-                }
+                if (AtBottom) bottom = Math.Max(bottom, ReachInto(readerTop, readerBottom));
+                else top = Math.Max(top, ReachInto(readerTop, readerBottom));
             }
+
+            /// <summary>How far this float reaches into such a box from the end it is at; a bottom that is not known yet is that of both.</summary>
+            internal double ReachInto(double readerTop, double? readerBottom) => !AtBottom ? ContainerTop + To - readerTop
+                : ContainerBottom is { } containerBottom && readerBottom is { } bottom ? bottom - (containerBottom - To)
+                : To;
         }
 
         /// <summary>
@@ -6676,7 +6679,7 @@ namespace PeachBrackets.Html.Dom
         /// them takes part in the reflection or in margin collapse - per CSS2.1 §8.3.1 an out-of-flow box's
         /// margin never adjoins anything.
         /// </remarks>
-        private async ValueTask LayoutVerticalBlockChildren(Canvas g, bool fitsItsContent = false)
+        private async ValueTask LayoutVerticalBlockChildren(Canvas g)
         {
             var clientTop = ClientTop;
             var (leftBefore, rightBefore) = (Location.X, ActualRight);
@@ -6691,7 +6694,7 @@ namespace PeachBrackets.Html.Dom
             // What the blocks fill, and what percentages of it stand for: nothing while the size of this box is that of its content.
             double? extent = stripExtent ?? (heightIsAuto ? null : CssLayoutEngine.DefiniteContentHeight(this));
             var room = extent ?? VerticalLineRoom();
-            var holdsShorterBlocks = false;
+            var needsItsLength = false;
             var stacked = 0;
 
             double logicalBlockOffset = 0;
@@ -6706,8 +6709,10 @@ namespace PeachBrackets.Html.Dom
             // positions against.
             var pendingGroup = new AdjoiningMarginSet();
             var hasPrecedingSibling = false;
-            List<VerticalFloatPlacement>? placedFloats = null;
             List<(CssBox Box, double InlineFromBottom)>? bottomFloats = null;
+
+            // How much of a line the floats since the last block take: a box of the size of its content has room for them side by side.
+            var floatsAlong = default(FloatsAlongALine);
 
             foreach (var earlier in Boxes)
             {
@@ -6732,7 +6737,14 @@ namespace PeachBrackets.Html.Dom
                     // line-left (top) or line-right (bottom) side - see PlaceVerticalFloat.
                     await PlaceVerticalFloat(g, childBox, frame, clientTop,
                         logicalBlockOffset + (hasPrecedingSibling ? pendingGroup.CollapsedValue : 0),
-                        placedFloats ??= [], bottomFloats ??= [], heightIsAuto ? null : CssLayoutEngine.DefiniteContentHeight(this));
+                        bottomFloats ??= [], extent);
+
+                    if (extent is null)
+                    {
+                        maxCrossExtent = Math.Max(maxCrossExtent, clientTop + floatsAlong.With(childBox));
+                        needsItsLength = true;
+                    }
+
                     continue;
                 }
 
@@ -6760,6 +6772,7 @@ namespace PeachBrackets.Html.Dom
                 var endSide = frame.BlockStartIsRight ? PhysicalSide.Left : PhysicalSide.Right;
 
                 var group = hasPrecedingSibling ? pendingGroup : new AdjoiningMarginSet();
+                childBox.StateInlineExtentsForTheStartMargin(startSide, stripExtent: extent, room, extent);
 
                 // Always folded (even when an override below supersedes it for THIS child's own
                 // position) - `group`'s true collapsed value is still what a self-collapsing child needs
@@ -6788,8 +6801,7 @@ namespace PeachBrackets.Html.Dom
                 // CSS 2.1 section 9.5.2 along the block axis: `clear` puts this box's block-start border edge
                 // at the block-end outer edge of the floats it clears (line-left/line-right, per Writing Modes 4
                 // section 7.5). Clearance inhibits margin collapsing, so the open group is spent by it.
-                if (placedFloats is not null && childBox.EffectiveClear != ClearMode.None
-                    && ClearanceEdge(placedFloats, childBox.EffectiveClear) is { } clearanceEdge
+                if (EndOfTheVerticalFloatsClearedBy(childBox, frame, clientTop, extent) is { } clearanceEdge
                     && clearanceEdge > logicalBlockOffset + startMargin)
                 {
                     startMargin = clearanceEdge - logicalBlockOffset;
@@ -6813,7 +6825,7 @@ namespace PeachBrackets.Html.Dom
 
                 // A column-span: all child stretches across every column's inline extent instead of the strip's.
                 var childExtent = extent is not null && ColumnsFullInlineExtent is { } fullInline && childBox.ColumnSpan.Value == ColumnSpanMode.All ? fullInline : extent;
-                StateInlineExtentOf(childBox, childExtent, childExtent ?? room, fitsItsContent ? null : childExtent);
+                StateInlineExtentOf(childBox, childExtent, childExtent ?? room, childExtent);
 
                 await childBox.LayoutContentAtItsAssignedPosition(g);
                 if (childExtent is { } across) PlaceByAutoInlineMargins(childBox, across, frame.InlineStartIsBottom);
@@ -6874,18 +6886,19 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 hasPrecedingSibling = true;
-                holdsShorterBlocks |= stacked > 0 && Math.Abs(childBox.ActualBottom + inlineEndMargin - maxCrossExtent) > 0.01 || !DomUtils.ContainsInlinesOnly(childBox);
+                needsItsLength |= stacked > 0 && Math.Abs(childBox.ActualBottom + inlineEndMargin - maxCrossExtent) > 0.01 || !DomUtils.ContainsInlinesOnly(childBox) || !childBox.FloatFree;
+                floatsAlong = default;
                 stacked++;
                 maxCrossExtent = Math.Max(maxCrossExtent, childBox.ActualBottom + inlineEndMargin);
                 stackedChildren?.Add(childBox);
             }
 
-            if (extent is null && VerticalInlineRoom is null && holdsShorterBlocks && maxCrossExtent > clientTop)
+            if (extent is null && (VerticalInlineRoom is null || PositionAssignedByEngine) && needsItsLength && maxCrossExtent > clientTop)
             {
-                // The box is as long as the longest of its blocks, and the others fill it: a background, a border and centred text reach that far.
+                // The box is as long as the longest of its blocks, and the others fill it: a background, a border and centred text reach that far. Lines go round the floats only now.
                 (Location, ActualRight) = (Location with { X = leftBefore }, rightBefore);
-                StripInlineExtent = maxCrossExtent - clientTop;
-                await LayoutVerticalBlockChildren(g, fitsItsContent: true);
+                StripInlineExtent = WithinStatedInlineExtents(maxCrossExtent - clientTop);
+                await LayoutVerticalBlockChildren(g);
                 StripInlineExtent = null;
                 return;
             }
@@ -6970,14 +6983,39 @@ namespace PeachBrackets.Html.Dom
             return childWidth;
         }
 
-        internal readonly record struct VerticalFloatPlacement(
-            CssBox Box, bool AtBottom, double BlockStart, double BlockEnd, double InlineFrom, double InlineTo);
+        private readonly record struct VerticalFloatPlacement(bool AtBottom, double BlockStart, double BlockEnd, double InlineTo);
+
+        /// <summary>The offset along the block axis of this vertical box at which the floats that <paramref name="reference"/>, content of it, clears end, or null when it clears none.</summary>
+        internal double? EndOfTheVerticalFloatsClearedBy(CssBox reference, WritingModeFrame frame, double clientTop, double? extent) =>
+            reference.EffectiveClear == ClearMode.None ? null
+                : ClearanceEdge(VerticalFloatsBefore(reference, frame, clientTop, extent), reference.EffectiveClear, WritingMode.Value == PeachBrackets.Css.WritingMode.SidewaysLr);
+
+        /// <summary>
+        /// The floats before <paramref name="reference"/>, content of this vertical box, in its block formatting context, in the offsets of this box: those beside it, those in
+        /// the blocks before it and those before this box (CSS 2.1 sections 9.5.1 and 9.5.2 name all of them).
+        /// </summary>
+        private List<VerticalFloatPlacement> VerticalFloatsBefore(CssBox reference, WritingModeFrame frame, double clientTop, double? extent)
+        {
+            List<VerticalFloatPlacement> found = [];
+            if (HtmlContainer?.HasFloatedBoxes != true) return found;
+
+            var origin = frame.ToPhysical(0, 0).X;
+            foreach (var floated in DomUtils.VerticalFloatsBefore(reference, within: this, outside: !IsMeasuredAlongItsLines))
+            {
+                var reach = floated.VerticalFloatOccupancy!.Value;
+                var (left, right) = (floated.FlowLeftEdge - floated.ActualMarginLeft, floated.FlowRightEdge + floated.ActualMarginRight);
+                var (start, end) = frame.BlockStartIsRight ? (origin - right, origin - left) : (left - origin, right - origin);
+                found.Add(new VerticalFloatPlacement(reach.AtBottom, start, end, reach.ReachInto(clientTop, clientTop + extent)));
+            }
+
+            return found;
+        }
 
         /// <summary>
         /// The block-end outer edge, in this box's logical block offset, of the floats <paramref name="clear"/>
         /// names, or null when there are none.
         /// </summary>
-        private static double? ClearanceEdge(List<VerticalFloatPlacement> placed, ClearMode clear)
+        private static double? ClearanceEdge(List<VerticalFloatPlacement> placed, ClearMode clear, bool leftIsAtBottom)
         {
             double? edge = null;
 
@@ -6986,8 +7024,8 @@ namespace PeachBrackets.Html.Dom
                 var clears = clear switch
                 {
                     ClearMode.Both => true,
-                    ClearMode.Left => !p.AtBottom,
-                    ClearMode.Right => p.AtBottom,
+                    ClearMode.Left => p.AtBottom == leftIsAtBottom,
+                    ClearMode.Right => p.AtBottom != leftIsAtBottom,
                     _ => false
                 };
 
@@ -7006,7 +7044,7 @@ namespace PeachBrackets.Html.Dom
         /// <para>
         /// <c>float</c> and <c>clear</c> <c>left</c>/<c>right</c> are line-relative: they resolve against the
         /// containing block's writing mode, and in <c>vertical-rl</c> and <c>vertical-lr</c> line-left is the
-        /// physical top and line-right the physical bottom, whatever the <c>direction</c> (CSS Writing Modes 4
+        /// physical top and line-right the physical bottom, in <c>sideways-lr</c> the other way round, whatever the <c>direction</c> (CSS Writing Modes 4
         /// <see href="https://www.w3.org/TR/css-writing-modes-4/#line-mappings">section 6.4</see> and
         /// <see href="https://www.w3.org/TR/css-writing-modes-4/#text-align">section 7.5</see>). CSS 2.1 section
         /// 9.5.1's rules apply with the axes swapped: the float goes as far toward block-start as it can, beside
@@ -7023,16 +7061,18 @@ namespace PeachBrackets.Html.Dom
         /// </para>
         /// </remarks>
         internal static async ValueTask PlaceVerticalFloat(Canvas g, CssBox floated, WritingModeFrame frame, double clientTop,
-            double marginBoxBlockStart, List<VerticalFloatPlacement> placed,
-            List<(CssBox Box, double InlineFromBottom)> bottomFloats, double? inlineExtent)
+            double marginBoxBlockStart, List<(CssBox Box, double InlineFromBottom)> bottomFloats, double? inlineExtent)
         {
             const double epsilon = 0.01;
 
-            var atBottom = floated.EffectiveFloatSide == Floating.Right;
+            var leftIsAtBottom = floated.ContainingBlock.WritingMode.Value == PeachBrackets.Css.WritingMode.SidewaysLr;
+            var atBottom = floated.EffectiveFloatSide == Floating.Right != leftIsAtBottom;
             var blockStartMargin = frame.BlockStartIsRight ? floated.ActualMarginRight : floated.ActualMarginLeft;
             var blockEndMargin = frame.BlockStartIsRight ? floated.ActualMarginLeft : floated.ActualMarginRight;
 
-            if (ClearanceEdge(placed, floated.EffectiveClear) is { } clearance)
+            var placed = floated.ContainingBlock.VerticalFloatsBefore(floated, frame, clientTop, inlineExtent);
+
+            if (ClearanceEdge(placed, floated.EffectiveClear, leftIsAtBottom) is { } clearance)
             {
                 marginBoxBlockStart = Math.Max(marginBoxBlockStart, clearance);
             }
@@ -7105,8 +7145,6 @@ namespace PeachBrackets.Html.Dom
 
             floated.VerticalFloatOccupancy = new VerticalFloatReach(
                 atBottom, inlineFrom, inlineFrom + outerInline, clientTop, inlineExtent is { } known ? clientTop + known : null);
-            placed.Add(new VerticalFloatPlacement(floated, atBottom, marginBoxBlockStart, marginBoxBlockStart + outerBlock,
-                inlineFrom, inlineFrom + outerInline));
         }
 
         /// <summary>
@@ -9395,24 +9433,26 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// An absolutely positioned child of a flex container sits at its static position, which is as if it were the only item of the container (css-flexbox-1
         /// section 4.1): aligned in the container's content box by <c>justify-content</c> along the main axis and by its <c>align-self</c> (the container's
-        /// <c>align-items</c> where that is <c>auto</c>) across it, on each axis where both insets are <c>auto</c>. Horizontal writing modes only.
+        /// <c>align-items</c> where that is <c>auto</c>) across it, on each axis where both insets are <c>auto</c>.
         /// </summary>
         private void AlignStaticPositionInFlex()
         {
-            if (ParentBox is not { } flex || flex.DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.InlineFlex) || flex.WritingMode.Value.IsVertical())
-            {
-                return;
-            }
+            if (ParentBox is not { } flex || flex.DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.InlineFlex)) return;
 
-            var rtl = flex.Direction.Value == DirectionMode.Rtl;
+            var vertical = flex.WritingMode.Value.IsVertical();
+            var frame = WritingModeFrame.For(flex);
             var row = flex.FlexDirection.Value is Css.FlexDirection.Row or Css.FlexDirection.RowReverse;
             var reverse = flex.FlexDirection.Value is Css.FlexDirection.RowReverse or Css.FlexDirection.ColumnReverse;
             var wrapReverse = flex.FlexWrap.Value == Css.FlexWrap.WrapReverse;
             var contentBox = new Rect(flex.ClientLeft, flex.ClientTop, flex.ClientRight - flex.ClientLeft, flex.ClientBottom - flex.ClientTop);
 
-            // Where the flex-start edge of each axis is: the far (right or bottom) side or the near one.
-            var mainStartFar = row ? rtl != reverse : reverse;
-            var crossStartFar = row ? wrapReverse : rtl != wrapReverse;
+            // Where the start edge of each axis is, the far (right or bottom) side or the near one, and then the flex-start edge.
+            var inlineStartFar = vertical ? frame.InlineStartIsBottom : flex.Direction.Value == DirectionMode.Rtl;
+            var blockStartFar = vertical && frame.BlockStartIsRight;
+            var mainStartFar = (row ? inlineStartFar : blockStartFar) != reverse;
+            var crossAxisStartFar = row ? blockStartFar : inlineStartFar;
+            var crossStartFar = crossAxisStartFar != wrapReverse;
+            var mainIsHorizontal = row != vertical;
 
             double MainFraction(double free)
             {
@@ -9431,8 +9471,8 @@ namespace PeachBrackets.Html.Dom
                 {
                     "center" => 0.5,
                     "flex-end" => 1 - start,
-                    "end" or "self-end" => !row && rtl ? 0 : 1,
-                    "start" or "self-start" => !row && rtl ? 1 : 0,
+                    "end" or "self-end" => crossAxisStartFar ? 0 : 1,
+                    "start" or "self-start" => crossAxisStartFar ? 1 : 0,
                     _ => start
                 };
             }
@@ -9440,14 +9480,14 @@ namespace PeachBrackets.Html.Dom
             if (Left.Value.IsKeyword && Right.Value.IsKeyword)
             {
                 var free = contentBox.Width - (ActualBoxSizingWidth + ActualMarginLeft + ActualMarginRight);
-                var target = contentBox.X + free * (row ? MainFraction(free) : CrossFraction(free)) + ActualMarginLeft;
+                var target = contentBox.X + free * (mainIsHorizontal ? MainFraction(free) : CrossFraction(free)) + ActualMarginLeft;
                 if (Math.Abs(target - Location.X) > 0.01) OffsetLeft(target - Location.X);
             }
 
             if (Top.Value.IsKeyword && Bottom.Value.IsKeyword)
             {
                 var free = contentBox.Height - (ActualBoxSizingHeight + ActualMarginTop + ActualMarginBottom);
-                var target = contentBox.Y + free * (row ? CrossFraction(free) : MainFraction(free)) + ActualMarginTop;
+                var target = contentBox.Y + free * (mainIsHorizontal ? CrossFraction(free) : MainFraction(free)) + ActualMarginTop;
                 if (Math.Abs(target - Location.Y) > 0.01) OffsetTop(target - Location.Y);
             }
         }
@@ -9498,15 +9538,13 @@ namespace PeachBrackets.Html.Dom
             if (_pendingBottomFloats is { Count: > 0 } bottomFloats)
             {
                 // ClientBottom is this box's own true final inline-axis far edge only now. A line-right float
-                // sits flush against it, less the room the floats ahead of it on that side take.
+                // sits flush against it, less the room the floats ahead of it on that side take. One longer than the box hangs out at the other end (CSS 2.1
+                // section 9.5.1 rule 1, the axes swapped).
                 foreach (var (floated, inlineFromBottom) in bottomFloats)
                 {
                     var height = floated.ActualBottom - floated.Location.Y;
                     var target = ClientBottom - inlineFromBottom - floated.ActualMarginBottom - height;
 
-                    // A float taller than what the box holds would hang above it, where a line-left one hangs
-                    // below: keep it at the box's own start edge, so it overflows the end instead.
-                    target = Math.Max(target, ClientTop + floated.ActualMarginTop);
                     if (target != floated.Location.Y) floated.OffsetTop(target - floated.Location.Y);
                 }
             }
@@ -9522,7 +9560,17 @@ namespace PeachBrackets.Html.Dom
                 // write word.Top directly) - it must NOT move this box's own Location, unlike the
                 // block-children reflection above, since this box's own position was assigned by its parent
                 // and stays fixed.
-                CssLayoutEngine.FinalizeVerticalLineBoxes(this, WritingModeFrame.For(this), ClientTop, ClientBottom);
+                if (IsLaidOutAsItsOwnWord)
+                {
+                    // The word holds the padding and border.
+                    CssLayoutEngine.FinalizeVerticalLineBoxes(this,
+                        WritingModeFrame.ForContentBox(ClientLeft, Location.Y, ClientRight, ActualBottom, WritingMode.Value, Direction.Value), Location.Y, ActualBottom);
+                }
+                else
+                {
+                    CssLayoutEngine.FinalizeVerticalLineBoxes(this, WritingModeFrame.For(this), ClientTop, ClientBottom);
+                }
+
                 _pendingVerticalInlineFinalize = false;
 
                 // The boxes among the lines were laid out before the lines were where they end up, so they are placed again at their static positions.
@@ -10669,6 +10717,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private static bool AreInOneNoWrapRun(CssRect previous, CssRect word)
         {
+            if (previous.OwnerBox.IsTheTextOfAWordBreak) return false;
             if (previous.OwnerBox.WhiteSpacePermitsWrapping || word.OwnerBox.WhiteSpacePermitsWrapping) return false;
             if (ReferenceEquals(previous.OwnerBox, word.OwnerBox)) return true;
 
@@ -11297,7 +11346,7 @@ namespace PeachBrackets.Html.Dom
             contentMin = Math.Max(0, contentMin - decoration);
             contentMax = Math.Max(0, contentMax - decoration);
 
-            max = count * Math.Max(width, contentMax) + (count - 1) * gap;
+            max = WidthOfColumns(box, contentMax);
 
             // With a column-width the container can drop to one column, but never below 1px (Chrome).
             min = hasWidth ? Math.Max(Length.PointsPerPx * g.PixelsPerPoint, Math.Min(contentMin, width)) : count * contentMin + (count - 1) * gap;
@@ -11321,6 +11370,15 @@ namespace PeachBrackets.Html.Dom
             }
 
             return true;
+        }
+
+        /// <summary>The max-content inline size of a multi-column box whose content is <paramref name="content"/> wide as one column: <see cref="TryMeasureMulticolWidth"/> states the rule.</summary>
+        private static double WidthOfColumns(CssBox box, double content)
+        {
+            var count = box.ColumnCount.Value.IsValue ? Math.Max(1, box.ColumnCount.Value.Value.GetValueOrDefault()) : 1;
+            var width = box.ColumnWidth.Value.IsValue ? CssValueParser.ParseLength(box.ColumnWidth.Value.Value.GetValueOrDefault(), 0, box) : 0;
+
+            return count * Math.Max(width, content) + (count - 1) * CssLayoutEngineColumns.ColumnGap(box, 0);
         }
 
         /// <summary>
@@ -13122,6 +13180,8 @@ namespace PeachBrackets.Html.Dom
         {
             if (_rare is null) return;
 
+            if (_rare.VerticalColumnCount > 1) HtmlContainer?.MoveVerticalColumns(this, dx, dy);
+
             for (var i = 0; i < CollapsedBorderSegments?.Count; i++)
             {
                 CollapsedBorderSegments[i] = CollapsedBorderSegments[i].Moved(dx, dy);
@@ -13177,6 +13237,14 @@ namespace PeachBrackets.Html.Dom
         internal bool EscapesTranslationOf(CssBox translationRoot) =>
             Position.Value is PositionMode.Absolute or PositionMode.Fixed
             && !DomUtils.IsSelfOrDescendantOf(DomUtils.GetNearestPositionedAncestor(this), translationRoot);
+
+        /// <summary>
+        /// <see cref="EscapesTranslationOf"/> for a move across the page. A flow of vertical text is laid out before the widths of its boxes are known and is moved to its place after that, so
+        /// what has its place from the flow, a positioned box with neither <c>left</c> nor <c>right</c>, goes with it wherever its containing block is.
+        /// </summary>
+        internal bool EscapesSidewaysTranslationOf(CssBox translationRoot) =>
+            EscapesTranslationOf(translationRoot)
+            && !(Left.Value.IsKeyword && Right.Value.IsKeyword && ParentBox?.WritingMode.Value.IsVertical() == true);
 
         /// <summary>
         /// Called once a subtree translation (<see cref="OffsetTop(double)"/>/<see cref="OffsetLeft(double)"/>)
@@ -13358,7 +13426,7 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var b in Boxes)
             {
-                if (b.EscapesTranslationOf(translationRoot)) continue;
+                if (b.EscapesSidewaysTranslationOf(translationRoot)) continue;
 
                 b.OffsetLeft(amount, translationRoot);
             }
@@ -13385,7 +13453,7 @@ namespace PeachBrackets.Html.Dom
 
             foreach (var b in Boxes)
             {
-                if (b.EscapesTranslationOf(this)) continue;
+                if (b.EscapesSidewaysTranslationOf(this)) continue;
 
                 b.OffsetLeft(amount, this);
             }

@@ -118,6 +118,13 @@ namespace PeachBrackets.Html.Dom
 
             var gap = CssLayoutEngineColumns.ColumnGap(this, inline);
 
+            // A box that is as long as its content along the lines (a float, an inline-block, a flex item) is no longer than its columns need.
+            if (heightIsAuto && StripInlineExtent is null && CssLayoutEngineColumns.ResolveColumns(this, inline, gap).Count >= 2)
+            {
+                inline = Math.Max(1, Math.Min(inline, await ExtentOfVerticalColumns(g)));
+                gap = CssLayoutEngineColumns.ColumnGap(this, inline);
+            }
+
             var (count, columnSize) = CssLayoutEngineColumns.ResolveColumns(this, inline, gap);
             (_rare ??= new BoxRareState()).VerticalColumnCount = count;
             if (count < 2 || columnSize <= 0) return false;
@@ -128,9 +135,9 @@ namespace PeachBrackets.Html.Dom
             var clientLeft = ClientLeft;
             var clientRight = ClientRight;
             var available = Math.Max(0, clientRight - clientLeft);
-            var originalLocationX = Location.X;
-            var originalRight = ActualRight;
-            var sizeBefore = container.ActualSize;
+
+            // The width of a box of vertical text is that of its columns when none is stated. What is placed later (a cell, a flex item) has only a provisional one here, which does not limit them.
+            if (widthIsAuto) available = Math.Max(available, container.PageSize.Width);
 
             // One long strip with the column's inline size: the container stands in for the column, which is
             // what every vertical block descendant measures its own inline size against.
@@ -138,33 +145,7 @@ namespace PeachBrackets.Html.Dom
             StripInlineExtent = columnSize;
             ColumnsFullInlineExtent = inline;
 
-            var detached = container.DetachFragmentainer();
-            var previousSuppress = container.SuppressWordPageBreaks;
-            container.SuppressWordPageBreaks = true;
-
-            try
-            {
-                if (DomUtils.ContainsInlinesOnly(this))
-                {
-                    await CssLayoutEngine.CreateVerticalLineBoxes(g, this);
-                }
-                else
-                {
-                    await LayoutVerticalBlockChildren(g);
-                }
-            }
-            finally
-            {
-                container.RestoreFragmentainer(detached);
-                container.SuppressWordPageBreaks = previousSuppress;
-            }
-
-            // The long strip is not a real extent of the document, and the box's own width is settled below
-            // from the strips actually used - not from the length of the long one.
-            container.ActualSize = sizeBefore;
-            if (MovedFrom(clientLeft, clientRight) is var placed && placed != 0) OffsetLeft(-placed);
-            Location = Location with { X = originalLocationX };
-            ActualRight = originalRight;
+            await LayOutAsOneLongColumn(g, clientLeft, clientRight);
 
             ResolvePendingVerticalStateWithinStrip(clientTop, columnSize);
 
@@ -230,6 +211,52 @@ namespace PeachBrackets.Html.Dom
             await LayoutOutOfFlowChildrenAgain(g);
 
             return true;
+        }
+
+        /// <summary>Lays out the content of this vertical box as one column as long as it needs along the block axis, with the box itself left where it was: its width is settled from the columns.</summary>
+        private async ValueTask LayOutAsOneLongColumn(Canvas g, double clientLeft, double clientRight)
+        {
+            var container = HtmlContainer!;
+            var (left, right, sizeBefore) = (Location.X, ActualRight, container.ActualSize);
+
+            var detached = container.DetachFragmentainer();
+            var previousSuppress = container.SuppressWordPageBreaks;
+            container.SuppressWordPageBreaks = true;
+
+            try
+            {
+                if (DomUtils.ContainsInlinesOnly(this))
+                {
+                    await CssLayoutEngine.CreateVerticalLineBoxes(g, this);
+                }
+                else
+                {
+                    await LayoutVerticalBlockChildren(g);
+                }
+            }
+            finally
+            {
+                container.RestoreFragmentainer(detached);
+                container.SuppressWordPageBreaks = previousSuppress;
+            }
+
+            // The long strip is not a real extent of the document, and the box's own width is settled below
+            // from the strips actually used - not from the length of the long one.
+            container.ActualSize = sizeBefore;
+            if (MovedFrom(clientLeft, clientRight) is var placed && placed != 0) OffsetLeft(-placed);
+            Location = Location with { X = left };
+            ActualRight = right;
+        }
+
+        /// <summary>How long the columns of this vertical box make it along the lines: as a horizontal one is wide, see <see cref="WidthOfColumns"/>.</summary>
+        private async ValueTask<double> ExtentOfVerticalColumns(Canvas g)
+        {
+            var bottom = ActualBottom;
+            await LayOutAsOneLongColumn(g, ClientLeft, ClientRight);
+            var content = Math.Max(0, ActualBottom - Location.Y - VerticalInlineEdges);
+            ActualBottom = bottom;
+
+            return WidthOfColumns(this, content);
         }
 
         /// <summary>How far the edge that the block axis of this vertical box starts at is from where it was, at the content edges <paramref name="clientLeft"/> and <paramref name="clientRight"/>.</summary>
@@ -359,7 +386,6 @@ namespace PeachBrackets.Html.Dom
                 {
                     var height = floated.ActualBottom - floated.Location.Y;
                     var target = stripBottom - inlineFromBottom - floated.ActualMarginBottom - height;
-                    target = Math.Max(target, clientTop + floated.ActualMarginTop);
                     if (target != floated.Location.Y) floated.OffsetTop(target - floated.Location.Y);
                 }
             }

@@ -111,6 +111,10 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         public bool PrecedesForcedBreak { get; internal set; }
 
+        /// <summary>The forced-break word that ended this line of vertical text. It is a word of the line only where the line holds nothing else, and is placed at the end
+        /// of the words once they are aligned.</summary>
+        internal CssRect? ClosingBreak { get; set; }
+
         /// <summary>
         /// The content-box right edge this line was wrapped against — css-break-3 §5.1's per-fragmentainer
         /// measure, resolved at the moment this line started (<c>CssLayoutEngine.FlowBox</c>), not
@@ -385,14 +389,15 @@ namespace PeachBrackets.Html.Dom
                 var opensHere = ReferenceEquals(box.FirstHostingLineBox, this) || box.IsImage;
                 var closesHere = ReferenceEquals(box.LastHostingLineBox, this) || box.IsImage;
 
-                if (inlineStartIsBottom ? closesHere : opensHere) y -= topSpacing;
-                if (inlineStartIsBottom ? opensHere : closesHere) b += bottomSpacing;
-
-                if (!box.IsImage)
+                // The word of a replaced element is as high as its border box already, as in a horizontal line.
+                if (!box.IsLaidOutAsItsOwnWord)
                 {
-                    x -= leftSpacing;
-                    r += rightSpacing;
+                    if (inlineStartIsBottom ? closesHere : opensHere) y -= topSpacing;
+                    if (inlineStartIsBottom ? opensHere : closesHere) b += bottomSpacing;
                 }
+
+                x -= leftSpacing;
+                r += rightSpacing;
             }
             else
             {
