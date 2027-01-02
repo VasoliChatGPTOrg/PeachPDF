@@ -3574,9 +3574,14 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// How many lines the last <c>widows</c> rewind of this layout left before the break, or null where there was none. The rewound pass reaches this
         /// epilogue again, and it may have made fewer lines of the ones it was given: they stood beside a float, and have the whole width of the next page.
-        /// It may ask again, but only for fewer lines than before, or a box would walk backwards through the document.
+        /// It may ask again, but only for fewer lines than before, or a box would walk backwards through the document. One that has moved down since, with a box around it,
+        /// breaks elsewhere and asks anew: <c>FirstLineTop</c> is where it began.
         /// </summary>
-        private int? _linesLeftForWidows;
+        private (int Lines, double FirstLineTop)? _linesLeftForWidows;
+
+        /// <summary>The number of lines a request made now has to stay below, or null where there is none.</summary>
+        private int? LinesLeftForWidowsHere =>
+            _linesLeftForWidows is { } left && LineBoxes.Count > 0 && LineBoxes[0].LineTop <= left.FirstLineTop + HtmlContainerInt.PageBoundaryEpsilon ? left.Lines : null;
 
         /// <summary>
         /// Tries to satisfy <see href="https://www.w3.org/TR/css-break-3/#widows-orphans">§5.4</see>'s
@@ -3612,7 +3617,7 @@ namespace PeachBrackets.Html.Dom
             // What the fragment before the break may keep so the one after it reaches `widows`.
             var budget = LineBoxes.Count - widows;
 
-            if (budget < 1 || budget >= linesBefore || budget >= _linesLeftForWidows) return false;
+            if (budget < 1 || budget >= linesBefore || budget >= LinesLeftForWidowsHere) return false;
 
             var slotBefore = HtmlContainer.PageIndexOf(LineBoxes[linesBefore - 1].LineTop);
             var completedEarlier = 0;
@@ -3630,7 +3635,7 @@ namespace PeachBrackets.Html.Dom
 
             if (!HtmlContainer.RequestWidowsRewind(this, budget, onlyWhereItStopped: PositionAssignedByEngine)) return false;
 
-            _linesLeftForWidows = budget;
+            _linesLeftForWidows = (budget, LineBoxes[0].LineTop);
             return true;
         }
 
@@ -3640,11 +3645,11 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         internal void LeaveLinesForThisPage(int lines)
         {
-            if (lines >= _linesLeftForWidows || !OrphansAndWidowsMayMoveABreak || Boxes.Exists(DomUtils.IsAtomicInline)
+            if (lines >= LinesLeftForWidowsHere || !OrphansAndWidowsMayMoveABreak || Boxes.Exists(DomUtils.IsAtomicInline)
                 || HtmlContainer is not { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, SlotIndex: > 0 and var slot } }
                 || !HtmlContainer.MeasureIsSharedBetween(slot - 1, slot)) return;
 
-            if (HtmlContainer.RequestWidowsRewind(this, lines, onlyWhereItStopped: true)) _linesLeftForWidows = lines;
+            if (HtmlContainer.RequestWidowsRewind(this, lines, onlyWhereItStopped: true)) _linesLeftForWidows = (lines, LineBoxes[0].LineTop);
         }
 
         /// <summary>
@@ -3943,8 +3948,18 @@ namespace PeachBrackets.Html.Dom
             _placeInThePassRunAgain = top;
         }
 
-        /// <summary>Takes that back, for a pass that runs again and lays this box out from where it was before it moved.</summary>
-        internal void AsksForItsAvoidAgain() => _avoidRelaxed = false;
+        /// <summary>Takes back that this box went to the next page, for an avoid or for <c>orphans</c>: a pass runs again and lays it out from where it was before.</summary>
+        internal void AsksForTheNextPageAgain() => _avoidRelaxed = _orphansBreakTaken = false;
+
+        /// <summary>Takes back what moved for <c>orphans</c> in <paramref name="box"/>, which is laid out again on another page and breaks at other places there.</summary>
+        private static void LetParagraphsMoveAgain(CssBox box)
+        {
+            foreach (var child in box.Boxes)
+            {
+                if (child._orphansBreakTaken) child._orphansBreakTaken = false;
+                LetParagraphsMoveAgain(child);
+            }
+        }
 
         /// <summary>
         /// Whether the break before this box has already been moved once for <c>orphans</c> in this layout.
@@ -5208,6 +5223,12 @@ namespace PeachBrackets.Html.Dom
         internal double? EndOfItsColumns { get => _rare?.EndOfItsColumns; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.EndOfItsColumns = value; } }
 
         /// <summary>
+        /// How high this table is that is an item of a flex or grid container, as the container knows it. The table states its own height where its rows go over a page, so that
+        /// the container could not tell how much it grew. Null for any other box.
+        /// </summary>
+        internal double? HeightBeforeItsRowsWentOn { get => _rare?.HeightBeforeItsRowsWentOn; set { if (_rare is null) { if (value is null) return; _rare = new BoxRareState(); } _rare.HeightBeforeItsRowsWentOn = value; } }
+
+        /// <summary>
         /// What <see cref="StyleCarrier.Width"/>/<see cref="StyleCarrier.Height"/> held before
         /// <see cref="Fragmentation.ItemContentCommit.CommitLayout"/> first pinned them, saved so a later
         /// layout generation can measure this item against what the author wrote rather than against the
@@ -5920,9 +5941,33 @@ namespace PeachBrackets.Html.Dom
         private static bool KeepsFewerLinesThanOrphans(BreakToken token, CssBox box) =>
             token is InlineBreakToken inline && inline.LinesKeptHere < OrphansOf(box);
 
-        /// <summary>Whether a box that stopped at <paramref name="token"/> had no room for what it begins with: it has nothing here, or fewer lines than <c>orphans</c> asks for.</summary>
+        /// <summary>
+        /// Whether a box that stopped at <paramref name="token"/> had no room for what it begins with: it has nothing here, fewer lines than <c>orphans</c> asks for, or a heading
+        /// without what it is the heading of.
+        /// </summary>
         internal static bool HasNoRoomForItsBeginning(BreakToken token) =>
-            BreaksBeforeAnyContent(token) || BeginsWithAParagraphThatGoesOnWhole(token);
+            BreaksBeforeAnyContent(token) || BeginsWithAParagraphThatGoesOnWhole(token) || HasOnlyHeadingsBeforeTheBreak(token);
+
+        /// <summary>Whether all that stands before the break stays with what follows it (<c>break-after: avoid</c>), and that has no room.</summary>
+        private static bool HasOnlyHeadingsBeforeTheBreak(BreakToken token)
+        {
+            if (token is not BlockBreakToken { OwesOnlyDeferredFloats: false, ResumeChildIndex: > 0 } block) return false;
+
+            var context = block.Box.HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } ? FragmentationContext.Column : FragmentationContext.Page;
+            CssBox? earlier = null;
+
+            for (var i = 0; i <= block.ResumeChildIndex && i < block.Box.Boxes.Count; i++)
+            {
+                var child = block.Box.Boxes[i];
+                if (child.IsFloated) return false;
+                if (!BreakPropagation.IsInFlow(child)) continue;
+                if (earlier is not null && !BreakPropagation.KeepsTogether(earlier, child, context)) return false;
+
+                earlier = child;
+            }
+
+            return block.IsBreakBefore || block.ChildToken is { } inner && HasNoRoomForItsBeginning(inner);
+        }
 
         /// <summary>
         /// Whether what stopped begins with a paragraph that keeps fewer lines than <c>orphans</c> asks for, or that has one line left where <c>widows</c> asks for more and
@@ -5954,7 +5999,7 @@ namespace PeachBrackets.Html.Dom
                 var edge = ActualBorderTopWidth + ActualPaddingTop;
                 return BreakPropagation.FirstInFlowChild(this) is { PlacesItselfAsBlockBox: true } first
                     ? edge + first.HeightOfWhatItBeginsWith
-                    : edge + OrphansOf(this) * ActualLineHeight;
+                    : edge + (PendingBreakToken is null && LineBoxes.Count is > 0 and var lines ? Math.Min(lines, OrphansOf(this)) : OrphansOf(this)) * ActualLineHeight;
             }
         }
 
@@ -5972,17 +6017,25 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Where the content <paramref name="box"/> begins with, and may not be left without, ends: its first <c>orphans</c> lines (or, with <paramref name="withItsWidows"/>, all of them where too few would follow for <c>widows</c>), what is kept whole, and what a
         /// <c>break-after: avoid</c> keeps with either. A table begins with its first row, which its caption and its header stay with. Null where that is not known before
-        /// the content is laid out for real (a container with columns of its own).
+        /// the content is laid out for real.
         /// </summary>
         internal static double? BottomOfTheFirstContent(CssBox box, bool withItsWidows = true)
         {
-            if (BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page) || MonolithicContent.IsMonolithicForFragmentation(box))
+            if (MonolithicContent.IsMonolithicForFragmentation(box) || BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page) && !IsHigherThanThePageAfter(box))
                 return box.ActualBottom;
 
+            return BottomOfTheFirstContentWhenDivided(box, withItsWidows);
+        }
+
+        /// <summary>The same for a box that is divided whatever it asks for.</summary>
+        internal static double? BottomOfTheFirstContentWhenDivided(CssBox box, bool withItsWidows = true)
+        {
             if (box.DerivedStyle.ActualDisplay is Keywords.Table && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstRow(box);
             if (box.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstItems(box, withItsWidows);
 
-            if (box.WritingMode.Value.IsVertical() || box.EstablishesMultiColumnContext
+            if (box.EstablishesMultiColumnContext && !box.WritingMode.Value.IsVertical()) return BottomOfTheFirstContentInColumns(box);
+
+            if (box.WritingMode.Value.IsVertical()
                 || box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot or Keywords.TableCell or Keywords.Inline or Keywords.InlineBlock)) return null;
 
             var floated = box.Boxes.Find(child => child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None);
@@ -6002,6 +6055,37 @@ namespace PeachBrackets.Html.Dom
             return BottomOfTheFirstContent(box.Boxes, floated, withItsWidows);
         }
 
+        /// <summary>Whether no page holds <paramref name="box"/> whole, which is divided then although it asks not to be (css-break-3 section 4.4).</summary>
+        private static bool IsHigherThanThePageAfter(CssBox box) =>
+            box.HtmlContainer is { } container && box.ActualBottom - box.Location.Y > container.PageBandHeightOf(container.PageIndexOf(box.Location.Y) + 1);
+
+        /// <summary>
+        /// The same for a container with columns, whose content stands where its columns put it: what its first child begins with is at the top of the first, below the
+        /// headings that stay with it. Null where a float begins it, or nothing in the flow.
+        /// </summary>
+        private static double? BottomOfTheFirstContentInColumns(CssBox container)
+        {
+            var (top, bottom) = (container.ClientTop, double.NaN);
+            CssBox? earlier = null;
+
+            foreach (var child in container.Boxes)
+            {
+                if (child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None) return null;
+                if (!BreakPropagation.IsInFlow(child)) continue;
+
+                if (earlier is not null)
+                {
+                    if (!BreakPropagation.KeepsTogether(earlier, child, FragmentationContext.Column)) break;
+                    top += earlier.ActualBottom - earlier.Location.Y + Math.Max(earlier.ActualMarginBottom, child.ActualMarginTop);
+                }
+
+                bottom = top + child.HeightOfWhatItBeginsWith;
+                earlier = child;
+            }
+
+            return earlier is null ? null : Math.Min(bottom, container.ActualBottom);
+        }
+
         /// <summary>Where the content that the blocks in <paramref name="boxes"/> begin with ends; <paramref name="floated"/> is the first float among them.</summary>
         internal static double? BottomOfTheFirstContent(List<CssBox> boxes, CssBox? floated, bool withItsWidows = true)
         {
@@ -6017,7 +6101,7 @@ namespace PeachBrackets.Html.Dom
 
                 kept = BottomOfTheFirstContent(child, withItsWidows) ?? kept;
 
-                if (!BreakValues.AvoidsBreak(child.BreakAfter.Value, FragmentationContext.Page)) return kept;
+                if (!BreakPropagation.AvoidsBreakAfter(child, FragmentationContext.Page)) return kept;
             }
 
             return kept;
@@ -6456,7 +6540,7 @@ namespace PeachBrackets.Html.Dom
                         && HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: true } tableColumn })
                     {
                         PendingBreakToken = new BlockBreakToken(
-                            this, tableColumn.SlotIndex, RunHeadAfter(childBox, start) ?? i, null, IsBreakBefore: true, null);
+                            this, tableColumn.SlotIndex, RunHeadAfter(childBox, BeforeTheRunIn(tableColumn, start)) ?? i, null, IsBreakBefore: true, null);
                         return true;
                     }
 
@@ -6489,7 +6573,7 @@ namespace PeachBrackets.Html.Dom
                         // and the columns engine restates the record in the next column's terms
                         // (CssLayoutEngineColumns.ResumeInTheNextColumn).
                         PendingBreakToken = new BlockBreakToken(
-                            this, columnContext.SlotIndex, ColumnBreakFallsBefore(i, start, childBox, columnContext),
+                            this, columnContext.SlotIndex, ColumnBreakFallsBefore(i, BeforeTheRunIn(columnContext, start), childBox, columnContext),
                             null, IsBreakBefore: true, null);
                         return true;
                     }
@@ -6556,7 +6640,7 @@ namespace PeachBrackets.Html.Dom
 
                             // In a column the headings above it begin the next one with it.
                             var headOfTheRun = HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } runColumn
-                                ? RunHeadThatFitsWith(childBox, start, runColumn)
+                                ? RunHeadThatFitsWith(childBox, BeforeTheRunIn(runColumn, start), runColumn)
                                 : null;
 
                             PendingBreakToken = new BlockBreakToken(
@@ -6614,10 +6698,12 @@ namespace PeachBrackets.Html.Dom
                             && HtmlContainer!.MeasureIsSharedBetween(
                                 HtmlContainer.SlotStartingAt(childBox.Location.Y),
                                 childToken.ResumeSlotIndex)
-                            && !childBox._orphansBreakTaken
+                            // Columns are filled more than once, and the break comes before something that does not begin the column each time.
+                            && (!childBox._orphansBreakTaken || HtmlContainer.CurrentFragmentainer is { HasOwnBand: true })
                             && HasRoomAboveInThisFragmentainer(childBox))
                         {
                             childBox._orphansBreakTaken = true;
+                            HtmlContainer.NoteThatItAskedForTheNextPage(childBox);
 
                             // The target has to travel with the break. A break-before whose top is left to
                             // be re-derived places the child at its natural position again - which for a box
@@ -6655,7 +6741,7 @@ namespace PeachBrackets.Html.Dom
                             // next column, or the next page when this was the last column. The child kept too few
                             // lines to measure, so there is no fit test; the destination begins empty.
                             if (HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } orphanColumn
-                                && RunHeadAfter(childBox, start) is { } orphanHead)
+                                && RunHeadAfter(childBox, BeforeTheRunIn(orphanColumn, start)) is { } orphanHead)
                             {
                                 PendingBreakToken = new BlockBreakToken(
                                     this, orphanColumn.SlotIndex, orphanHead, null, IsBreakBefore: true, null);
@@ -6691,7 +6777,7 @@ namespace PeachBrackets.Html.Dom
                         && BottomOfItsText(childBox) > columnBand.BandBottom)
                     {
                         PendingBreakToken = new BlockBreakToken(
-                            this, columnBand.SlotIndex, ColumnBreakFallsBefore(i, start, childBox, columnBand),
+                            this, columnBand.SlotIndex, ColumnBreakFallsBefore(i, BeforeTheRunIn(columnBand, start), childBox, columnBand),
                             null, IsBreakBefore: true, null);
                         return true;
                     }
@@ -6710,6 +6796,11 @@ namespace PeachBrackets.Html.Dom
                                        Boxes[above], childBox.RequestedBreakBeforeSlot > row.SlotIndex ? row.BandTop : HtmlContainer.PageTopOf(childBox.RequestedBreakBeforeSlot - 1))
                             ? above
                             : i;
+
+                        // A heading that ends a column begins the next one with what has no room below it.
+                        if (!childBox._escapedForcedBreakPending && HtmlContainer?.CurrentFragmentainer is { HasOwnBand: true } endedColumn)
+                            head = RunHeadThatFitsWith(childBox, BeforeTheRunIn(endedColumn, start), endedColumn) ?? i;
+
                         PendingBreakToken = new BlockBreakToken(
                             this, childBox.RequestedBreakBeforeSlot, head, null, IsBreakBefore: true, childTop);
                         return true;
@@ -6741,7 +6832,14 @@ namespace PeachBrackets.Html.Dom
                         // Content past a capped scroll container's cap flows on without ending the pass.
                         && !Fragmentation.CappedScrollContainer.IsPastCap(this, childBox.Location.Y))
                     {
-                        HtmlContainer.CurrentFragmentainer.StepOverTo(SlotItsTextEndsIn(childBox, childBox.ActualBottom));
+                        if (TheRestGoesOnUnderTheRepeatedHeader(childBox, i) is { } under)
+                        {
+                            PendingBreakToken = under;
+                            return true;
+                        }
+
+                        if (!LeavesTheEndOfItsLastChildToItsParent(i))
+                            HtmlContainer.CurrentFragmentainer.StepOverTo(SlotItsTextEndsIn(childBox, childBox.ActualBottom));
                     }
                 }
 
@@ -7629,6 +7727,18 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// The index after which a run that goes to the next column with what it is kept with may begin: <paramref name="start"/>, with which this box goes on in
+        /// <paramref name="column"/> and which cannot go further, or the one before it where this box begins there below other content and goes along (css-break-3 section 3.1).
+        /// </summary>
+        private int BeforeTheRunIn(FragmentainerContext column, int start)
+        {
+            if (Boxes[start]._layoutWasResumed || BreakPropagation.FirstInFlowChild(this) is not { } first || Boxes.IndexOf(first) < start || !BreakGoesWithAContainer(first)) return start;
+
+            var outermost = BreakPropagation.AnchorForBreakBefore(first);
+            return outermost.Location.Y - column.BandTop > outermost.ActualMarginTop + HtmlContainerInt.PageBoundaryEpsilon ? start - 1 : start;
+        }
+
+        /// <summary>
         /// As <see cref="RunHeadAfter"/>, of the members that find room in <paramref name="column"/> above what <paramref name="childBox"/> begins with: that is what
         /// asked for the break, and nothing below it is laid out yet.
         /// </summary>
@@ -7794,6 +7904,14 @@ namespace PeachBrackets.Html.Dom
                 return HtmlContainer!.RequestPassRewind(restart.BeforeBox, restart.Top);
             }
 
+            // So does the page that the head is to begin, where the child this pass goes on with filled it on its way here.
+            if (resumeFrom == start && HtmlContainer is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } opened } && restart.Slot < opened.OpenedAtSlot
+                && HtmlContainer.RequestPassRewind(restart.BeforeBox, restart.Top))
+            {
+                resumeFrom = raisedAt + 1;
+                return true;
+            }
+
             restartedHeads ??= [];
 
             if (!restartedHeads.Add(resumeFrom)) return false;
@@ -7808,6 +7926,9 @@ namespace PeachBrackets.Html.Dom
             }
 
             fragmentainer?.StepOverTo(restart.Slot);
+
+            // What is laid out again may have taken the pass further than that already.
+            fragmentainer?.StepBackTo(Math.Max(fragmentainer.OpenedAtSlot, restart.Slot));
 
             // The restarted head is about to land at restart.Top, on this box's own account, without this
             // box's own Location moving to match — a phantom gap between the two if the head is this
@@ -8232,6 +8353,70 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether the child at <paramref name="index"/> is the last of this box, in a row of a table that repeats its header or footer: what follows is behind this box, and its
+        /// parent asks whether that goes on on the next page (<see cref="TheRestGoesOnUnderTheRepeatedHeader"/>).
+        /// </summary>
+        private bool LeavesTheEndOfItsLastChildToItsParent(int index) =>
+            HtmlContainer is { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling }
+            && filling.HeaderRoomOnTheNextPage + filling.FooterRoomOnTheNextPage > 0
+            && DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem
+            && !IsOutOfFlow && !PositionAssignedByEngine
+            && ParentBox?.DerivedStyle.ActualDisplay is Keywords.Block or Keywords.ListItem or Keywords.TableCell
+            && Boxes.Skip(index + 1).All(TakesNoPartInTheFlow);
+
+        /// <summary>
+        /// The break behind <paramref name="child"/>, a box of a fixed height that reaches over the foot of the page, in a row of a table that repeats its header or footer:
+        /// what follows it in this box is laid out by the pass that fills the next page, below the header and the rest of the child, which is drawn there. Null where nothing
+        /// follows, or where the child ends elsewhere than on the next page.
+        /// </summary>
+        private BlockBreakToken? TheRestGoesOnUnderTheRepeatedHeader(CssBox child, int index)
+        {
+            if (HtmlContainer is not { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: { } header } filling } container) return null;
+            if (header + filling.FooterRoomOnTheNextPage <= 0) return null;
+
+            container.ClearFragmentDisplacements(child);
+
+            var slot = filling.SlotIndex;
+            var foot = container.PageBottomOf(slot) - filling.BandEndInsetOf(slot);
+            var top = container.PageTopOf(slot + 1) + header;
+            var cut = HasOnlyItsCaptionBelow(child, container.PageTopOf(slot + 1)) ? container.PageTopOf(slot + 1) : foot;
+            var rest = child.ActualBottom - cut;
+            if (child.Location.Y >= foot || rest <= HtmlContainerInt.PageBoundaryEpsilon || top + rest > container.PageBottomOf(slot + 1) - filling.FooterRoomOnTheNextPage) return null;
+            if (LastBoxWithTextIn(child, child.ActualBottom) is { } text && child.ActualBottom - text.LineBoxes[^1].LineBottom < text.ActualLineHeight) return null;
+
+            var next = index + 1;
+            while (next < Boxes.Count && TakesNoPartInTheFlow(Boxes[next])) next++;
+            if (next == Boxes.Count) return null;
+
+            // A box that asks not to be divided is moved by itself, once it is complete.
+            for (var box = this; box.DerivedStyle.ActualDisplay != Keywords.TableCell && box.ParentBox is { } parent; box = parent)
+            {
+                if (!box._avoidRelaxed && BreakValues.AvoidsBreak(box.BreakInside.Value, FragmentationContext.Page)) return null;
+            }
+
+            var beside = Math.Max(container.PageSize.Width, 1);
+            var (left, width) = (child.Location.X - beside, child.ActualRight - child.Location.X + 2 * beside);
+            container.RecordFragmentDisplacement(child, slot, 0, new Rect(left, container.PageTopOf(slot), width, foot - container.PageTopOf(slot)));
+            container.RecordFragmentDisplacement(child, slot + 1, top - cut, new Rect(left, top, width, rest));
+
+            // A forced break behind the child leaves the page to the rest of it.
+            if (BreakPropagation.ForcedBreakBeforeAt(Boxes[next], FragmentationContext.Page) is not null || BreakPropagation.ForcedBreakAfterAt(child, FragmentationContext.Page) is not null)
+                return new BlockBreakToken(this, slot + 1, index + 1, null, IsBreakBefore: true, null);
+
+            // A float between the two begins at the end of the child, and what is below the break is placed beside it.
+            Boxes[index + 1]._resumeTopOverrideStatedIn = Boxes[next]._resumeTopOverrideStatedIn = container.LayoutGeneration;
+            Boxes[next]._resumeTopOverride = top + rest + CollapsedMarginBefore(Boxes[next], child);
+
+            return new BlockBreakToken(this, slot + 1, index + 1, null, IsBreakBefore: true, next == index + 1 ? Boxes[next]._resumeTopOverride : top + rest);
+        }
+
+        /// <summary>Whether <paramref name="table"/> is one whose caption is below its rows and went to the page that begins at <paramref name="pageTop"/> for want of room.</summary>
+        private static bool HasOnlyItsCaptionBelow(CssBox table, double pageTop) =>
+            table.DerivedStyle.ActualDisplay is Keywords.Table
+            && table.Boxes.Exists(box => box.DerivedStyle.ActualDisplay is Keywords.TableCaption && box.CaptionSide.Value is CaptionSideMode.Bottom
+                                         && box.Location.Y >= pageTop - HtmlContainerInt.PageBoundaryEpsilon);
+
+        /// <summary>
         /// The slot a box ends in whose bottom edge is at <paramref name="bottom"/>. A line stays on a page where its text fits, so the space
         /// below the text of the last line can reach into the next page, which holds nothing of the box for that.
         /// </summary>
@@ -8239,19 +8424,7 @@ namespace PeachBrackets.Html.Dom
         {
             var container = box.HtmlContainer!;
             var slot = container.SlotEndingAt(bottom);
-            var last = box;
-
-            while (last.LineBoxes.Count == 0)
-            {
-                if (last.RelativeOffsetY != 0
-                    || last.Boxes.LastOrDefault(child => !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None) is not { } child
-                    || Math.Abs(child.StaticBottom - bottom) > HtmlContainerInt.PageBoundaryEpsilon)
-                    return slot;
-
-                last = child;
-            }
-
-            if (last.ActualPaddingBottom + last.ActualBorderBottomWidth > 0) return slot;
+            if (LastBoxWithTextIn(box, bottom) is not { } last || last.ActualPaddingBottom + last.ActualBorderBottomWidth > 0) return slot;
 
             // A relative offset has moved the lines already: the text is on the page it was moved to, and it was laid out on that of the place it left.
             var drawnBottom = last.LineBoxes[^1].LineBottom;
@@ -8259,6 +8432,24 @@ namespace PeachBrackets.Html.Dom
             return bottom - textBottom < last.ActualLineHeight
                 ? Math.Max(container.SlotEndingAt(Math.Min(bottom, textBottom)), last.RelativeOffsetY == 0 ? 0 : container.SlotEndingAt(drawnBottom))
                 : slot;
+        }
+
+        /// <summary>The box whose lines end <paramref name="box"/> at <paramref name="bottom"/>, itself or the last in it, or null where something else does.</summary>
+        private static CssBox? LastBoxWithTextIn(CssBox box, double bottom)
+        {
+            var last = box;
+
+            while (last.LineBoxes.Count == 0)
+            {
+                if (last.RelativeOffsetY != 0
+                    || last.Boxes.LastOrDefault(child => !child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None) is not { } child
+                    || Math.Abs(child.StaticBottom - bottom) > HtmlContainerInt.PageBoundaryEpsilon)
+                    return null;
+
+                last = child;
+            }
+
+            return last;
         }
 
         /// <summary>
@@ -8541,10 +8732,13 @@ namespace PeachBrackets.Html.Dom
                         // prologue the engine re-opens in between retracts both of them.
                         //
                         // In a flex or grid item, in a float, or in a row of a table that repeats its header, the pass ends there too: what is beside
-                        // the child is still to be laid out on this page, and what follows the container is placed below what goes on.
+                        // the child is still to be laid out on this page, and what follows the container is placed below what goes on. Not for a second
+                        // time: a float between the child and its sibling took the same break, and this pass fills the page behind it.
                         if (child.HtmlContainer!.IsFragmenting
                             && child.HtmlContainer.CurrentFragmentainer is { } filling
-                            && (filling is { HasOwnBand: true } or { HeaderRoomOnTheNextPage: not null } or { KeepsPageReservations: true, ContextRoot.ParentBox: not null }))
+                            && (filling.HasOwnBand
+                                || (filling.HeaderRoomOnTheNextPage is not null || filling is { KeepsPageReservations: true, ContextRoot.ParentBox: not null })
+                                && child.HtmlContainer.SlotStartingAt(top) > filling.SlotIndex))
                         {
                             child._escapedForcedBreakPending = true;
                             child._escapedForcedBreakBlankSlot = reservedBlankSlot;
@@ -9795,7 +9989,7 @@ namespace PeachBrackets.Html.Dom
                     && (FitsInFragmentainer(constraint.AtNextSlot())
                         || avoidsBreak && !HtmlContainer.FootnotesTakeRoomBeforeThePassFrom(constraint.Fragmentainer!.SlotIndex + 1))
                     && !(avoidsBreak && MovingItDoesNotHelp(constraint))
-                    && !LeavesNothingOnItsPage(avoidsBreak)
+                    && !LeavesNothingOnItsPage(avoidsBreak || !IsMonolithicBoxThisMoverMayMove())
                     && TakeEarlyBreak(EarlyBreak.Discover(
                         this,
                         constraint.AbsoluteBandBottom,
@@ -9842,7 +10036,8 @@ namespace PeachBrackets.Html.Dom
                     // Absolute Y of the first shifted-page boundary at or after this box's own top.
                     var boundaryY = constraint.AbsoluteBandBottom;
 
-                    if (boundaryY > Location.Y && boundaryY < ActualBottom)
+                    // An item whose last line went on with the edge below it still has the height it was measured at.
+                    if (boundaryY > Location.Y && (boundaryY < ActualBottom || PositionAssignedByEngine && LineBoxes[^1].LineTop >= boundaryY - 0.01))
                     {
                         // A line stands where it begins: one whose text fits is kept although its half-leading reaches over the foot.
                         var linesBefore = LineBoxes.Count(l => l.LineTop < boundaryY - 0.01);
@@ -13525,6 +13720,7 @@ namespace PeachBrackets.Html.Dom
 
             if (decision.BeforeBox == this && CanBeLaidOutAgain(decision))
             {
+                DropWhatItsContentAskedFor();
                 _earlyBreakRetryTop = decision.Top;
                 _earlyBreakTaken = true;
                 return true;
@@ -13538,6 +13734,8 @@ namespace PeachBrackets.Html.Dom
                 && PlacesItselfAsBlockBox && HtmlContainer is { IsFragmenting: true })
             {
                 _avoidRelaxed = true;
+                LetParagraphsMoveAgain(this);
+                DropWhatItsContentAskedFor();
 
                 // Completed pages after the one it began on, it is laid out from the pass that placed it: this pass fills a page far below its new top.
                 if (_layoutWasResumed && HtmlContainer.RequestPassRewind(this, decision.Top))
@@ -13546,7 +13744,7 @@ namespace PeachBrackets.Html.Dom
                     return true;
                 }
 
-                HtmlContainer.NoteThatItGaveUpItsAvoid(this);
+                HtmlContainer.NoteThatItAskedForTheNextPage(this);
                 _earlyBreakRetryTop = decision.Top;
                 _earlyBreakTaken = true;
                 return true;
@@ -13575,6 +13773,15 @@ namespace PeachBrackets.Html.Dom
             TranslateForEarlyBreak(decision);
             _earlyBreakTaken = true;
             return false;
+        }
+
+        /// <summary>
+        /// Drops the break before this box that the content it begins with asked the box around it for: it would lay this box out at its new place a second time, when the breaks
+        /// in it are taken already.
+        /// </summary>
+        private void DropWhatItsContentAskedFor()
+        {
+            if (ParentBox is { _requestedChildRestart: { } asked } around && ReferenceEquals(asked.BeforeBox, this)) around._requestedChildRestart = null;
         }
 
         /// <summary>

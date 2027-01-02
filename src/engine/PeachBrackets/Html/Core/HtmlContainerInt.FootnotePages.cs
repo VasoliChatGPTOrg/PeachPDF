@@ -648,7 +648,7 @@ namespace PeachBrackets.Html
         private void ForgetRecordedByPassesFrom(int pass)
         {
             var own = FirstPageOfItsOwn(pass);
-            _emitter?.ForgetRecordedFrom(own);
+            _emitter?.ForgetRecordedFrom(own, pass);
             ColumnFragmentainers.RemoveAll(record => record.Slot >= own);
         }
 

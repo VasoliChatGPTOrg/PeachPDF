@@ -53,7 +53,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         [Theory]
         [InlineData("middle", 1, 9, "p@20 s@40 b1@40 c1@60 c2@80 c3@100 c4@120 c5@140 c6@160 | c7@20 c8@40 c9@60 z@80")]
         [InlineData("bottom", 1, 9, "p@20 s@40 b1@40 c1@60 c2@80 c3@100 c4@120 c5@140 c6@160 | c7@20 c8@40 c9@60 z@80")]
-        [InlineData("bottom", 5, 3, "p@20 s@40 b1@40 b2@60 b3@80 b4@100 b5@120 c1@140 c2@160 | c3@20 z@40")]
+        // Three lines have no place for a break that leaves two on either side (orphans and widows, css-break-3 section 3.3), also where <br> ends them, so the row goes on whole.
+        [InlineData("bottom", 5, 3, "p@20 s@40 b1@40 b2@60 b3@80 b4@100 b5@120 | c1@20 c2@40 c3@60 z@80")]
+        [InlineData("bottom", 5, 4, "p@20 s@40 b1@40 b2@60 b3@80 b4@100 b5@120 c1@140 c2@160 | c3@20 c4@40 z@60")]
         [InlineData("middle", 1, 4, "p@20 s@80 b1@40 c1@60 c2@80 c3@100 c4@120 z@140")]
         [InlineData("bottom", 1, 4, "p@20 s@120 b1@40 c1@60 c2@80 c3@100 c4@120 z@140")]
         public async Task ACellOverSeveralRows_BeginsAtItsTopWhereTheyAreOnTwoPages(string align, int first, int second, string expected)

@@ -419,21 +419,25 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private readonly IPageGrid? _enclosingGrid;
 
+        /// <summary>Whether a forced break falls between two rows of this table, which is in a cell of another that is divided.</summary>
+        private readonly bool _hasAForcedBreak;
+
         /// <summary>The grid band questions are asked of: the enclosing sliced row's, else the container's.</summary>
         /// <param name="container">the document's real page grid</param>
         private IPageGrid Grid(HtmlContainerInt container) => EnclosingGrid ?? container;
 
         /// <summary>
-        /// The enclosing sliced row's grid, unless this table repeats a group of its own.
+        /// The enclosing sliced row's grid, unless this table repeats a group of its own or a forced break falls between two of its rows.
         /// </summary>
         /// <remarks>
         /// A group repeated inside a sliced row is a captured instance the emitter draws at the
         /// coordinates it was laid out at, and nothing displaces it with the row's strips - it would land
         /// on the enclosing table's own repeated header. Such a table ends the pass at the foot of a page
-        /// instead, and goes on in the next one (<see cref="EndsThePassAtTheFootOfAPage"/>).
+        /// instead, and goes on in the next one (<see cref="EndsThePassAtTheFootOfAPage"/>). So does one with a forced break: the strip of the row that is left
+        /// behind ends above the footer repeated under it, and the lines of a row placed there begin on the page after it.
         /// </remarks>
         private IPageGrid? EnclosingGrid =>
-            RepeatedHeaderRoom > 0 || RepeatedFooterHeight > 0 ? null : _enclosingGrid;
+            RepeatedHeaderRoom > 0 || RepeatedFooterHeight > 0 || _hasAForcedBreak && IsFilledPageByPage(_tableBox.HtmlContainer, out _) ? null : _enclosingGrid;
 
         /// <summary>
         /// The container whose document-level pass cursor follows this table from band to band, or null
@@ -467,6 +471,7 @@ namespace PeachBrackets.Html.Dom
             _graphics = graphics;
             _tableBox = tableBox;
             _enclosingGrid = EnclosingSlicedRowGrid(tableBox);
+            _hasAForcedBreak = _enclosingGrid is not null && HasAForcedBreakBetweenRows(tableBox);
 
             var writingMode = tableBox.WritingMode.Value;
             _isVertical = writingMode.IsVertical();
@@ -4388,6 +4393,15 @@ namespace PeachBrackets.Html.Dom
                 return startY;
             }
 
+            // The first content of a box with a border or a padding above it takes that box along, which would be left empty at the foot.
+            if (_enclosingGrid is null && BreakPropagation.AnchorForBreakBefore(_tableBox) is var anchor && !ReferenceEquals(anchor, _tableBox)
+                && anchor.Location.Y > pageTop + HtmlContainerInt.PageBoundaryEpsilon)
+            {
+                PutHeaderFooterBackInTree();
+                _tableBox.RequestBreakBefore(pages.PageTopOf(slot + 1));
+                return startY;
+            }
+
             if (withTheHeadingsAbove)
                 offset = PullKeepWithNextRun(container, tableTop, offset, slot, pages.PageBandHeightOf(slot) - RepeatedFooterHeight, height);
 
@@ -4549,7 +4563,7 @@ namespace PeachBrackets.Html.Dom
                 // inside one is deferred along with the rest of real per-row vertical-table pagination
                 // (#762) rather than partially honored here.
                 if (pageHeight < double.MaxValue - 1
-                    && i > ResumeRowIndex && container != null
+                    && (i > ResumeRowIndex || i == 0 && !_continuesAPreviousPass && ForcedBreakFallsBeforeRow(0)) && container != null
                     && column is null
                     && (ForcedBreakFallsBeforeRow(i)
                         || WillCrossPageBoundary(container, cursor.CurrentY + estimatedRowHeight - VerticalSpacingAt(1), availableHeight, slot, pageHeight)))
@@ -4702,6 +4716,9 @@ namespace PeachBrackets.Html.Dom
                 rowSlots[i] = slot;
                 rowTops[i] = rowTop;
                 rowPlacements[i] = placement;
+
+                // The table is divided inside the row, at a break that was asked for: there is nothing to move whole.
+                if (column is null && !_isVertical && RowHoldsAnInternalForcedBreak(row)) _tableBox.TableBrokeOutsideItsRowGaps = true;
 
                 cursor.CurrentY = cursor.MaxBottom + VerticalSpacingAt(HeaderRowCountInGrid + i + 1);
 
@@ -4882,7 +4899,7 @@ namespace PeachBrackets.Html.Dom
             var tableContinuation = cursor.Continuation(_tableBox) is { } unfinished
                 ? unfinished with
                 {
-                    HasNoRowYet = !_continuesAPreviousPass && unfinished.ResumeRowIndex == 0
+                    HasNoRowYet = !_continuesAPreviousPass && unfinished.ResumeRowIndex == 0 && !ForcedBreakFallsBeforeRow(0)
                                   && (unfinished.UnfinishedCells.Count == 0 || cursor.NothingOfTheRowIsHere),
                     GroupCopies = [.. _tableBox.Boxes.OfType<CssProxyBox>()],
                     BodyRows = _bodyRows,
@@ -5986,6 +6003,10 @@ namespace PeachBrackets.Html.Dom
             }
         }
 
+        /// <summary>Whether a caption stands above the first row, with no header between them.</summary>
+        private bool BeginsBelowACaption =>
+            !HeaderIsDetached && _tableBox.Boxes.Exists(static box => box.DerivedStyle.ActualDisplay is Keywords.TableCaption && box.CaptionSide.Value is not CaptionSideMode.Bottom);
+
         /// <summary>
         /// Whether <see href="https://www.w3.org/TR/css-break-3/#break-between">§3.1</see>'s forced break
         /// falls at the class-A break point immediately before body row <paramref name="index"/>.
@@ -6012,7 +6033,9 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private bool ForcedBreakFallsBeforeRow(int index, FragmentationContext context = FragmentationContext.Page)
         {
-            if (index <= 0) return false;
+            // A break before the first row is one before the table, unless a caption stands above it.
+            if (index == 0) return BeginsBelowACaption && BreakPropagation.ForcedBreakBeforeAt(BreakPropagation.AnchorForBreakBefore(_bodyRows[0]), context) is not null;
+            if (index < 0) return false;
 
             // Read at each side's *anchor*: the value may sit on the row group the row begins or ends
             // rather than on the row itself, and the group is not a box this engine places, so the row is
@@ -6375,11 +6398,14 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         private bool EndsThePassAtTheFootOfAPage(HtmlContainerInt? container, [NotNullWhen(true)] out FragmentainerContext? page)
         {
-            page = container is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling }
-                   && !_isVertical && _enclosingGrid is not null && EnclosingGrid is null
-                ? filling
-                : null;
+            page = null;
+            return !_isVertical && _enclosingGrid is not null && EnclosingGrid is null && IsFilledPageByPage(container, out page);
+        }
 
+        /// <summary>Whether the row this table is in goes on in the pass that fills the next page, between the groups the outer table repeats.</summary>
+        private static bool IsFilledPageByPage(HtmlContainerInt? container, [NotNullWhen(true)] out FragmentainerContext? page)
+        {
+            page = container is { IsFragmenting: true, HasRealPageGrid: true, CurrentFragmentainer: { HasOwnBand: false, HeaderRoomOnTheNextPage: not null } filling } ? filling : null;
             return page is not null;
         }
 
@@ -6642,11 +6668,15 @@ namespace PeachBrackets.Html.Dom
             !_continuesAPreviousPass && !_isVertical && !_tableBox.PositionAssignedByEngine && _enclosingGrid is null && pageHeight < double.MaxValue - 1
             && container is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } page }
             && page.SlotIndex == slot && _tableBox.Location.Y - HtmlContainerInt.PageBoundaryEpsilon > Grid(container).PageTopOf(slot)
-            && !RowHoldsAnInternalForcedBreak(row)
+            && !RowHoldsAnInternalForcedBreak(row) && !StandsBelowOnlyItsHeadings(Grid(container).PageTopOf(slot))
             && (cursor.Stopped
                 ? BelongsWholeOnTheNextPage(row, cursor, Grid(container).PageBottomOf(slot))
                 : HtmlContainerInt.FallsPast(cursor.MaxBottom + EdgeBelowTheRows(0, cursor.MaxBottom) + RoomTheFootKeepsIn(container, slot), Grid(container).BandOfSlot(slot))
                   && cursor.MaxBottom - _tableBox.Location.Y + Math.Max(RoomBelowRow(0), EdgeBelowTheRows(0, cursor.MaxBottom)) <= Grid(container).PageBandHeightOf(slot + 1));
+
+        /// <summary>Whether nothing but the headings of the table stands above it on the page that begins at <paramref name="pageTop"/>: they would be left alone there.</summary>
+        private bool StandsBelowOnlyItsHeadings(double pageTop) =>
+            DomUtils.GetPrecedingKeepWithNextRun(_tableBox, FragmentationContext.Page) is [var head, ..] && EarlyBreak.BeginsThePage(head, pageTop);
 
         /// <summary>Asks for the table to be laid out again at the top of the page after <paramref name="slot"/>, with the boxes above it that stay with it.</summary>
         /// <param name="container">the container that holds the pages</param>
@@ -6729,11 +6759,40 @@ namespace PeachBrackets.Html.Dom
 
         private static bool BoxOrDescendantPlacedByForcedBreak(CssBox box)
         {
-            if (box.PlacedByForcedBreak) return true;
+            if (box.PlacedByForcedBreak || box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && HasAForcedBreakBetweenRows(box)) return true;
 
             foreach (var child in box.Boxes)
             {
                 if (BoxOrDescendantPlacedByForcedBreak(child)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether a forced page break falls below something of <paramref name="table"/>, a table in a cell: between two of its rows, or between its caption and the first. That
+        /// table places its rows itself, so none of them says that the break was taken.
+        /// </summary>
+        private static bool HasAForcedBreakBetweenRows(CssBox table)
+        {
+            CssBox? above = null;
+
+            foreach (var part in table.Boxes)
+            {
+                if (part.DerivedStyle.ActualDisplay is Keywords.TableCaption && part.CaptionSide.Value is not CaptionSideMode.Bottom) above ??= part;
+
+                IEnumerable<CssBox> rows = part.DerivedStyle.ActualDisplay is Keywords.TableRow ? [part]
+                    : part.DerivedStyle.ActualDisplay is Keywords.TableRowGroup or Keywords.TableHeaderGroup or Keywords.TableFooterGroup ? part.Boxes
+                    : [];
+
+                foreach (var row in rows)
+                {
+                    if (above is not null
+                        && (BreakPropagation.ForcedBreakBeforeAt(BreakPropagation.AnchorForBreakBefore(row), FragmentationContext.Page) is not null
+                            || BreakPropagation.ForcedBreakAfterAt(BreakPropagation.AnchorForBreakAfter(above), FragmentationContext.Page) is not null)) return true;
+
+                    above = row;
+                }
             }
 
             return false;
@@ -6945,14 +7004,17 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// Ends <paramref name="row"/> at the foot of the page where nothing but the space below its text reaches over it: the leading of the last line, a margin, the
         /// cell's own padding. A line stays on a page where its text fits. The rows after it then went on that much below the top of the next page, without the
-        /// break before them that draws the repeated header, or with a strip of an empty cell under it.
+        /// break before them that draws the repeated header, or with a strip of an empty cell under it. Another row goes on to the next page whole, unless only the
+        /// headings of the table would be left.
         /// </summary>
         private void EndTheRowAtTheFootItsTextIsAbove(HtmlContainerInt? container, CssBox row, TableRowCursor cursor, int slot, double pageHeight)
         {
-            if (_isVertical || !RepeatsAGroup || cursor.Stopped || pageHeight >= double.MaxValue - 1) return;
+            if (_isVertical || cursor.Stopped || pageHeight >= double.MaxValue - 1) return;
             if (container is not { HasRealPageGrid: true, CurrentFragmentainer.HasOwnBand: false }) return;
+            if (!RepeatsAGroup && !StandsBelowOnlyItsHeadings(Grid(container).PageTopOf(slot))) return;
 
-            var foot = Grid(container).PageBottomOf(slot) - RepeatedFooterHeight - RoomTheFootKeepsIn(container, slot);
+            var room = RepeatsAGroup ? RepeatedFooterHeight : Math.Max(RoomBelowRow(cursor.RowIndex), EdgeBelowTheRows(cursor.RowIndex, cursor.MaxBottom));
+            var foot = Grid(container).PageBottomOf(slot) - room - RoomTheFootKeepsIn(container, slot);
             var over = cursor.MaxBottom - foot;
             if (over <= HtmlContainerInt.PageBoundaryEpsilon || CssLayoutEngine.HasDefiniteHeight(row)) return;
 

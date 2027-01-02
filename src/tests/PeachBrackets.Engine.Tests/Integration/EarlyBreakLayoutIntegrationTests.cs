@@ -394,16 +394,15 @@ namespace PeachBrackets.Engine.Tests.Integration
         }
 
         /// <summary>
-        /// The redirect is a relaxation ladder rung, not an unconditional rewrite: a container that does not
-        /// fit the destination is left where it is and the box moves alone. Moving it anyway would put it
-        /// somewhere it also does not fit, so it would break again from its new top and be asked again —
-        /// the runaway <c>CanBeLaidOutAgain</c>'s own fit test exists to prevent.
+        /// So does a container that is higher than the next page with what it begins with: there is no place for a break between its padding and its first child
+        /// (css-break-3 section 4.1, class C asks for a gap), and left behind it would be an empty box. The child is divided below the padding then, although it asks not
+        /// to be, as in Chromium's print. The container is moved once: it does not fit there either, and asking again would move it from page to page.
         /// </summary>
         [Fact]
-        public async Task RelocatedFirstChild_LeavesAContainerThatDoesNotFitTheDestination()
+        public async Task RelocatedFirstChild_TakesAContainerThatDoesNotFitTheDestination()
         {
             // The card straddles the boundary and fits a band on its own, so the mover fires; the wrapper's
-            // own extent (its top down to the card's bottom) is 180pt against a 160pt band, so it cannot go.
+            // own extent (its top down to the card's bottom) is 180pt against a 160pt band.
             var (root, container) = await LayoutHarness.LayoutAsync(
                 WrappedCardDocument(fillerHeight: 50, "break-inside:avoid", wrapperCss: "padding-top:100pt"),
                 pageHeight: PageHeight, margin: Margin);
@@ -411,8 +410,10 @@ namespace PeachBrackets.Engine.Tests.Integration
             var wrapper = LayoutHarness.FindById(root, "wrapper")!;
             var card = LayoutHarness.FindById(root, "card")!;
 
-            Assert.Equal(0, container.PageIndexOf(wrapper.Location.Y));
+            Assert.Equal(container.PageTopOf(1), wrapper.Location.Y, 1);
             Assert.Equal(1, container.PageIndexOf(card.Location.Y));
+            Assert.Equal(2, container.PageIndexOf(card.LineBoxes[^1].LineTop));
+            Assert.Equal(3, container.FragmentTree!.Fragmentainers.Count);
         }
 
         // ── the re-entered pass is one that resumed into a paragraph ─────────────────────────────────

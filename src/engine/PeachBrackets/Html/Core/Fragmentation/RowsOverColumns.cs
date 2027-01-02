@@ -65,9 +65,16 @@ namespace PeachBrackets.Html.Fragmentation
             if (begins - column.Band.Top <= HtmlContainerInt.PageBoundaryEpsilon) return false;
             if (top >= foot - 2 * HtmlContainerInt.PageBoundaryEpsilon) return true;
 
-            var needed = rows[row].Max(box => box.ActualBottom <= foot ? double.MinValue : CssBox.BottomOfTheFirstContent(box) ?? double.MinValue);
+            // A row that stays with the one below it needs room for what that one begins with.
+            var last = row;
+            while (last + 1 < rows.Count && StaysWithTheNext(last)) last++;
+
+            var needed = rows[last].Max(box => box.ActualBottom <= foot ? double.MinValue : CssBox.BottomOfTheFirstContent(box) ?? double.MinValue);
             return needed > foot && needed - begins <= (column.FreshPageBandHeight ?? column.BandHeight);
         }
+
+        private bool StaysWithTheNext(int row) =>
+            rows[row].Any(earlier => rows[row + 1].Any(later => BreakPropagation.KeepsTogether(earlier, later, FragmentationContext.Column)));
 
         /// <summary>The page the next column is on.</summary>
         internal int SlotOfTheNextColumn => HtmlContainerInt.FallsPast(column.Band.Bottom, container.HtmlContainer!.BandOfSlot(column.SlotIndex)) ? column.SlotIndex + 1 : column.SlotIndex;

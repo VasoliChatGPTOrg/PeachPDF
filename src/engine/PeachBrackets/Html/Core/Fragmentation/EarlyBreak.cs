@@ -169,7 +169,7 @@ namespace PeachBrackets.Html.Fragmentation
             // down to the bottom of the box that broke: where the two differ the subject is still mid-layout,
             // so its own ActualBottom is not settled yet.
             var destinationBand = container.PageBandHeightOf(container.PageIndexOf(targetTop));
-            var subjectExtent = box.ActualBottom - subject.Location.Y;
+            var subjectExtent = BottomBelow(subject) - subject.Location.Y;
 
             // The anchor travels whether or not a run is chained to it — §3.1's break point before this box
             // is the container's, so leaving the container behind is a relaxation, not the normal case.
@@ -185,10 +185,10 @@ namespace PeachBrackets.Html.Fragmentation
             // A run that begins its own container has that container's break point before it (section 3.1), so the container goes too, with the run above it.
             while (BreakPropagation.AnchorForBreakBefore(run[0]) is var outer && !ReferenceEquals(outer, run[0])
                    && outer.Location.Y >= ownPageTop - HtmlContainerInt.PageBoundaryEpsilon
-                   && CanTravelTo(outer, box.ActualBottom - outer.Location.Y, destinationBand))
+                   && CanTravelTo(outer, BottomBelow(outer) - outer.Location.Y, destinationBand))
             {
                 subject = outer;
-                (run, _, trimmed) = TravellingRun(subject, subject.Location.Y, ownPageTop, box.ActualBottom - subject.Location.Y, destinationBand);
+                (run, _, trimmed) = TravellingRun(subject, subject.Location.Y, ownPageTop, BottomBelow(subject) - subject.Location.Y, destinationBand);
 
                 if (run.Count == 0)
                 {
@@ -211,8 +211,24 @@ namespace PeachBrackets.Html.Fragmentation
                 HeadInTheBoxBefore = trimmed ? null : HeadAbove(run[0])
             };
 
-            CssBox? HeadAbove(CssBox first) => HeadAtTheEndOfTheBoxBefore(first, ownPageTop, box.ActualBottom, destinationBand);
+            CssBox? HeadAbove(CssBox first) => HeadAtTheEndOfTheBoxBefore(first, ownPageTop, BottomBelow(first), destinationBand);
+
+            // Where what has to find room with a box and the run above it ends.
+            double BottomBelow(CssBox first)
+            {
+                var top = DomUtils.GetPrecedingKeepWithNextRun(first, FragmentationContext.Page) is [var head, ..] ? head.Location.Y : first.Location.Y;
+                return BottomOfWhatHasToFit(box, destinationBand - (box.Location.Y - top));
+            }
         }
+
+        /// <summary>
+        /// Where the part of <paramref name="box"/> ends that has to find room below what travels with it, on a page with <paramref name="room"/> for it: the box, or its beginning
+        /// where it is higher than that. A box that asks not to be divided is, before a heading is left without it (css-break-3 section 4.4).
+        /// </summary>
+        private static double BottomOfWhatHasToFit(CssBox box, double room) =>
+            box.ActualBottom - box.Location.Y <= room || MonolithicContent.IsMonolithicForFragmentation(box) ? box.ActualBottom
+            : CssBox.BottomOfTheFirstContentWhenDivided(box) is { } bottom && bottom > box.Location.Y ? bottom
+            : box.Location.Y + box.HeightOfWhatItBeginsWith;
 
         /// <summary>
         /// The heading at the end of the box before <paramref name="first"/> that is to begin the next page with it (see <see cref="HeadInTheBoxBefore"/>), or null.
@@ -376,8 +392,17 @@ namespace PeachBrackets.Html.Fragmentation
         /// <summary>The first box of what travels with <paramref name="box"/> to the next page, with nothing trimmed off: the first of the run that stays with it, or the box itself.</summary>
         internal static CssBox HeadOfWhatTravelsWith(CssBox box)
         {
-            var subject = BreakPropagation.AnchorForBreakBefore(box);
-            return DomUtils.GetPrecedingKeepWithNextRun(subject, FragmentationContext.Page) is [var first, ..] ? first : subject;
+            var subject = box;
+            while (true)
+            {
+                subject = BreakPropagation.AnchorForBreakBefore(subject);
+                if (DomUtils.GetPrecedingKeepWithNextRun(subject, FragmentationContext.Page) is not [var first, ..]) return subject;
+
+                // A run that begins its container has the break point of that one before it (section 3.1).
+                if (ReferenceEquals(BreakPropagation.AnchorForBreakBefore(first), first)) return first;
+
+                subject = first;
+            }
         }
 
         /// <summary>
@@ -407,8 +432,21 @@ namespace PeachBrackets.Html.Fragmentation
 
             return BreakPropagation.FirstInFlowChild(container) is { } first
                    && BreakPropagation.PropagatesBreakBeforeOutward(first)
-                   && container.Boxes.IndexOf(first) == block.ResumeChildIndex
+                   && (container.Boxes.IndexOf(first) == block.ResumeChildIndex || BeginsWithTheFloatAt(container, block.ResumeChildIndex))
                    && !first.IsBelowAFragmentedFloat;
+        }
+
+        /// <summary>Whether the child at <paramref name="index"/> is a float that stands beside or above all of the text of <paramref name="container"/>: the break before it is the container's, too.</summary>
+        private static bool BeginsWithTheFloatAt(CssBox container, int index)
+        {
+            if (index >= container.Boxes.Count || !container.Boxes[index].IsFloated) return false;
+
+            for (var i = 0; i < index; i++)
+            {
+                if (container.Boxes[i].DerivedStyle.ActualDisplay != PeachBrackets.Css.Keywords.None && !CssBox.IsOutsideMarker(container.Boxes[i])) return false;
+            }
+
+            return true;
         }
     }
 }

@@ -23,7 +23,7 @@ namespace PeachBrackets.Html.Dom
             if (coordinates is not { Break: null, ClampedStop: false, Fragmentainer: not null, Line: { FlowTop: { } lineTop } line }
                 || blockBox.IsFixed || blockBox.WritingMode.Value.IsVertical()
                 || blockBox.HtmlContainer is not { HasRealPageGrid: true, SuppressWordPageBreaks: false, CurrentFragmentainer: { } filling } container
-                || line.Words.TrueForAll(static word => word.IsLineBreak)) return;
+                || line.Words.TrueForAll(static word => word.IsLineBreak) && !HoldsAnAtomicInline(line)) return;
 
             var edge = VisibleEdgeBelow(blockBox, coordinates.MaxBottom);
             if (edge <= 0) return;
@@ -46,6 +46,42 @@ namespace PeachBrackets.Html.Dom
                 FollowsForcedBreak: line.FollowsForcedBreak, ConsecutiveHyphenatedLines: coordinates.ConsecutiveHyphenatedLines);
         }
 
+        /// <summary>
+        /// Where the visible edge below the last line of <paramref name="item"/> ends, which that line does not go without (<see cref="VisibleEdgeBelow"/>), or null where it has none
+        /// or more than what the item may not be left without (which ends at <paramref name="firstContentBottom"/>) comes before that line.
+        /// </summary>
+        internal static double? BottomOfTheEdgeBelowItsFirstContent(CssBox item, double firstContentBottom)
+        {
+            var last = item;
+            while (last.LineBoxes.Count == 0 && BreakPropagation.LastInFlowChild(last) is { } inner) last = inner;
+
+            if (last.LineBoxes.Count == 0 || last.LineBoxes[^1].LineTop >= firstContentBottom) return null;
+
+            var lineBottom = Math.Max(last.ClientBottom, last.LineBoxes[^1].LineTop);
+            return VisibleEdgeBelow(last, lineBottom) is > 0 and var edge ? lineBottom + edge : null;
+        }
+
+        private static bool HoldsAnAtomicInline(CssLineBox line)
+        {
+            foreach (var box in line.Rectangles.Keys)
+            {
+                if (DomUtils.IsAtomicInline(box)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether nothing but the edge of <paramref name="container"/>, a flexbox or a grid, is below <paramref name="item"/>, which ends at <paramref name="bottom"/> with its
+        /// margin: it is the last of a column, or one of the last line or row, and not one that is shorter than the items beside it.
+        /// </summary>
+        private static bool EndsItsContainer(CssBox item, CssBox container, double bottom) =>
+            container.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid && !container.WritingMode.Value.IsVertical()
+            && (container.FlexDirection.Value is FlexDirection.Column && container.DerivedStyle.ActualDisplay is Keywords.Flex
+                ? container.FlexWrap.Value is FlexWrap.NoWrap && ReferenceEquals(BreakPropagation.LastInFlowChild(container), item)
+                  && container.Boxes.TrueForAll(static other => other.Order is "0")
+                : bottom >= container.ClientBottom - 0.5);
+
         /// <summary>Whether what is left of a paragraph after a break is text that has room on one line. Asked where the paragraph stops, before the rest is laid out.</summary>
         internal static bool HasOneLineLeft(InlineBreakToken stopped)
         {
@@ -64,6 +100,9 @@ namespace PeachBrackets.Html.Dom
                     foreach (var word in child.Words)
                     {
                         if (ordinal++ < stopped.ResumeWordIndex) continue;
+
+                        // The line break that ended the line above is the first word of this one.
+                        if (ordinal - 1 == stopped.ResumeWordIndex && word.IsLineBreak) continue;
 
                         room -= word.FullWidth;
                         if (word.IsLineBreak || room + word.ActualWordSpacing < 0) return false;
@@ -133,8 +172,10 @@ namespace PeachBrackets.Html.Dom
                     }
                 }
 
-                if (box.IsOutOfFlow || box.PositionAssignedByEngine || DomUtils.IsAtomicInline(box) || box.ParentBox is not { } parent
-                    || !ReferenceEquals(BreakPropagation.LastInFlowChild(parent), box) || parent.EstablishesMultiColumnContext) break;
+                if (box.IsOutOfFlow || DomUtils.IsAtomicInline(box) || box.ParentBox is not { } parent || parent.EstablishesMultiColumnContext
+                    || !(box.PositionAssignedByEngine
+                        ? EndsItsContainer(box, parent, lineBottom + edge + Math.Max(margin, box.ActualMarginBottom))
+                        : ReferenceEquals(BreakPropagation.LastInFlowChild(parent), box))) break;
 
                 margin = Math.Max(margin, box.ActualMarginBottom);
             }

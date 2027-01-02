@@ -1,6 +1,8 @@
 using PeachBrackets.Css;
 using PeachBrackets.Html.Dom;
 using PeachBrackets.Html.Utils;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace PeachBrackets.Html.Fragmentation
 {
@@ -22,13 +24,14 @@ namespace PeachBrackets.Html.Fragmentation
     /// </para>
     /// <para>
     /// <b>Propagation stops before the fragmentation context root</b> (§3.1's "propagation stops before
-    /// breaking through the nearest matching fragmentation context"), and before any box whose children a
+    /// breaking through the nearest matching fragmentation context"), and before a box whose children a
     /// layout engine places for itself. The first is why a document whose very first element carries a
     /// forced break does not manufacture a blank page in front of itself: the chain reaches the root, finds
     /// nothing before it in the flow, and no break is taken. The second is the #166 engine-independence
-    /// boundary — a flex item, a table cell or a multi-column child is positioned by its engine rather than
-    /// by block flow, so a break travelling out of one would name a position the engine is about to
-    /// overwrite.
+    /// boundary — a multi-column child, for one, is positioned by its engine rather than by block flow, so a
+    /// break travelling out of it would name a position the engine is about to overwrite. A forced page break
+    /// at the edge of a flexbox, a grid, a table or a row goes out of it all the same: the container reads the
+    /// values of the items, parts or cells there (<see cref="ItemsWhoseBreaksAreTheContainers"/>) and takes the break itself.
     /// </para>
     /// </remarks>
     internal static class BreakPropagation
@@ -92,13 +95,60 @@ namespace PeachBrackets.Html.Fragmentation
             var value = Forced(box.BreakBefore.Value, context);
 
             for (var child = FirstInFlowChild(box);
-                 child is not null && PropagatesBreakBeforeOutward(child);
+                 child is not null && PropagatesBreakBeforeOutward(child) && !IsARowOfCells(box, context);
                  child = FirstInFlowChild(child))
             {
                 value = Combine(value, Forced(child.BreakBefore.Value, context));
+                box = child;
             }
 
+            foreach (var item in ItemsWhoseBreaksAreTheContainers(box, first: true, context)) value = Combine(value, ForcedBreakBeforeAt(item, context));
+
             return value;
+        }
+
+        /// <summary>Whether <paramref name="box"/> is a row of a table: its cells begin and end together, so a page break forced at the beginning of any of them is one before the row.</summary>
+        private static bool IsARowOfCells(CssBox box, FragmentationContext context) =>
+            context is FragmentationContext.Page && box.DerivedStyle.ActualDisplay is Keywords.TableRow;
+
+        /// <summary>
+        /// The items of <paramref name="container"/>, a flexbox or a grid, that begin it, or end it, and likewise the first or last part of a table and all cells of a row: a page break forced before the first of them or after the last is one before or
+        /// after the container (<see href="https://www.w3.org/TR/css-flexbox-1/#pagination">css-flexbox-1 section 10</see>, css-grid-2 section 12), which has no content above or
+        /// below it. Empty where the items are laid out in another order than they are in the document, and for a container that is not placed in the flow of blocks.
+        /// </summary>
+        internal static List<CssBox> ItemsWhoseBreaksAreTheContainers(CssBox container, bool first, FragmentationContext context)
+        {
+            if (IsARowOfCells(container, context)) return container.Boxes.FindAll(IsInFlow);
+
+            // A table begins and ends with its rows, its header and footer, or a caption on that side.
+            if (context is FragmentationContext.Page && container.DerivedStyle.ActualDisplay is Keywords.Table && IsInFlow(container) && !container.WritingMode.Value.IsVertical())
+            {
+                var parts = container.Boxes.FindAll(box => IsInFlow(box)
+                    && (box.DerivedStyle.ActualDisplay is not Keywords.TableCaption || box.CaptionSide.Value is CaptionSideMode.Bottom != first));
+
+                return parts.Count == 0 ? [] : [first ? parts[0] : parts[^1]];
+            }
+
+            if (context is not FragmentationContext.Page || container.DerivedStyle.ActualDisplay is not (Keywords.Flex or Keywords.Grid) || !IsInFlow(container)
+                || container.WritingMode.Value.IsVertical()) return [];
+
+            var items = container.Boxes.FindAll(IsInFlow);
+            if (items.Count == 0) return [];
+
+            if (container.DerivedStyle.ActualDisplay is Keywords.Flex)
+            {
+                if (container.FlexWrap.Value is FlexWrap.WrapReverse || container.FlexDirection.Value is FlexDirection.ColumnReverse) return [];
+                if (container.FlexWrap.Value is FlexWrap.NoWrap && container.FlexDirection.Value is FlexDirection.Row or FlexDirection.RowReverse) return items;
+            }
+
+            if (items.Exists(static item => item.Order is not "0")) return [];
+
+            // Which items stand beside the first one is not known yet. Where another asks for a left or a right page, its value may win over that of the first, and the line decides.
+            if (first) return items.FindIndex(1, item => BreakValues.SideOf(Forced(item.BreakBefore.Value, context)) is not PageSide.Any) < 0 ? [items[0]] : [];
+            if (container.DerivedStyle.ActualDisplay is Keywords.Flex && container.FlexDirection.Value is FlexDirection.Column) return [items[^1]];
+
+            // The container is laid out when it is asked what comes after it: the last row is known.
+            return items.FindAll(item => item.Location.Y < items[^1].ActualBottom && items[^1].Location.Y < item.ActualBottom);
         }
 
         /// <summary>
@@ -110,15 +160,33 @@ namespace PeachBrackets.Html.Fragmentation
             if (IsInertPageContext(box, context)) return null;
 
             var value = Forced(box.BreakAfter.Value, context);
+            if (box.HtmlContainer is { HasFloatedBoxes: true } && DomUtils.ContainsItsFloats(box) && EndsWithAFloat(box)) return value;
 
             for (var child = LastInFlowChild(box);
-                 child is not null && PropagatesBreakAfterOutward(child);
+                 child is not null && PropagatesBreakAfterOutward(child) && !IsARowOfCells(box, context);
                  child = LastInFlowChild(child))
             {
                 value = Combine(value, Forced(child.BreakAfter.Value, context));
+                box = child;
             }
 
+            foreach (var item in ItemsWhoseBreaksAreTheContainers(box, first: false, context)) value = Combine(value, ForcedBreakAfterAt(item, context));
+
             return value;
+        }
+
+        /// <summary>
+        /// Whether a float stands behind the last content of <paramref name="box"/>, which holds its floats (css 2.1 10.6.7): a break behind the content has the float below it,
+        /// and what follows the box begins under that.
+        /// </summary>
+        private static bool EndsWithAFloat(CssBox box)
+        {
+            for (var last = LastInFlowChild(box); last is not null; (box, last) = (last, LastInFlowChild(last)))
+            {
+                if (box.Boxes.FindIndex(box.Boxes.IndexOf(last) + 1, static child => child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None) >= 0) return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -133,11 +201,12 @@ namespace PeachBrackets.Html.Fragmentation
         /// Whether a break after <paramref name="box"/> is to be avoided, also for its last child: a heading in a box of its own. One that can be divided above that child does not go
         /// to the next page as a whole for it.
         /// </summary>
-        private static bool AvoidsBreakAfter(CssBox box, FragmentationContext context)
+        internal static bool AvoidsBreakAfter(CssBox box, FragmentationContext context)
         {
             if (BreakValues.AvoidsBreak(box.BreakAfter.Value, context)) return true;
             if (box.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.Grid) return ItemsAvoidABreakAfter(box, context);
             if (LastInFlowChild(box) is not { } last || !PropagatesBreakAfterOutward(last) || !AvoidsBreakAfter(last, context)) return false;
+            if (BreakValues.AvoidsBreak(box.BreakInside.Value, context)) return true;
 
             CssBox? earlier = null;
             foreach (var child in box.Boxes)
@@ -153,23 +222,16 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// The same for a flex or grid container. What a break after the items beside each other on one line is to do, is what any of them says: a heading with a date beside it.
-        /// Where there may be more lines than one, all of the items have to ask for it.
+        /// Where there are more lines than one, all of the items have to ask for it. The container is laid out when it is asked what comes after it: its lines are known.
         /// </summary>
         private static bool ItemsAvoidABreakAfter(CssBox container, FragmentationContext context)
         {
+            var items = container.Boxes.FindAll(IsInFlow);
             var isOneRow = container.DerivedStyle.ActualDisplay is Keywords.Flex && container.FlexWrap.Value is FlexWrap.NoWrap
-                && container.FlexDirection.Value is FlexDirection.Row or FlexDirection.RowReverse;
-            var found = false;
+                && container.FlexDirection.Value is FlexDirection.Row or FlexDirection.RowReverse
+                || items.Count > 0 && items.Max(static item => item.Location.Y) < items.Min(static item => item.ActualBottom);
 
-            foreach (var item in container.Boxes)
-            {
-                if (!IsInFlow(item)) continue;
-
-                found = AvoidsBreakAfter(item, context);
-                if (found == isOneRow) return found;
-            }
-
-            return found;
+            return items.Count > 0 && (isOneRow ? items.Exists(item => AvoidsBreakAfter(item, context)) : items.TrueForAll(item => AvoidsBreakAfter(item, context)));
         }
 
         /// <summary>
@@ -189,7 +251,7 @@ namespace PeachBrackets.Html.Fragmentation
             return last;
         }
 
-        private static bool AvoidsBreakBefore(CssBox box, FragmentationContext context) =>
+        internal static bool AvoidsBreakBefore(CssBox box, FragmentationContext context) =>
             BreakValues.AvoidsBreak(box.BreakBefore.Value, context)
             || (FirstInFlowChild(box) is { } first && PropagatesBreakBeforeOutward(first) && AvoidsBreakBefore(first, context));
 

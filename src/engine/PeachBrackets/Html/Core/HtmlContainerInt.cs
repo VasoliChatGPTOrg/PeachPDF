@@ -4369,21 +4369,25 @@ namespace PeachBrackets.Html
         /// </summary>
         private readonly List<(CssBox Box, double? Top, int Pass)> _movedInAPass = [];
 
-        /// <summary>Notes that <paramref name="box"/> gave up its <c>avoid</c> and goes to the next page in the pass that runs.</summary>
-        internal void NoteThatItGaveUpItsAvoid(CssBox box) => _movedInAPass.Add((box, null, CurrentPassIndex));
+        /// <summary>
+        /// Notes that <paramref name="box"/> goes to the next page in the pass that runs, which it asks for once: it gave up its <c>avoid</c>, or it had no room for the lines
+        /// that <c>orphans</c> keeps together.
+        /// </summary>
+        internal void NoteThatItAskedForTheNextPage(CssBox box) => _movedInAPass.Add((box, null, CurrentPassIndex));
 
         /// <summary>Repeats in the pass at <paramref name="entry"/>, which is about to run again for <paramref name="head"/>, what was moved in it before.</summary>
         private void RepeatTheMovesOfPass(int entry, CssBox? head)
         {
-            _movedInAPass.RemoveAll(moved => moved.Pass > entry);
-
             foreach (var (box, top, pass) in _movedInAPass)
             {
-                if (pass != entry) continue;
+                if (pass < entry) continue;
 
-                if (top is not { } place) box.AsksForItsAvoidAgain();
+                // The passes after this one run again too.
+                if (top is not { } place) box.AsksForTheNextPageAgain();
                 else if (head is null || !DomUtils.IsSelfOrDescendantOf(box, head)) box.BeginAtInThePassRunAgain(place);
             }
+
+            _movedInAPass.RemoveAll(moved => moved.Pass > entry || moved.Pass == entry && moved.Top is null);
         }
 
         /// <summary>
@@ -5028,7 +5032,7 @@ namespace PeachBrackets.Html
         /// <param name="shift">how far lower the box draws there</param>
         /// <param name="band">the content band the fragment is confined to, in document space</param>
         internal void RecordFragmentDisplacement(CssBox box, int slot, double shift, Rect band) =>
-            _emitter?.RecordFragmentDisplacement(box, slot, shift, band);
+            _emitter?.RecordFragmentDisplacement(box, slot, shift, band, CurrentPassIndex);
 
         /// <summary>
         /// Discards what <paramref name="box"/> stated from <paramref name="fromSlot"/> on — or, with no

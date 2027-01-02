@@ -1974,7 +1974,7 @@ namespace PeachBrackets.Html.Dom
             }
             else
             {
-                shift = 0;
+                shift = double.MinValue;
 
                 for (var lineIndex = 0; lineIndex < flowLines.Count; lineIndex++)
                 {
@@ -1985,7 +1985,8 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            if (shift > 0)
+            // Less than before where the rest of a gap was dropped at the foot of a page: a height that is stated stays.
+            if (shift > 0 || shift < 0 && LineRelocation.EndsWithItsLines(_flexBox))
             {
                 _flexBox.ActualBottom += shift;
             }
@@ -2140,7 +2141,7 @@ namespace PeachBrackets.Html.Dom
                 else if (lineRefit && bottoms is not null)
                     GrowRefitLine(lines, lineIndex, bottoms);
                 else if (isResumedLine || lines[lineIndex].Any(ItemContentCommit.GrewOverAPage))
-                    GrowCutLine(lines, lineIndex, bottoms ??= [.. lines.Select(boxes => boxes.Max(box => box.ActualBottom))]);
+                    GrowCutLine(lines, lineIndex, bottoms ??= [.. lines.Select(boxes => boxes.Max(ItemContentCommit.BottomInItsContainer))]);
             }
 
             if (seedUnfinished is not null && inColumns?.Bottom() is { } bottom) _flexBox.ActualBottom = bottom;
@@ -2154,12 +2155,12 @@ namespace PeachBrackets.Html.Dom
         {
             var boxes = lines[lineIndex];
             var delta = boxes.Max(box => ItemContentCommit.BottomWithBreaks(box) + box.ActualMarginBottom)
-                - boxes.Max(box => box.ActualBottom + box.ActualMarginBottom);
+                - boxes.Max(box => ItemContentCommit.BottomInItsContainer(box) + box.ActualMarginBottom);
 
             foreach (var box in boxes)
             {
                 var grown = ItemContentCommit.BottomWithBreaks(box);
-                ItemContentCommit.EndAt(box, StretchesToItsLine(box) ? Math.Max(grown, box.ActualBottom + delta) : grown);
+                ItemContentCommit.EndAt(box, StretchesToItsLine(box) ? Math.Max(grown, ItemContentCommit.BottomInItsContainer(box) + delta) : grown);
             }
 
             if (delta <= 0.01) return;
@@ -2869,11 +2870,12 @@ namespace PeachBrackets.Html.Dom
         {
             var items = lines[lineIndex];
             var item = items[itemIndex];
-            var delta = ItemContentCommit.BottomWithBreaks(item) - item.ActualBottom;
+            var bottom = ItemContentCommit.BottomInItsContainer(item);
+            var delta = ItemContentCommit.BottomWithBreaks(item) - bottom;
             if (delta <= 0.01) return;
 
             var end = LowestEdgeOf(lines);
-            ItemContentCommit.EndAt(item, item.ActualBottom + delta);
+            ItemContentCommit.EndAt(item, bottom + delta);
 
             // The items of a line are listed in block-axis order; the groups' break-point sides are given in flow order.
             IReadOnlyList<CssBox> flowItems = _isReverse ? [.. items.Reverse()] : items;
@@ -2883,7 +2885,7 @@ namespace PeachBrackets.Html.Dom
         }
 
         private static double LowestEdgeOf(IReadOnlyList<IReadOnlyList<CssBox>> lines) =>
-            lines.SelectMany(line => line).Max(box => box.ActualBottom + box.ActualMarginBottom);
+            lines.SelectMany(line => line).Max(box => ItemContentCommit.BottomInItsContainer(box) + box.ActualMarginBottom);
 
         /// <summary>
         /// Re-enters exactly the lines an earlier pass's <see cref="FlexColumnBreakToken"/> named as

@@ -169,9 +169,9 @@ namespace PeachBrackets.Engine.Tests.Integration
         {
             // This helper hardcodes the page band at PageSize.Height (842, see BuildCssBoxTree) rather
             // than the @page rule's own A4-less-20mm ~728pt, so it is that 842 the group has to exceed.
-            // The chapter heading is 600pt tall, so the whole group - heading, subheading and the 220pt
-            // avoid box - cannot fit the destination band (600 + the subheading's own height + 220 is
-            // comfortably past 842), while the subheading plus the box alone needs only ~240pt of it.
+            // The chapter heading is 800pt tall, so nothing of the 220pt avoid box has room below the two
+            // headings in the destination band, not even its beginning, while the subheading plus the box
+            // alone needs only ~240pt of it.
             var html = @"<!DOCTYPE html>
 <html><head><style>
 @page { size: A4; margin: 20mm; }
@@ -180,7 +180,7 @@ h2, h3 { margin: 6pt 0; }
 </style></head>
 <body>
 <div class='filler' style='height: 100pt'>filler</div>
-<h2 class='outer' style='height: 600pt'>Chapter heading</h2>
+<h2 class='outer' style='height: 800pt'>Chapter heading</h2>
 <h3 class='inner'>Section heading</h3>
 <div class='keep' style='break-inside: avoid; page-break-inside: avoid'>
 <div style='height: 220pt'>Keep together</div>
@@ -206,6 +206,34 @@ h2, h3 { margin: 6pt 0; }
             // stranded the h3 as well.
             Assert.True(Math.Floor(outer.Location.Y / pageHeight) < keepPage,
                 $"expected the chapter heading to stay behind, it is at y={outer.Location.Y}");
+        }
+
+        // Where the box that asks not to be divided begins below the headings on the next page but does not end there, one of the two wishes is given up. Which one the
+        // specification leaves open (css-break-3 section 4.4 drops both rules together), and Chromium's print divides the box: the headings are not left without it.
+        [Fact]
+        public async Task ChainedAvoidHeadings_TravelWithTheBeginningOfABoxThatHasNoRoomBelowThem()
+        {
+            var html = @"<!DOCTYPE html>
+<html><head><style>
+@page { size: A4; margin: 20mm; }
+body { margin: 8pt; }
+h2, h3 { margin: 6pt 0; }
+</style></head>
+<body>
+<div class='filler' style='height: 100pt'>filler</div>
+<h2 class='outer' style='height: 600pt'>Chapter heading</h2>
+<h3 class='inner'>Section heading</h3>
+<div class='keep' style='break-inside: avoid; page-break-inside: avoid'>
+<div style='height: 220pt'>Keep together</div>
+</div>
+</body></html>";
+
+            var (rootBox, container) = await BuildCssBoxTree(html);
+            var pageHeight = container.PageSize.Height;
+
+            Assert.Equal(1, Math.Floor(FindBoxByClass(rootBox, "outer")!.Location.Y / pageHeight));
+            Assert.Equal(1, Math.Floor(FindBoxByClass(rootBox, "inner")!.Location.Y / pageHeight));
+            Assert.Equal(1, Math.Floor(FindBoxByClass(rootBox, "keep")!.Location.Y / pageHeight));
         }
 
         // Two consecutive avoid headings (h2 then h3) chain transitively - both move together
@@ -378,9 +406,9 @@ h2 { margin: 6pt 0; }
         }
 
         // Unsatisfiable avoid at the break-inside site: heading + keep box taller than one page.
-        // The avoid is relaxed - the box relocates alone and the heading stays, as before.
+        // The avoid of the box is relaxed, which no page can satisfy, and not that of the heading: the two move together and the box is divided, as in Chromium's print.
         [Fact]
-        public async Task UnsatisfiableAvoidAtBreakInsideSite_IsRelaxed_BoxMovesAlone()
+        public async Task UnsatisfiableAvoidAtBreakInsideSite_IsRelaxed_HeadingMovesAlong()
         {
             var html = BuildFillerDocument(@"
 <h2 class='heading'>Section heading</h2>
@@ -398,7 +426,7 @@ h2 { margin: 6pt 0; }
 
             Assert.True(Math.Floor(keep.Location.Y / pageHeight) >= 1,
                 $"Test setup expects the keep box to be relocated, but it is at y={keep.Location.Y}");
-            Assert.Equal(0, Math.Floor(heading.Location.Y / pageHeight));
+            Assert.Equal(Math.Floor(keep.Location.Y / pageHeight), Math.Floor(heading.Location.Y / pageHeight));
         }
 
         // An unsatisfiable avoid (heading + content taller than one page) is relaxed per spec:

@@ -900,7 +900,7 @@ namespace PeachBrackets.Html.Dom
 
             var shift = LineRelocation.Relocate(container, BuildRowLineGroups(placements));
 
-            if (shift > 0)
+            if (shift > 0 || shift < 0 && LineRelocation.EndsWithItsLines(_gridBox))
             {
                 _gridBox.ActualBottom += shift;
             }
@@ -1122,15 +1122,15 @@ namespace PeachBrackets.Html.Dom
                 if (IsFixed(def) || def.Kind == GridTrackKind.Minmax && IsFixed(def.Max)) continue;
 
                 var delta = ending.Max(p => ItemContentCommit.BottomWithBreaks(p.Box) + p.Box.ActualMarginBottom)
-                    - layout.Placements.Where(p => LastRowOf(p) == row).Max(p => p.Box.ActualBottom + p.Box.ActualMarginBottom);
+                    - layout.Placements.Where(p => LastRowOf(p) == row).Max(p => ItemContentCommit.BottomInItsContainer(p.Box) + p.Box.ActualMarginBottom);
 
                 foreach (var placement in layout.Placements)
                 {
                     var box = placement.Box;
-                    var grown = ending.Contains(placement) ? ItemContentCommit.BottomWithBreaks(box) : box.ActualBottom;
+                    var grown = ending.Contains(placement) ? ItemContentCommit.BottomWithBreaks(box) : ItemContentCommit.BottomInItsContainer(box);
 
                     if (placement.RowStart <= row && LastRowOf(placement) >= row)
-                        ItemContentCommit.EndAt(box, delta > 0.01 && StretchesToItsRow(box) ? Math.Max(grown, box.ActualBottom + delta) : grown);
+                        ItemContentCommit.EndAt(box, delta > 0.01 && StretchesToItsRow(box) ? Math.Max(grown, ItemContentCommit.BottomInItsContainer(box) + delta) : grown);
                 }
 
                 if (delta <= 0.01) continue;

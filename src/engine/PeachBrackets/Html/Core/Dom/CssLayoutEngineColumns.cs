@@ -455,6 +455,27 @@ namespace PeachBrackets.Html.Dom
                         htmlContainer, originalRight, recordedSoFar, cappedByHeight,
                         segIndex + 1 < segments.Count ? segments[segIndex + 1].Children[0] : null);
 
+                    // There is no break between the last lines and the bottom edge of the container (css-break-3 section 4.1, class C): an edge without room takes lines along.
+                    if (carry is null && segIndex == segments.Count - 1 && filledColumns != WentToTheNextPage && !cappedByHeight && contentBottom > boxTop
+                        && htmlContainer is { HasRealPageGrid: true, CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } }
+                        && CssLayoutEngine.VisibleEdgeBelow(columnsBox, contentBottom) is > 0 and var edge
+                        && contentBottom + edge > boxTop + pageBudget + HtmlContainerInt.PageBoundaryEpsilon && edge < pageBudget)
+                    {
+                        List<CssBox> placed = [.. segment.Children, .. FloatsOfTheRunOf(columnsBox, segment.Children[0])];
+                        foreach (var room in (double[])[pageBudget - edge, pageBudget])
+                        {
+                            PassRewind.RollBackTo(segmentResume, placed, rearm: true);
+                            htmlContainer.ClearCapturedInstancesFrom(columnsBox, startSlot, recordedSoFar);
+
+                            (carry, contentBottom, filledColumns, runRuleSegments) = await LayoutRunSegment(
+                                g, columnsBox, segment.Children, segmentResume, segmentStartAt, boxTop, room, columnLeft, pitch, columnWidth, containerWidth, columnCount, startSlot,
+                                htmlContainer, originalRight, recordedSoFar, cappedByHeight, null);
+
+                            // Where nothing would stay, and the next page has no more room than this one, the edge goes on without them.
+                            if (contentBottom > boxTop || filledColumns == WentToTheNextPage || boxTop - columnsBox.Location.Y > HtmlContainerInt.PageBoundaryEpsilon && segmentResume is null) break;
+                        }
+                    }
+
                     if (filledColumns == WentToTheNextPage) return;
 
                     ruleSegments.AddRange(runRuleSegments);
@@ -760,8 +781,8 @@ namespace PeachBrackets.Html.Dom
         /// <summary>Whether no page break should fall between the spanning box at <paramref name="index"/> and the segment behind it (css-break-3 §3.1).</summary>
         private static bool StaysWithWhatFollows(List<ColumnSegment> segments, int index) =>
             index + 1 < segments.Count
-            && (BreakValues.AvoidsBreak(segments[index].Children[^1].BreakAfter.Value, FragmentationContext.Page)
-                || BreakValues.AvoidsBreak(segments[index + 1].Children[0].BreakBefore.Value, FragmentationContext.Page));
+            && (BreakPropagation.AvoidsBreakAfter(segments[index].Children[^1], FragmentationContext.Page)
+                || BreakPropagation.AvoidsBreakBefore(segments[index + 1].Children[0], FragmentationContext.Page));
 
         /// <summary>
         /// Where the columns of <paramref name="next"/> begin behind <paramref name="done"/>, which ends at <paramref name="bottom"/>, and where its
@@ -861,9 +882,9 @@ namespace PeachBrackets.Html.Dom
 
                 columnsBox.ActualRight = originalRight;
 
-                if (BeginsOnTheNextPage(columnsBox, children, boxTop, startSlot, htmlContainer) is { } firstBottom)
+                if (BeginsOnTheNextPage(columnsBox, children, boxTop, startSlot, heightCapped ? double.MaxValue : boxTop + pageBudget, htmlContainer) is { } firstBottom)
                 {
-                    if (columnsBox.ColumnSegmentHead is null && columnsBox.GoesToTheNextPageWhole(startSlot, firstBottom)) return (null, boxTop, WentToTheNextPage, []);
+                    if (columnsBox.ColumnSegmentHead is null && columnsBox.GoesToTheNextPageWhole(BeginsBelowItsPage(columnsBox, startSlot, htmlContainer) ? startSlot - 1 : startSlot, firstBottom)) return (null, boxTop, WentToTheNextPage, []);
 
                     PassRewind.RollBackTo(resume, reached, rearm: true);
                     var first = columnsBox.Boxes.IndexOf(children[0]);
@@ -1157,12 +1178,13 @@ namespace PeachBrackets.Html.Dom
         /// <c>orphans</c> lines), and the next page has. Left there, it began with less than that, or stayed empty and the text began in the second column.
         /// </summary>
         /// <returns>Where that content ends, when it goes to the next page; else null.</returns>
-        private static double? BeginsOnTheNextPage(CssBox columnsBox, List<CssBox> children, double boxTop, int startSlot, HtmlContainerInt htmlContainer)
+        private static double? BeginsOnTheNextPage(CssBox columnsBox, List<CssBox> children, double boxTop, int startSlot, double foot, HtmlContainerInt htmlContainer)
         {
             if (!htmlContainer.HasRealPageGrid || htmlContainer.CurrentFragmentainer is not { IsFragmenting: true, HasOwnBand: false } || RootsItsOwnFormattingContext(columnsBox, htmlContainer)) return null;
 
             // At the top of a page there is no better place.
             var top = columnsBox.ColumnSegmentHead is null ? columnsBox.Location.Y : boxTop;
+            if (columnsBox.ColumnSegmentHead is null && BeginsBelowItsPage(columnsBox, startSlot, htmlContainer)) return CssBox.BottomOfTheFirstContent(children, children.Find(static child => child.IsFloated));
             if (top <= htmlContainer.PageTopOf(startSlot) + HtmlContainerInt.PageBoundaryEpsilon) return null;
 
             // A page break forced before the text takes the container there without this.
@@ -1170,11 +1192,16 @@ namespace PeachBrackets.Html.Dom
 
             var floated = children.Find(static child => child.IsFloated);
             return CssBox.BottomOfTheFirstContent(children, floated) is { } bottom
-                && bottom > htmlContainer.PageBottomOf(startSlot) - htmlContainer.TotalBandEndReservationFor(startSlot) + HtmlContainerInt.PageBoundaryEpsilon
+                && bottom > Math.Min(foot, htmlContainer.PageBottomOf(startSlot) - htmlContainer.TotalBandEndReservationFor(startSlot)) + HtmlContainerInt.PageBoundaryEpsilon
                 && bottom - top <= htmlContainer.PageBandHeightOf(startSlot + 1)
                 ? bottom
                 : null;
         }
+
+        /// <summary>Whether only the border and the padding at the top of the container have room on the page before <paramref name="startSlot"/>, where the columns begin.</summary>
+        private static bool BeginsBelowItsPage(CssBox columnsBox, int startSlot, HtmlContainerInt htmlContainer) =>
+            htmlContainer.CurrentFragmentainer?.SlotIndex == startSlot - 1 && htmlContainer.SlotStartingAt(columnsBox.Location.Y) == startSlot - 1
+            && columnsBox.Location.Y > htmlContainer.PageTopOf(startSlot - 1) + HtmlContainerInt.PageBoundaryEpsilon;
 
         /// <summary>How many overflow columns a container makes at most, which stops content that cannot be divided (a box taller than the column) from making them for ever.</summary>
         private const int MaxOverflowColumns = 200;

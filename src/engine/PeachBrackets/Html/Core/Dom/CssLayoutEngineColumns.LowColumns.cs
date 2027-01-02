@@ -2,6 +2,8 @@ using PeachBrackets.Css;
 using PeachBrackets.Html.Fragmentation;
 using PeachBrackets.Html.Parse;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace PeachBrackets.Html.Dom
 {
@@ -61,10 +63,11 @@ namespace PeachBrackets.Html.Dom
         /// The height a column would have to have for the headings it holds nothing but to have below them what they are the headings of, which went to the next one; zero where it
         /// holds something else. A heading the column begins with cannot go there with it, and a balanced container that chose lower columns takes this height instead.
         /// </summary>
-        private static double HeightForWhatItsHeadingsAreOf(BreakToken? start, BreakToken? stop, double boxTop, double tried)
-        {
-            if (WhereItStoppedAfterItBegan(start, stop) is not ({ } at, var first)) return 0;
+        private static double HeightForWhatItsHeadingsAreOf(BreakToken? start, BreakToken? stop, double boxTop, double tried) =>
+            WhereItStoppedAfterItBegan(start, stop) is ({ } at, var first) ? HeightForWhatItsHeadingsAreOf(at, first, boxTop, tried) : 0;
 
+        private static double HeightForWhatItsHeadingsAreOf(BlockBreakToken at, int first, double boxTop, double tried)
+        {
             while (true)
             {
                 CssBox? last = null;
@@ -78,23 +81,52 @@ namespace PeachBrackets.Html.Dom
                     last = child;
                 }
 
-                if (at.IsBreakBefore) return last is null ? 0 : HeightDownToWhatTheHeadingsAreOf(at, last, boxTop, tried);
+                if (at.IsBreakBefore) return last is null ? 0 : HeightDownToWhatTheHeadingsAreOf(at.Box.Boxes, at.ResumeChildIndex, last, boxTop, tried);
 
-                if (last is not null || at.ChildToken is not BlockBreakToken { Floats: null } inside) return 0;
+                if (last is not null) return 0;
+                if (at.ChildToken is not BlockBreakToken { Floats: null } inside) return HeightForTheHeadingsOfItsItems(at.ChildToken, boxTop, tried);
 
                 (at, first) = (inside, 0);
             }
         }
 
-        private static double HeightDownToWhatTheHeadingsAreOf(BlockBreakToken stop, CssBox last, double boxTop, double tried)
+        /// <summary>The same where the column begins with a flexbox, a grid or a table and stopped in its first row: for headings in an item or a cell, and for items that are headings.</summary>
+        private static double HeightForTheHeadingsOfItsItems(BreakToken? stop, double boxTop, double tried)
+        {
+            if (stop is FlexColumnBreakToken { UnfinishedLines: [{ ResumeItemIndex: > 0, ItemToken: null } line] } column)
+            {
+                var items = column.Lines[line.LineIndex];
+                for (var i = 1; i < line.ResumeItemIndex; i++)
+                {
+                    if (!BreakPropagation.KeepsTogether(items[i - 1], items[i], FragmentationContext.Column)) return 0;
+                }
+
+                return HeightDownToWhatTheHeadingsAreOf(items, line.ResumeItemIndex, items[line.ResumeItemIndex - 1], boxTop, tried);
+            }
+
+            var isInTheFirstRow = stop switch
+            {
+                FlexBreakToken row => row.ResumeLineIndex == 0,
+                GridBreakToken row => row.ResumeRowIndex == 0,
+                TableBreakToken row => row.ResumeRowIndex == 0 && !row.HasNoRowYet,
+                FlexColumnBreakToken lines => lines.UnfinishedLines.All(static line => line.ResumeItemIndex == 0),
+                _ => false
+            };
+
+            return !isInTheFirstRow ? 0
+                : stop!.FanOutContinuations.OfType<BlockBreakToken>().Where(static item => item.Floats is null)
+                    .Select(item => HeightForWhatItsHeadingsAreOf(item, 0, boxTop, tried)).DefaultIfEmpty(0).Max();
+        }
+
+        private static double HeightDownToWhatTheHeadingsAreOf(IReadOnlyList<CssBox> boxes, int behind, CssBox last, double boxTop, double tried)
         {
             var bottom = last.ActualBottom - boxTop;
             var needed = 0.0;
 
             // A heading above another one stays with that and with what follows it. Those below the break have the height they were measured with.
-            for (var i = stop.ResumeChildIndex; i < stop.Box.Boxes.Count; i++)
+            for (var i = behind; i < boxes.Count; i++)
             {
-                var next = stop.Box.Boxes[i];
+                var next = boxes[i];
                 if (!BreakPropagation.IsInFlow(next)) continue;
                 if (!BreakPropagation.KeepsTogether(last, next, FragmentationContext.Column)) break;
 
@@ -128,7 +160,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             // A heading goes on where it finds room above what it is the heading of.
-            if (stop.IsBreakBefore) return heading is null || HeightDownToWhatTheHeadingsAreOf(stop, heading, boxTop, 0) <= height + HtmlContainerInt.PageBoundaryEpsilon;
+            if (stop.IsBreakBefore) return heading is null || HeightDownToWhatTheHeadingsAreOf(stop.Box.Boxes, stop.ResumeChildIndex, heading, boxTop, 0) <= height + HtmlContainerInt.PageBoundaryEpsilon;
             if (stop.ChildToken is not { } inside) return false;
 
             var box = stop.Box.Boxes[stop.ResumeChildIndex];

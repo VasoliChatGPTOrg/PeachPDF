@@ -165,6 +165,7 @@ namespace PeachBrackets.Html.Dom
         internal bool ShrunkByFlexBelowContent;
         internal bool? MeasuredLowerThanItsContent;
         internal double? EndOfItsColumns;
+        internal double? HeightBeforeItsRowsWentOn;
         internal string? WidthBeforeItemPin;
         internal string? HeightBeforeItemPin;
         internal bool _resumingIntoTheNextFragmentainer;

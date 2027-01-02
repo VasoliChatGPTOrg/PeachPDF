@@ -1,5 +1,6 @@
 using PeachBrackets.Css;
 using PeachBrackets.Html.Dom;
+using PeachBrackets.Html.Parse;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -83,8 +84,11 @@ namespace PeachBrackets.Html.Fragmentation
                 container.SetBlankSlotReservation(line.Boxes[0], null);
             }
 
-            return new Walk(container, lines).Run();
+            return new Walk(container, lines, []).Run();
         }
+
+        /// <summary>Whether <paramref name="container"/> is as high as its lines, with no height of its own.</summary>
+        internal static bool EndsWithItsLines(CssBox container) => !CssLayoutEngine.HasDefiniteHeight(container) && !CssValueParser.IsValidLength(container.MinHeight);
 
         /// <summary>
         /// Moves the lines below the one at <paramref name="finished"/> down by <paramref name="delta"/>, that line having become so much taller, and
@@ -112,7 +116,9 @@ namespace PeachBrackets.Html.Fragmentation
                 foreach (var box in line.Boxes) box.OffsetTop(step);
             }
 
-            return delta - earlier + Relocate(container, below);
+            foreach (var line in below) container.SetBlankSlotReservation(line.Boxes[0], null);
+
+            return delta - earlier + new Walk(container, below, [.. lines.Take(finished + 1)]).Run();
         }
 
         private static double DisplacementOf(LineGroup line) => Displacements.TryGetValue(line.Boxes[0], out var moved) ? moved.Value : 0;
@@ -126,6 +132,14 @@ namespace PeachBrackets.Html.Fragmentation
         /// </summary>
         private static PageSide? ForcedBreakAbove(LineGroup group) =>
             ForcedBreakBetween(group.Earlier, group.Later);
+
+        /// <summary>The same for the line that begins its container, where the container has taken the breaks that are its own.</summary>
+        private static PageSide? ForcedBreakAboveTheFirst(IReadOnlyList<CssBox> line)
+        {
+            var taken = line[0].ParentBox is { } container ? BreakPropagation.ItemsWhoseBreaksAreTheContainers(container, first: true, FragmentationContext.Page) : [];
+
+            return ForcedBreakBetween(null, taken.Count == 0 ? line : [.. line.Where(box => !taken.Contains(box))]);
+        }
 
         /// <summary>
         /// The side required at the break point whose earlier-in-flow side is <paramref name="earlier"/>
@@ -148,17 +162,15 @@ namespace PeachBrackets.Html.Fragmentation
         /// directional values resolve to the one on the latest element in flow.
         /// </para>
         /// <para>
-        /// Both sides are read one box deep rather than through the chains they begin and end
-        /// (<see cref="BreakPropagation"/>): a break travelling out of an item would name a position the
-        /// engine is about to overwrite, which is why propagation stops before a box whose children an
-        /// engine places for itself.
+        /// Each side is read through the boxes an item begins and ends with (<see cref="BreakPropagation"/>): a break before the first
+        /// child of an item is one before the item, and the child leaves it to that. It does not travel further, out of the container.
         /// </para>
         /// </remarks>
         private static PageSide? ForcedBreakBetween(
             IReadOnlyList<CssBox>? earlier, IReadOnlyList<CssBox>? later)
         {
-            BreakMode? laterValue = later is null ? null : MostDemandingForcedValue(later.Select(box => box.BreakBefore.Value));
-            BreakMode? earlierValue = earlier is null ? null : MostDemandingForcedValue(earlier.Select(box => box.BreakAfter.Value));
+            BreakMode? laterValue = later is null ? null : MostDemandingForcedValue(later.Select(box => BreakPropagation.ForcedBreakBeforeAt(box, FragmentationContext.Page)));
+            BreakMode? earlierValue = earlier is null ? null : MostDemandingForcedValue(earlier.Select(box => BreakPropagation.ForcedBreakAfterAt(box, FragmentationContext.Page)));
 
             return laterValue is null && earlierValue is null
                 ? null
@@ -176,14 +188,14 @@ namespace PeachBrackets.Html.Fragmentation
         /// the first directional value it meets. <see cref="BreakValues.RequiredSide"/> applies the same
         /// rule across the two sides.
         /// </remarks>
-        private static BreakMode? MostDemandingForcedValue(IEnumerable<BreakMode> values)
+        private static BreakMode? MostDemandingForcedValue(IEnumerable<BreakMode?> values)
         {
             BreakMode? forced = null;
             BreakMode? directional = null;
 
-            foreach (var value in values)
+            foreach (var stated in values)
             {
-                if (!BreakValues.IsForcedPageBreak(value)) continue;
+                if (stated is not { } value || !BreakValues.IsForcedPageBreak(value)) continue;
 
                 if (BreakValues.SideOf(value) is not PageSide.Any) directional = value;
 
@@ -198,10 +210,8 @@ namespace PeachBrackets.Html.Fragmentation
         /// <paramref name="group"/> forbids an unforced break there (§3.1).
         /// </summary>
         private static bool AvoidsBreakAbove(LineGroup group) =>
-            (group.Later is not null
-             && group.Later.Any(box => BreakValues.AvoidsBreak(box.BreakBefore.Value, FragmentationContext.Page)))
-            || (group.Earlier is not null
-                && group.Earlier.Any(box => BreakValues.AvoidsBreak(box.BreakAfter.Value, FragmentationContext.Page)));
+            group.Later is not null && group.Later.Any(static box => BreakPropagation.AvoidsBreakBefore(box, FragmentationContext.Page))
+            || group.Earlier is not null && group.Earlier.Any(static box => BreakPropagation.AvoidsBreakAfter(box, FragmentationContext.Page));
 
         /// <summary>
         /// Whether anything in a line may not be cut by a fragmentainer boundary: an item asking not to be
@@ -373,8 +383,13 @@ namespace PeachBrackets.Html.Fragmentation
         /// been left. Held as state rather than threaded through parameters because §3.1 avoidance reaches
         /// <i>back</i> over lines already placed, so the walk is not a fold over one line at a time.
         /// </summary>
-        private sealed class Walk(HtmlContainerInt container, IReadOnlyList<LineGroup> lines)
+        /// <param name="container">the layout container, for the page grid</param>
+        /// <param name="lines">the lines or rows, in block-axis order</param>
+        /// <param name="above">the ones above these, which stay where they are</param>
+        private sealed class Walk(HtmlContainerInt container, IReadOnlyList<LineGroup> lines, IReadOnlyList<LineGroup> above)
         {
+            private double _endAbove = above.Count == 0 ? double.MaxValue : above.Max(static line => line.Boxes.Max(ItemContentCommit.BottomInItsContainer));
+
             private readonly double[] _tops = new double[lines.Count];
             private readonly double[] _bottoms = new double[lines.Count];
             private readonly double[] _applied = new double[lines.Count];
@@ -400,12 +415,18 @@ namespace PeachBrackets.Html.Fragmentation
                     _tops[index] = top;
                     _bottoms[index] = bottom;
 
-                    var forced = ForcedBreakAbove(lines[index]);
+                    var forced = index == 0 && lines[0] is { Earlier: null, Later: { Count: > 0 } later } ? ForcedBreakAboveTheFirst(later) : ForcedBreakAbove(lines[index]);
                     var shiftBefore = shift;
 
                     // Where this line would land with nothing but the displacement above it — the frame the
                     // group's internal spacing is measured in, since the delta below is this line's alone.
                     var naturalTop = top + shiftBefore;
+
+                    if (forced is null && RestOfTheGapAbove(index, naturalTop) is > 0 and var rest)
+                    {
+                        shift = shiftBefore -= rest;
+                        naturalTop -= rest;
+                    }
 
                     shift += forced is null && LeavesAnItemWithoutItsFirstContent(boxes, top, naturalTop) is { } firstContentBottom
                         ? DeltaFor(container, boxes[0], naturalTop, firstContentBottom, null, mayNotBeCut: true)
@@ -415,11 +436,13 @@ namespace PeachBrackets.Html.Fragmentation
 
                     // §3.1: a forced break at this break point takes precedence over any avoidance value
                     // on either side of it, so such a pair is never kept together.
-                    if (index == 0 || forced is not null) continue;
+                    var (head, runDelta) = index == 0 || forced is not null ? (-1, 0) : AvoidanceRun(index, naturalTop, bottom - top);
 
-                    var (head, runDelta) = AvoidanceRun(index, naturalTop, bottom - top);
-
-                    if (head < 0) continue;
+                    if (head < 0)
+                    {
+                        _endAbove = _endAbove == double.MaxValue ? _bottoms[index] : Math.Max(_endAbove, _bottoms[index]);
+                        continue;
+                    }
 
                     // The run head takes the break instead of this line, so everything from the head down —
                     // this line included — is displaced by the same amount, which preserves the spacing
@@ -432,12 +455,28 @@ namespace PeachBrackets.Html.Fragmentation
 
                     shift = shiftBefore + runDelta;
                     Displace(index, shift);
+                    _endAbove = Math.Max(_endAbove, _bottoms[index]);
                 }
 
                 for (var index = 0; index < lines.Count; index++)
                     Displacements.AddOrUpdate(lines[index].Boxes[0], new StrongBox<double>(_applied[index]));
 
                 return shift;
+            }
+
+            /// <summary>
+            /// How much of the gap between the lines above and the one at <paramref name="index"/>, and of their margins there, would be left at the top of the page that line
+            /// begins on at <paramref name="naturalTop"/>: what the page before had no room for is dropped. Space that the container distributes is not part of it.
+            /// </summary>
+            private double RestOfTheGapAbove(int index, double naturalTop)
+            {
+                var pageTop = ContentTopOf(container, container.SlotStartingAt(naturalTop));
+                if (_endAbove > pageTop || naturalTop <= pageTop) return 0;
+
+                var boxes = lines[index].Boxes;
+                var earlier = index > 0 ? lines[index - 1].Boxes : above[^1].Boxes;
+                var gap = boxes[0].ParentBox is { FlexRowGap.Value: { IsValue: true, Value: { } stated } } parent ? CssValueParser.ParseLength(stated, 0, parent) : 0;
+                return naturalTop - _endAbove <= gap + earlier.Max(static box => box.ActualMarginBottom) + boxes.Max(static box => box.ActualMarginTop) + 0.01 ? naturalTop - pageTop : 0;
             }
 
             /// <summary>
@@ -456,7 +495,10 @@ namespace PeachBrackets.Html.Fragmentation
 
                 foreach (var box in boxes)
                 {
-                    if (box.ActualBottom - top + naturalTop <= pageBottom || CssBox.BottomOfTheFirstContent(box, withItsWidows: boxes.Count == 1) is not { } bottom) continue;
+                    if (CssBox.BottomOfTheFirstContent(box, withItsWidows: boxes.Count == 1) is not { } bottom) continue;
+
+                    if (CssLayoutEngine.BottomOfTheEdgeBelowItsFirstContent(box, bottom) is { } edge) bottom = edge;
+                    else if (box.ActualBottom - top + naturalTop <= pageBottom) continue;
 
                     bottom += naturalTop - top;
                     if (bottom > pageBottom) lowest = Math.Max(lowest ?? bottom, bottom);

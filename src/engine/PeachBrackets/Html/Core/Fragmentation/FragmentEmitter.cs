@@ -760,7 +760,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// <see cref="FragmentRegion.Contains"/> to decide from, because the un-displaced geometry is the
         /// same in every band.
         /// </remarks>
-        private readonly Dictionary<CssBox, Dictionary<int, (CssBox Root, double Shift, Rect Band)>> _displacements =
+        private readonly Dictionary<CssBox, Dictionary<int, (CssBox Root, double Shift, Rect Band, int Pass)>> _displacements =
             [with(ReferenceEqualityComparer.Instance)];
 
         /// <summary>
@@ -1680,9 +1680,9 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// Discards everything layout has stated about the fragmentainers from <paramref name="slot"/> on - columns, repeated headers, continued boxes -
-        /// for a pass that is run again from its start.
+        /// for <paramref name="pass"/>, which is run again from its start. Where the boxes are drawn that an earlier pass divided stays as that one stated it.
         /// </summary>
-        internal void ForgetRecordedFrom(int slot)
+        internal void ForgetRecordedFrom(int slot, int pass)
         {
             foreach (var key in new List<(CssBox Root, int Slot)>(_capturedInstances.Keys))
             {
@@ -1690,7 +1690,7 @@ namespace PeachBrackets.Html.Fragmentation
             }
 
             foreach (var box in new List<CssBox>(_continuationShells.Keys)) ClearContinuationShells(box, slot);
-            foreach (var box in new List<CssBox>(_displacements.Keys)) ClearFragmentDisplacements(box, slot);
+            foreach (var box in new List<CssBox>(_displacements.Keys)) ClearFragmentDisplacements(box, slot, pass);
             foreach (var box in new List<CssBox>(_inlineFrames.Keys)) ClearInlineFrames(box, slot);
         }
 
@@ -1927,14 +1927,15 @@ namespace PeachBrackets.Html.Fragmentation
         /// <param name="slot">the fragmentainer this displacement applies to</param>
         /// <param name="shift">how far lower the box draws there</param>
         /// <param name="band">the content band the fragment is confined to, in document space</param>
-        internal void RecordFragmentDisplacement(CssBox box, int slot, double shift, Rect band)
+        /// <param name="pass">the pass that states it</param>
+        internal void RecordFragmentDisplacement(CssBox box, int slot, double shift, Rect band, int pass)
         {
             if (!_displacements.TryGetValue(box, out var bySlot))
             {
                 _displacements[box] = bySlot = [];
             }
 
-            bySlot[slot] = (box, shift, band);
+            bySlot[slot] = (box, shift, band, pass);
 
             // A displacement moves where a whole subtree DRAWS without writing to any box in it, so it
             // is the one change no per-box write hook can catch - every descendant's observation has to
@@ -1944,9 +1945,9 @@ namespace PeachBrackets.Html.Fragmentation
 
         /// <summary>
         /// Discards what <paramref name="box"/> stated from <paramref name="fromSlot"/> on — or, with no
-        /// slot, in every slot — for the same two reasons as <see cref="ClearContinuationShells"/>.
+        /// slot, in every slot — for the same two reasons as <see cref="ClearContinuationShells"/>. With <paramref name="fromPass"/>, only what that pass and those after it stated.
         /// </summary>
-        internal void ClearFragmentDisplacements(CssBox box, int? fromSlot = null)
+        internal void ClearFragmentDisplacements(CssBox box, int? fromSlot = null, int fromPass = 0)
         {
             if (fromSlot is not { } from)
             {
@@ -1960,7 +1961,7 @@ namespace PeachBrackets.Html.Fragmentation
 
             foreach (var slot in new List<int>(bySlot.Keys))
             {
-                if (slot >= from && bySlot.Remove(slot)) removedAny = true;
+                if (slot >= from && bySlot[slot].Pass >= fromPass && bySlot.Remove(slot)) removedAny = true;
             }
 
             if (bySlot.Count == 0) _displacements.Remove(box);
@@ -2061,7 +2062,7 @@ namespace PeachBrackets.Html.Fragmentation
         /// </summary>
         private (CssBox Root, double Shift, Rect Band)? DisplacementIn(CssBox box, int slot) =>
             _displacements.TryGetValue(box, out var bySlot) && bySlot.TryGetValue(slot, out var stated)
-                ? stated
+                ? (stated.Root, stated.Shift, stated.Band)
                 : null;
 
         /// <summary>

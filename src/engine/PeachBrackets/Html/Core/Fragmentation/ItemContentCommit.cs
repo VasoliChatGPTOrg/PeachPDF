@@ -73,6 +73,7 @@ namespace PeachBrackets.Html.Fragmentation
         {
             if (resume is null)
             {
+                if (box.MeasuredLowerThanItsContent is null && box.DerivedStyle.ActualDisplay is Keywords.Table) box.HeightBeforeItsRowsWentOn = box.ActualBottom - box.Location.Y;
                 box.MeasuredLowerThanItsContent ??= ContentBottomOf(box) > box.ActualBottom + 0.5;
 
                 // box.Width/Height must hold whatever CssBox.ActualBoxSizeIncludedWidth/Height's own
@@ -148,6 +149,7 @@ namespace PeachBrackets.Html.Fragmentation
         {
             box.MeasuredLowerThanItsContent = null;
             box.EndOfItsColumns = null;
+            box.HeightBeforeItsRowsWentOn = null;
             if (!box.ItemContentSizeEverPinned) return;
 
             box.Width = box.WidthBeforeItemPin ?? Keywords.Auto;
@@ -195,21 +197,25 @@ namespace PeachBrackets.Html.Fragmentation
             return Math.Max(bottom, ContentBottomOf(box));
         }
 
+        /// <summary>Where <paramref name="box"/> ends as far as its container knows, which for a table is not where its rows end when they went on over the foot of a page.</summary>
+        internal static double BottomInItsContainer(CssBox box) => box.HeightBeforeItsRowsWentOn is { } height ? box.Location.Y + height : box.ActualBottom;
+
         /// <summary>Whether <paramref name="box"/> goes on over the foot of a page and its content ends below the height it was measured at.</summary>
         internal static bool GrewOverAPage(CssBox box)
         {
             if (box.MeasuredLowerThanItsContent is true) return false;
 
             var bottom = BottomWithBreaks(box);
-            return bottom > box.ActualBottom + 0.01
+            return bottom > BottomInItsContainer(box) + 0.01
                 && box.HtmlContainer is { } container && container.SlotStartingAt(box.Location.Y) < container.SlotEndingAt(bottom);
         }
 
         /// <summary>Lets <paramref name="box"/> end at <paramref name="bottom"/>, also when a later pass applies its pinned height again.</summary>
         internal static void EndAt(CssBox box, double bottom)
         {
-            if (Math.Abs(bottom - box.ActualBottom) <= 0.01) return;
+            if (Math.Abs(bottom - BottomInItsContainer(box)) <= 0.01) return;
 
+            if (box.HeightBeforeItsRowsWentOn is not null) box.HeightBeforeItsRowsWentOn = bottom - box.Location.Y;
             box.ActualBottom = bottom;
             if (box.ItemContentSizeEverPinned)
                 box.Height = FormatLayoutUnits(Math.Max(0, box.ActualBoxSizingHeight - box.ActualBoxSizeIncludedHeight), box);
@@ -232,8 +238,8 @@ namespace PeachBrackets.Html.Fragmentation
                 bottom = Math.Max(bottom, child.BottomWithItsMargin());
             }
 
-            // An item holds the floats in it (css 2.1 10.6.7), and one that went on over a page boundary ends further down than it was measured.
-            if (box.HoldsAFloatThatRanAcrossFragmentainers()) bottom = Math.Max(bottom, DomUtils.LowestFloatBottomInOwnFormattingContext(box));
+            // An item holds the floats in it (css 2.1 10.6.7), and one that went on over a page boundary, or stands below one, ends further down than it was measured.
+            if (box.HtmlContainer is { HasFloatedBoxes: true }) bottom = Math.Max(bottom, DomUtils.LowestFloatBottomInOwnFormattingContext(box));
 
             return bottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
         }
