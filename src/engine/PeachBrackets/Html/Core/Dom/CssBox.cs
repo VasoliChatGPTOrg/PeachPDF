@@ -5825,7 +5825,7 @@ namespace PeachBrackets.Html.Dom
             for (var i = 1; i < LineBoxes.Count; i++)
             {
                 var (above, below) = (LineBoxes[i - 1], LineBoxes[i]);
-                if (HtmlContainer!.SlotStartingAt(below.LineTop) > HtmlContainer.SlotStartingAt(above.LineTop)) blank += Math.Max(0, below.LineTop - above.LineBottom);
+                if (HtmlContainer!.SlotStartingAt(below.LineTop) > HtmlContainer.SlotStartingAt(above.LineTop)) blank += Math.Max(0, below.LineTop - Math.Max(above.LineBottom, above.LineTop + (above.BaselineExtent?.Height ?? 0)));
             }
 
             return blank;
@@ -7053,14 +7053,36 @@ namespace PeachBrackets.Html.Dom
                 var (inlineStartMargin, inlineEndMargin) = frame.InlineStartIsBottom
                     ? (childBox.ActualMarginBottom, childBox.ActualMarginTop)
                     : (childBox.ActualMarginTop, childBox.ActualMarginBottom);
-                childBox.Location = new PaintPoint(trueX, clientTop + inlineStartMargin);
+
+                // A formatting context of its own keeps its border box, not only its lines, clear of the floats beside it (CSS 2.1 section 9.5, the axes swapped).
+                var besideFloats = extent is { } alongTheLines && DomUtils.ContainsItsFloats(childBox)
+                    ? new VerticalRoomBesideFloats(VerticalFloatsBefore(childBox, frame, clientTop, extent), alongTheLines, inlineStartMargin, inlineEndMargin, frame.InlineStartIsBottom)
+                    : default;
+                var (givenUpAtTheStart, givenUpAtTheEnd) = besideFloats.TakenAt(logicalBlockOffset + startMargin, childWidth);
+
+                childBox.Location = new PaintPoint(trueX, clientTop + inlineStartMargin + givenUpAtTheStart);
                 childBox.ActualBottom = childBox.Location.Y;
 
                 // A column-span: all child stretches across every column's inline extent instead of the strip's.
                 var childExtent = extent is not null && ColumnsFullInlineExtent is { } fullInline && childBox.ColumnSpan.Value == ColumnSpanMode.All ? fullInline : extent;
-                StateInlineExtentOf(childBox, childExtent, childExtent ?? room, childExtent);
+                var extentBesideFloats = childExtent - givenUpAtTheStart - givenUpAtTheEnd;
+                StateInlineExtentOf(childBox, extentBesideFloats, extentBesideFloats ?? room, extentBesideFloats);
 
                 await childBox.LayoutContentAtItsAssignedPosition(g);
+
+                // Longer than the room there, it goes past the floats, one after the other.
+                while (besideFloats.EndOfAFloatToGoPast(logicalBlockOffset + startMargin, childBox.ActualRight - childBox.Location.X, childBox.ActualBottom - childBox.Location.Y) is { } pastIt)
+                {
+                    startMargin = pastIt - logicalBlockOffset;
+                    (givenUpAtTheStart, givenUpAtTheEnd) = besideFloats.TakenAt(pastIt, childWidth);
+                    childBox.Location = new PaintPoint(frame.BlockStartIsRight ? marginBoxBlockStart.X - startMargin - childWidth : marginBoxBlockStart.X + startMargin, clientTop + inlineStartMargin + givenUpAtTheStart);
+                    childBox.ActualRight = childBox.Location.X + childWidth;
+                    childBox.ActualBottom = childBox.Location.Y;
+                    extentBesideFloats = childExtent - givenUpAtTheStart - givenUpAtTheEnd;
+                    StateInlineExtentOf(childBox, extentBesideFloats, extentBesideFloats ?? room, extentBesideFloats);
+                    await childBox.LayoutContentAtItsAssignedPosition(g);
+                }
+
                 if (childExtent is { } across) PlaceByAutoInlineMargins(childBox, across, frame.InlineStartIsBottom);
 
                 // A same-writing-mode, non-orthogonal child (excluded from the fit-content branch above)
@@ -7217,6 +7239,49 @@ namespace PeachBrackets.Html.Dom
         }
 
         private readonly record struct VerticalFloatPlacement(bool AtBottom, double BlockStart, double BlockEnd, double InlineTo);
+
+        /// <summary>
+        /// What the floats of a vertical box leave along its lines for a block that keeps clear of them, whose margins may reach over them.
+        /// </summary>
+        private readonly record struct VerticalRoomBesideFloats(List<VerticalFloatPlacement>? Floats, double Extent, double StartMargin, double EndMargin, bool StartsAtTheBottom)
+        {
+            /// <summary>What the floats beside a block at <paramref name="start"/> along the block axis take beyond its margins, at the start and at the end of the lines.</summary>
+            internal (double AtTheStart, double AtTheEnd) TakenAt(double start, double size)
+            {
+                double atTheStart = 0, atTheEnd = 0;
+                if (Floats is null) return (0, 0);
+
+                foreach (var floated in Floats)
+                {
+                    if (!IsBeside(floated, start, size)) continue;
+
+                    if (floated.AtBottom == StartsAtTheBottom) atTheStart = Math.Max(atTheStart, floated.InlineTo - StartMargin);
+                    else atTheEnd = Math.Max(atTheEnd, floated.InlineTo - EndMargin);
+                }
+
+                return (atTheStart, atTheEnd);
+            }
+
+            /// <summary>Where the first of the floats beside a block at <paramref name="start"/> ends, when they leave no room for its <paramref name="length"/>; null when it stays.</summary>
+            internal double? EndOfAFloatToGoPast(double start, double size, double length)
+            {
+                if (Floats is not { Count: > 0 }) return null;
+
+                var (atTheStart, atTheEnd) = TakenAt(start, size);
+                if (atTheStart + atTheEnd <= 0 || length <= Extent - StartMargin - EndMargin - atTheStart - atTheEnd + 0.5) return null;
+
+                double? end = null;
+                foreach (var floated in Floats)
+                {
+                    if (IsBeside(floated, start, size)) end = Math.Min(end ?? double.PositiveInfinity, floated.BlockEnd);
+                }
+
+                return end;
+            }
+
+            private static bool IsBeside(VerticalFloatPlacement floated, double start, double size) =>
+                floated.BlockEnd > start + 0.01 && floated.BlockStart < start + Math.Max(size, 0.02) - 0.01;
+        }
 
         /// <summary>The offset along the block axis of this vertical box at which the floats that <paramref name="reference"/>, content of it, clears end, or null when it clears none.</summary>
         internal double? EndOfTheVerticalFloatsClearedBy(CssBox reference, WritingModeFrame frame, double clientTop, double? extent) =>
@@ -8126,6 +8191,7 @@ namespace PeachBrackets.Html.Dom
             var measuredAt = offset.Top;
 
             child.RoomBesideFloats = null;
+            child.PictureLeftBesideFloats = null;
             await child.ResolveOwnInlineSize(g, measuredAt);
             CommitBlockChildOffset(child, offset);
 
@@ -9993,7 +10059,7 @@ namespace PeachBrackets.Html.Dom
                 // (#350) before this mover ever runs; this arm just declines to also try relocating the
                 // box itself. The question is asked of the *destination* band, which per-page @page
                 // margins can size differently from the current one and from PageSize.Height.
-                if (constraint.Straddles(ActualBottom - Location.Y)
+                if ((constraint.Straddles(ActualBottom - Location.Y) || (avoidsBreak && LeavesAFloatToTheNextPage(constraint)))
                     && !HtmlContainer!.KeepsThePageSmallItself(Location.Y)
                     && (FitsInFragmentainer(constraint.AtNextSlot())
                         || avoidsBreak && !HtmlContainer.FootnotesTakeRoomBeforeThePassFrom(constraint.Fragmentainer!.SlotIndex + 1))
@@ -10082,6 +10148,7 @@ namespace PeachBrackets.Html.Dom
                             && !HtmlContainer.KeepsThePageSmallItself(Location.Y)
                             && FitsInFragmentainer(constraint.AtNextSlot())
                             && HtmlContainer.MeasureIsSharedBetween(ownPageIndex, ownPageIndex + 1)
+                            && !(HtmlContainer.PageBandHeightOf(ownPageIndex) >= HtmlContainer.PageBandHeightOf(ownPageIndex + 1) && EarlyBreak.BeginsThePage(this, HtmlContainer.PageTopOf(ownPageIndex)))
                             && TakeEarlyBreak(EarlyBreak.Discover(this, boundaryY, EarlyBreakReason.OrphansWidows)))
                         {
                             return;
@@ -13056,7 +13123,7 @@ namespace PeachBrackets.Html.Dom
             // first child: otherwise it ends the chain here and a paragraph's top margin never collapses
             // through the item (§8.3.1), leaving the marker a margin above its paragraph's first line.
             var first = Boxes.Skip(emptyBefore is null ? 0 : Boxes.IndexOf(emptyBefore) + 1).FirstOrDefault(b => !b.IsExcludedFromFlow && b.DerivedStyle.ActualDisplay != Keywords.None && !IsOutsideMarker(b) && !IsBlockAroundAnOutOfFlowBox(b));
-            if (first is null || first.Clear.Value != ClearMode.None || first == this) return null;
+            if (first is null || first == this || first.Clear.Value is not ClearMode.None && MayHaveClearance(first)) return null;
 
             // Only a block-level child's margin is adjoining (CSS 2.1 section 8.3.1): the first child of a box that holds inline content is an inline-level
             // box (text, an inline-block, a replaced element), whose margin sits inside its line and never collapses with the parent's. Folded in, an
@@ -13157,7 +13224,10 @@ namespace PeachBrackets.Html.Dom
                 _minNegative = Math.Min(_minNegative, margin);
             }
 
-            public readonly double CollapsedValue => _maxPositive + _minNegative;
+            /// <summary>How much of the margins is above the place they are measured from.</summary>
+            public double Above { get; set; }
+
+            public readonly double CollapsedValue => _maxPositive + _minNegative - Above;
         }
 
         /// <summary>
@@ -13170,7 +13240,7 @@ namespace PeachBrackets.Html.Dom
         {
             var margins = new AdjoiningMarginSet();
 
-            if (IsMarginCollapseThrough())
+            if (IsMarginCollapseThrough() && !PlacedByForcedBreak)
             {
                 FoldSelfCollapsingMargins(ref margins);
             }
@@ -13211,6 +13281,23 @@ namespace PeachBrackets.Html.Dom
             && box.DerivedStyle.ActualDisplay != Keywords.None
             && !box.IsTableGridDecorationBox;
 
+        /// <summary>The last child of this box that its margins do not collapse through, or null, and the self-collapsing ones after it, whose margins adjoin the block-end one of this box.</summary>
+        private (CssBox? Last, List<CssBox> Empty) LastChildWithContent()
+        {
+            List<CssBox> empty = [];
+
+            for (var i = Boxes.Count - 1; i >= 0; i--)
+            {
+                var child = Boxes[i];
+                if (!IsBlockEndMarginChainMember(child)) continue;
+                if (!child.IsMarginCollapseThrough() || child.PlacedByForcedBreak) return (child, empty);
+
+                empty.Add(child);
+            }
+
+            return (null, empty);
+        }
+
         private bool CollapsesBlockEndMarginWithLastChild() =>
             HasAutoBlockEndHeight()
             && !EstablishesMultiColumnContext
@@ -13220,7 +13307,9 @@ namespace PeachBrackets.Html.Dom
             && ActualBorderBottomWidth < 0.1
             && (MinHeight == Keywords.Auto
                 || (CssValueParser.IsValidLength(MinHeight)
-                    && CssValueParser.ParseLength(MinHeight, CssLayoutEngine.ContentHeightOf(ContainingBlock), this) <= 0));
+                    && CssValueParser.ParseLength(MinHeight, CssLayoutEngine.ContentHeightOf(ContainingBlock), this) <= 0))
+            // "that resulting margin does not collapse with the bottom margin of the parent block": what is below an empty child with clearance stays in this box.
+            && !(LastChildWithContent().Last is { HasClearance: true } last && last.IsEmptyInItsOwnPlace());
 
         /// <summary>
         /// Whether this box's <c>height</c> is <c>auto</c> for §8.3.1's block-end collapsing question.
@@ -13256,6 +13345,12 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private void FoldOwnAdjoiningBlockEndMargins(ref AdjoiningMarginSet margins)
         {
+            if (IsEmptyInItsOwnPlace())
+            {
+                FoldMarginsOfEmptyInItsOwnPlace(ref margins);
+                return;
+            }
+
             margins.Fold(ActualMarginBottom);
 
             // Same guard, and same reason, as the block-start walk's: this box's own margin is an ordinary
@@ -13269,16 +13364,16 @@ namespace PeachBrackets.Html.Dom
             // tree degrades to "stop extending the group" rather than hanging.
             for (var depth = 0; depth < 1000 && current.CollapsesBlockEndMarginWithLastChild(); depth++)
             {
-                var lastInFlowChild = current.Boxes.LastOrDefault(IsBlockEndMarginChainMember);
+                // A self-collapsing child puts its own top margin, and its whole subtree's, in this same
+                // set (§8.3.1) - and the margins of the child before it adjoin those.
+                var (lastInFlowChild, empty) = current.LastChildWithContent();
+                foreach (var child in empty) child.FoldSelfCollapsingMargins(ref margins);
 
                 if (lastInFlowChild is null || lastInFlowChild == current) break;
 
-                // A self-collapsing child puts its own top margin, and its whole subtree's, in this same
-                // set (§8.3.1) - and FoldSelfCollapsingMargins has already descended, so the walk ends
-                // here rather than continuing into a subtree it just covered.
-                if (lastInFlowChild.IsMarginCollapseThrough())
+                if (lastInFlowChild.IsEmptyInItsOwnPlace())
                 {
-                    lastInFlowChild.FoldSelfCollapsingMargins(ref margins);
+                    lastInFlowChild.FoldMarginsOfEmptyInItsOwnPlace(ref margins);
                     break;
                 }
 
@@ -13364,7 +13459,31 @@ namespace PeachBrackets.Html.Dom
         /// all of its in-flow children are themselves margin-collapse-through. Such a box contributes no
         /// height of its own and its margins pass through to whatever adjoins it.
         /// </summary>
-        private bool IsMarginCollapseThrough(int depth = 0)
+        private bool IsMarginCollapseThrough(int depth = 0) => !HasClearance && HoldsNothingBetweenItsMargins(depth);
+
+        /// <summary>
+        /// Whether this box has nothing between its margins but stands where a forced break or the floats it clears put it, and not where the margins before it do.
+        /// </summary>
+        private bool IsEmptyInItsOwnPlace() => (HasClearance || PlacedByForcedBreak) && HoldsNothingBetweenItsMargins(0);
+
+        /// <summary>
+        /// Folds the margins of a box that <see cref="IsEmptyInItsOwnPlace"/>: they adjoin each other and those after it
+        /// (<see href="https://www.w3.org/TR/CSS21/box.html#collapsing-margins">CSS 2.1 section 8.3.1</see>), and the one at its top is above it already.
+        /// </summary>
+        private void FoldMarginsOfEmptyInItsOwnPlace(ref AdjoiningMarginSet margins)
+        {
+            var above = new AdjoiningMarginSet();
+            above.Fold(ActualMarginTop);
+            foreach (var child in Boxes)
+            {
+                if (!child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None) child.FoldSelfCollapsingMargins(ref above);
+            }
+
+            margins.Above = above.CollapsedValue;
+            FoldSelfCollapsingMargins(ref margins);
+        }
+
+        private bool HoldsNothingBetweenItsMargins(int depth)
         {
             // Capped defensively (real documents never nest this deep) so a malformed/cyclic box tree
             // degrades to "not self-collapsing" instead of a stack overflow.
@@ -13379,7 +13498,6 @@ namespace PeachBrackets.Html.Dom
             // judged using physical top/bottom border/padding/height on a box whose own children are
             // actually stacked along its physical left/right block axis - meaningless.
             if (HasDifferentWritingModeFromParent) return false;
-            if (HasClearance) return false;
             // A percentage height against an indefinite (not-yet-height-calculated) containing block
             // resolves to auto (CSS2.1 §10.5, the same rule ApplyHeight already applies) - Acid2's own
             // ".empty { margin: 6.25em; height: 10%; }" is written to exercise exactly this: its own
@@ -13538,6 +13656,11 @@ namespace PeachBrackets.Html.Dom
                 // only a minimum (CSS 2.1 §17.5.3): it grows to hold its content, margins included.
                 if (HasAutoBlockEndHeight() || DerivedStyle.ActualDisplay == Keywords.TableCell)
                     childBottom = lastNonFloatingBox.BottomWithItsMargin();
+            }
+            else if (lastNonFloatingBox.IsMarginCollapseThrough() && !lastNonFloatingBox.PlacedByForcedBreak)
+            {
+                // The margins of a last child with nothing in it are below this box too, the one at its top included (CSS 2.1 section 10.6.3).
+                childBottom = LastChildWithContent().Last?.StaticBottom ?? ClientTop;
             }
 
             return Math.Max(ActualBottom, childBottom + ActualPaddingBottom + ActualBorderBottomWidth);

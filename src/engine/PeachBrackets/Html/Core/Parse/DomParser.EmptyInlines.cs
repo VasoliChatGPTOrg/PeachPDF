@@ -23,6 +23,8 @@ namespace PeachBrackets.Html.Parse
             for (var i = 0; i < box.Boxes.Count; i++)
                 GiveEmptyInlinesAPlace(box.Boxes[i]);
 
+            if (box.DerivedStyle.ActualDisplay is Keywords.ListItem) GiveAnEmptyListItemALine(box);
+
             if (box.DerivedStyle.ActualDisplay != Keywords.Inline || !box.IsInline || DomUtils.IsAtomicInline(box) || box.IsBrElement || box.HtmlTag is null && !box.IsPseudoElement) return;
 
             var endsWithAnEdge = HasEdgeAt(box.ComputedStyle, LogicalPropertyResolver.InlineEnd(box.WritingMode.Value, box.Direction.Value));
@@ -40,6 +42,40 @@ namespace PeachBrackets.Html.Parse
                 SuppressWrapBefore = true,
                 BidiLevel = box.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0
             });
+        }
+
+        /// <summary>
+        /// Gives a list item with an outside marker and nothing else to show a line, which is the one the marker stands on: the item is as high as that line, and the marker of the
+        /// next one is below it (<see href="https://www.w3.org/TR/css-lists-3/#list-style-position-outside">CSS Lists 3 section 3.5</see>).
+        /// </summary>
+        private static void GiveAnEmptyListItemALine(CssBox item)
+        {
+            if (item.Boxes.Find(CssBox.IsOutsideMarker) is not CssBoxMarker marker || marker is { Words.Count: 0, MarkerShape: null, ContentImage: null } || !HoldsNothingInTheFlow(item)) return;
+
+            // Before the blocks of the item, whose margins are below the line; after what is out of the flow, which stands beside it.
+            var first = item.Boxes.Find(static child => !child.IsInline && !child.IsOutOfFlow && !child.IsFloated && child.DerivedStyle.ActualDisplay != Keywords.None);
+            var holder = CssBox.CreateBox(first is null ? item : CssBox.CreateBlock(item, null, first));
+            holder.Words.Add(new CssRectWord(holder, string.Empty, hasSpaceBefore: false, hasSpaceAfter: false)
+            {
+                StandsForAnEmptyInline = true,
+                BidiLevel = item.Direction.Value == DirectionMode.Rtl ? (byte)1 : (byte)0
+            });
+        }
+
+        /// <summary>Whether nothing of <paramref name="box"/> takes room in the flow: no text, no picture, no edges and no height of its own.</summary>
+        private static bool HoldsNothingInTheFlow(CssBox box)
+        {
+            if (box.ContentImage is not null || !box.Words.TrueForAll(static word => word.IsSpaces && !word.IsLineBreak) || box.PreservesSpaces && box.Text is { Length: > 0 }) return false;
+
+            foreach (var child in box.Boxes)
+            {
+                if (child.DerivedStyle.ActualDisplay == Keywords.None || child.IsFloated || child.IsOutOfFlow || CssBox.IsOutsideMarker(child)) continue;
+                if (child.IsBrElement || child.DerivedStyle.ActualDisplay is not (Keywords.Inline or Keywords.Block or Keywords.ListItem) || child.GetType() != typeof(CssBox)) return false;
+                if (!child.IsInline && (CssValueParser.IsValidLength(child.Height) || IsNotZero(child.MinHeight) || TakesRoomAt(child.ComputedStyle, PhysicalSide.Top) || TakesRoomAt(child.ComputedStyle, PhysicalSide.Bottom))) return false;
+                if (!HoldsNothingInTheFlow(child)) return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -74,20 +110,29 @@ namespace PeachBrackets.Html.Parse
         }
 
         /// <summary>Whether a box of <paramref name="style"/> has a margin, a border or padding on <paramref name="side"/>.</summary>
-        private static bool HasEdgeAt(ComputedStyle style, PhysicalSide side)
+        private static bool HasEdgeAt(ComputedStyle style, PhysicalSide side) => TakesRoomAt(style, side) || IsNotZero(side switch
         {
-            var (margin, padding, border, width) = side switch
+            PhysicalSide.Left => style.BoxModel.MarginLeft.ToString(),
+            PhysicalSide.Right => style.BoxModel.MarginRight.ToString(),
+            PhysicalSide.Top => style.BoxModel.MarginTop.ToString(),
+            _ => style.BoxModel.MarginBottom.ToString()
+        });
+
+        /// <summary>Whether a box of <paramref name="style"/> has a border or padding on <paramref name="side"/>.</summary>
+        private static bool TakesRoomAt(ComputedStyle style, PhysicalSide side)
+        {
+            var (padding, border, width) = side switch
             {
-                PhysicalSide.Left => (style.BoxModel.MarginLeft.ToString(), style.BoxModel.PaddingLeft.ToString(), style.Border.BorderLeftStyle.Value, style.Border.BorderLeftWidth.ToString()),
-                PhysicalSide.Right => (style.BoxModel.MarginRight.ToString(), style.BoxModel.PaddingRight.ToString(), style.Border.BorderRightStyle.Value, style.Border.BorderRightWidth.ToString()),
-                PhysicalSide.Top => (style.BoxModel.MarginTop.ToString(), style.BoxModel.PaddingTop.ToString(), style.Border.BorderTopStyle.Value, style.Border.BorderTopWidth.ToString()),
-                _ => (style.BoxModel.MarginBottom.ToString(), style.BoxModel.PaddingBottom.ToString(), style.Border.BorderBottomStyle.Value, style.Border.BorderBottomWidth.ToString())
+                PhysicalSide.Left => (style.BoxModel.PaddingLeft.ToString(), style.Border.BorderLeftStyle.Value, style.Border.BorderLeftWidth.ToString()),
+                PhysicalSide.Right => (style.BoxModel.PaddingRight.ToString(), style.Border.BorderRightStyle.Value, style.Border.BorderRightWidth.ToString()),
+                PhysicalSide.Top => (style.BoxModel.PaddingTop.ToString(), style.Border.BorderTopStyle.Value, style.Border.BorderTopWidth.ToString()),
+                _ => (style.BoxModel.PaddingBottom.ToString(), style.Border.BorderBottomStyle.Value, style.Border.BorderBottomWidth.ToString())
             };
 
             // The widths that are keywords (thin, medium, thick) are none of them zero.
-            return IsNotZero(margin) || IsNotZero(padding) || border is not (LineStyle.None or LineStyle.Hidden) && (IsNotZero(width) || !width.AsSpan().ContainsAnyInRange('0', '9'));
-
-            static bool IsNotZero(string? value) => value.AsSpan().ContainsAnyInRange('1', '9');
+            return IsNotZero(padding) || border is not (LineStyle.None or LineStyle.Hidden) && (IsNotZero(width) || !width.AsSpan().ContainsAnyInRange('0', '9'));
         }
+
+        private static bool IsNotZero(string? value) => value.AsSpan().ContainsAnyInRange('1', '9');
     }
 }

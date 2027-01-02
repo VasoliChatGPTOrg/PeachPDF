@@ -3845,6 +3845,7 @@ namespace PeachBrackets.Html.Parse
 
                     var block = CssBox.CreateBlock(childBox.ParentBox!, null, childBox);
                     block.IsReplacedBlockWrapper = true;
+                    if (!childBox.IsFloated) GiveToTheBlockAround(childBox, block);
                     childBox.ParentBox = block;
                     childBox.SetGeneratedDisplay(CssProperty<DisplayMode>.FromValue(Keywords.Inline, DisplayMode.Inline));
                 }
@@ -3854,6 +3855,18 @@ namespace PeachBrackets.Html.Parse
                     CorrectReplacedElementBoxes(childBox);
                 }
             }
+        }
+
+        /// <summary>
+        /// Hands what places a block of the flow to <paramref name="block"/>, which stands for <paramref name="element"/> there: the margins that collapse with those of the blocks
+        /// around it (CSS 2.1 section 8.3.1), <c>clear</c> and <c>column-span</c>.
+        /// </summary>
+        private static void GiveToTheBlockAround(CssBox element, CssBox block)
+        {
+            (block.MarginTop, element.MarginTop) = (element.MarginTop, block.MarginTop);
+            (block.MarginBottom, element.MarginBottom) = (element.MarginBottom, block.MarginBottom);
+            (block.Clear, element.Clear) = (element.Clear, block.Clear);
+            (block.ColumnSpan, element.ColumnSpan) = (element.ColumnSpan, block.ColumnSpan);
         }
 
         /// <summary>

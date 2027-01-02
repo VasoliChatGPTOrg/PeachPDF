@@ -957,6 +957,14 @@ namespace PeachBrackets.Html.Dom
 
             //Actually layout cells!
             await LayoutCells(g);
+            if (_isVertical)
+            {
+                var laidOutAt = _tableBox.Location.X;
+                _tableBox.MovesBesideFloatsNowThatItsWidthIsKnown();
+                _naturalGridFarEdge += _tableBox.Location.X - laidOutAt;
+                _rowAxisPassStart += _tableBox.Location.X - laidOutAt;
+            }
+
             if (_tableBox.StartsAgain || _tableBox.RequestedBreakBeforeTop is not null) return;
 
             // Issue #735's actual fix: every collapse participant's own border paint is suppressed here,

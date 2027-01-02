@@ -2385,6 +2385,8 @@ namespace PeachBrackets.Html.Dom
 
             if (box.ContainingBlock is not { WritingMode.Value: Css.WritingMode.HorizontalTb } container) return;
 
+            if (box.MovesBesideFloatsNowThatItsWidthIsKnown()) return;
+
             var free = ContainingContentWidth(box, box.Location.Y) - (box.ActualRight - box.Location.X);
             var marginLeft = (box.MarginLeft.Value.IsValue, box.MarginRight.Value.IsValue) switch
             {
@@ -5527,7 +5529,7 @@ namespace PeachBrackets.Html.Dom
         /// up to the block that establishes the formatting context (whose floats are the only ones in play; a float outside it is not in the
         /// context, CSS 2.1 section 9.4.1). The same climb as <see cref="DomUtils.GetLowestEarlierFloatTop"/>, which measures tops for rule 5.
         /// </summary>
-        private static double LowestFloatBottomBeforeContainingBlock(CssBox containingBox, ClearMode clearPropValue)
+        internal static double LowestFloatBottomBeforeContainingBlock(CssBox containingBox, ClearMode clearPropValue)
         {
             var lowest = double.NegativeInfinity;
 
@@ -7087,7 +7089,7 @@ namespace PeachBrackets.Html.Dom
         /// </summary>
         /// <remarks>
         /// The break is at the start of the line, as for a word that straddles: a line box is unbreakable (css-break-3 §4.1), so the box
-        /// goes with whatever else is on it. A box too deep for any fragmentainer is left to be sliced, since moving it would repeat the
+        /// goes with whatever else is on it. A box too deep for any fragmentainer begins a page, where it is left to be sliced, since moving it again would repeat the
         /// question on every page.
         /// </remarks>
         private static bool BreaksBeforeAnAtomicInlineThatStraddles(
@@ -7106,7 +7108,8 @@ namespace PeachBrackets.Html.Dom
             var slot = container.SlotStartingAt(lineTop);
             var reservedEnd = clonedBottom + (container.CurrentFragmentainer?.BandEndInsetOf(slot) ?? 0);
 
-            if (MonolithicContent.FitsNoFragmentainer(bottom - lineTop, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container)) return false;
+            if (MonolithicContent.FitsNoFragmentainer(bottom - lineTop, clonedTop, container.ReservedOnEveryPage(lineTop, reservedEnd), container)
+                && !StandsBelowSomethingOnItsPage(blockBox, coordinates)) return false;
 
             // Every column shares one page band, so in a column the question is that of its own band, as it is for a word.
             if (!(filling.HasOwnBand
@@ -7618,7 +7621,7 @@ namespace PeachBrackets.Html.Dom
             var foot = container.UnbrokenIn?.BandEndInsetOf(container.SlotStartingAt(onPageFrom)) ?? 0;
 
             if (!HtmlContainerInt.FallsPast(coordinates.MaxBottom + foot, band)
-                || coordinates.MaxBottom - lineTop > band.Bottom - band.Top - foot)
+                || (coordinates.MaxBottom - lineTop > band.Bottom - band.Top - foot && !(word.IsImage && StandsBelowSomethingOnItsPage(blockBox, coordinates))))
             {
                 return;
             }
@@ -7767,17 +7770,19 @@ namespace PeachBrackets.Html.Dom
 
         /// <summary>
         /// The first place at or below <paramref name="top"/> where a border box of width <paramref name="needed"/> fits beside the floats, for a block in normal
-        /// flow that is a formatting context of its own (CSS 2.1 section 9.5). Its margins may reach over the floats.
+        /// flow that is a formatting context of its own (CSS 2.1 section 9.5). Its margins may reach over the floats; those of the block around a picture are the ones of
+        /// <paramref name="picture"/>.
         /// </summary>
         /// <returns>The edges the border box may reach to and its top edge, or null when no float is beside it at <paramref name="top"/>.</returns>
-        internal static (double Left, double Right, double Top)? FindRoomBesideFloats(CssBox box, double top, double needed)
+        internal static (double Left, double Right, double Top)? FindRoomBesideFloats(CssBox box, double top, double needed, CssBox? picture = null)
         {
             var block = box.ContainingBlock;
             // With a stated width the margin at the end is the one that gives way (CSS 2.1 section 10.3.3).
-            var hasWidth = box.Width != Keywords.Auto && !string.IsNullOrEmpty(box.Width);
+            var hasWidth = picture is not null || box.Width != Keywords.Auto && !string.IsNullOrEmpty(box.Width);
             var isRtl = block.Direction.Value == DirectionMode.Rtl;
-            var marginLeft = box.MarginLeft.Value.IsKeyword ? 0 : box.ActualMarginLeft;
-            var marginRight = box.MarginRight.Value.IsKeyword ? 0 : box.ActualMarginRight;
+            var margins = picture ?? box;
+            var marginLeft = margins.MarginLeft.Value.IsKeyword ? 0 : margins.ActualMarginLeft;
+            var marginRight = margins.MarginRight.Value.IsKeyword ? 0 : margins.ActualMarginRight;
 
             // Each step down clears at least one more float, so the walk ends; the bound is only a guard.
             for (var step = 0; step < 1000; step++)
@@ -8065,6 +8070,8 @@ namespace PeachBrackets.Html.Dom
                    || reference.IsPageFloated
                    || reference.IsAbsolutelyPositioned
                    || reference.DerivedStyle.ActualDisplay == Keywords.TableCell
+                   // Horizontal lines in vertical text: their block is placed clear of the floats along the vertical lines.
+                   || !reference.WritingMode.Value.IsVertical() && reference.ParentBox?.WritingMode.Value.IsVertical() == true
                    || reference.ParentBox?.DerivedStyle.ActualDisplay is Keywords.Flex or Keywords.InlineFlex
                        or Keywords.Grid or Keywords.InlineGrid;
         }
@@ -8888,6 +8895,31 @@ namespace PeachBrackets.Html.Dom
         }
 
         /// <summary>
+        /// Whether the line of <paramref name="blockBox"/> being filled has something above it on its page. A picture or another unbreakable box as high as a page or higher begins one then: at the
+        /// top of a page it has all the room there is, and overflows (css-break-3 section 4.4). Only blocks may be around it: a line in a cell, an item or a column begins at a height of its own.
+        /// </summary>
+        private static bool StandsBelowSomethingOnItsPage(CssBox blockBox, CssLineBoxCoordinates coordinates)
+        {
+            if (blockBox.HtmlContainer is not { HasRealPageGrid: true } container || coordinates is not { Line.FlowTop: { } lineTop } || container.CurrentFragmentainer is { HasOwnBand: true }) return false;
+            if (coordinates.LineStartOrdinal > 0 && coordinates.LineStartOrdinal == coordinates.ResumeOrdinal) return false;
+
+            var pageTop = container.BandStartingAt(lineTop).Top;
+
+            // The margins, borders and padding the boxes that begin here open with are above the line on any page.
+            var openings = 0d;
+            for (var box = blockBox; box is { IsRoot: false }; box = box.ParentBox!)
+            {
+                if (!box.IsFloated && (box.IsOutOfFlow || box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem))) return false;
+                if (box.Location.Y >= pageTop - HtmlContainerInt.PageBoundaryEpsilon) openings += Math.Max(0, box.ActualMarginTop) + box.ActualBorderTopWidth + box.ActualPaddingTop;
+
+                // A float that goes to the next page begins it, whatever it is in.
+                if (box.IsFloated) break;
+            }
+
+            return lineTop > pageTop + openings + HtmlContainerInt.PageBoundaryEpsilon;
+        }
+
+        /// <summary>
         /// Whether nothing stands after <paramref name="lineBreak"/> in the inline content of <paramref name="blockBox"/>. The line such a break opens holds nothing, and takes no room.
         /// </summary>
         private static bool EndsItsBlock(CssRect lineBreak, CssBox blockBox)
@@ -9118,7 +9150,8 @@ namespace PeachBrackets.Html.Dom
                     var isTheBoxOfItsLine = ReferenceEquals(word.OwnerBox, blockBox);
                     var atomicMarginTop = isTheBoxOfItsLine ? 0 : word.OwnerBox.ActualMarginTop;
                     var atomicHeight = atomicMarginTop + word.Height + (isTheBoxOfItsLine ? 0 : word.OwnerBox.ActualMarginBottom);
-                    switch (EffectiveVerticalAlignOf(word.OwnerBox, line, out _).Value.Keyword)
+                    var align = EffectiveVerticalAlignOf(word.OwnerBox, line, out _).Value.Keyword;
+                    switch (align)
                     {
                         case VerticalAlignment.Top:
                             line.TopAlignedAtomicHeight = Math.Max(line.TopAlignedAtomicHeight, atomicHeight);
@@ -9135,6 +9168,13 @@ namespace PeachBrackets.Html.Dom
                             var xHalf = XHeightOf((word.OwnerBox.ParentBox ?? word.OwnerBox).ActualFont) / 2;
                             baselineExtent = baselineExtent.Union(RaisedBy(
                                 new LineBoxExtent(half + xHalf, half - xHalf), CumulativeRaiseOf(word.OwnerBox, blockBox)));
+                            break;
+                        case VerticalAlignment.TextTop or VerticalAlignment.TextBottom:
+                            // Against the parent's font box, as RegisterAtomicInline sizes a line for an atomic box and VerticalAlignDeltaOf places it.
+                            var parentFont = (word.OwnerBox.ParentBox ?? word.OwnerBox).ActualFont;
+                            var aboveTheBaseline = align is VerticalAlignment.TextTop ? parentFont.Ascent : atomicHeight - (parentFont.Height - parentFont.Ascent);
+                            baselineExtent = baselineExtent.Union(RaisedBy(
+                                new LineBoxExtent(aboveTheBaseline, atomicHeight - aboveTheBaseline), CumulativeRaiseOf(word.OwnerBox, blockBox)));
                             break;
                         default:
                             // A text entry or drop-down sits on its line of text: its margin box reaches above the baseline by the margin, the border,
@@ -9347,8 +9387,10 @@ namespace PeachBrackets.Html.Dom
                 var excludedFromLineSpacing = b.Position.Value is PositionMode.Absolute or PositionMode.Fixed || b.IsFloated
                                               || (ReferenceEquals(b, box) && (b.IsGeneratedBlockOfText || b.IsLaidOutAsItsOwnWord));
                 if (b.IsRubyColumn) await LetRubyOverhang(g, b, vertical: false);
-                var leftSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft;
-                var rightSpacing = excludedFromLineSpacing ? 0 : b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight;
+                // A block-level picture with floats beside it has its place already, margins included.
+                var besideFloats = box.IsReplacedBlockWrapper && childOpensHere ? box.PictureLeftBesideFloats : null;
+                var leftSpacing = excludedFromLineSpacing ? 0 : (besideFloats is null ? b.ActualMarginLeft : 0) + b.ActualBorderLeftWidth + b.ActualPaddingLeft;
+                var rightSpacing = excludedFromLineSpacing ? 0 : (besideFloats is null ? b.ActualMarginRight : 0) + b.ActualBorderRightWidth + b.ActualPaddingRight;
 
                 // Room for the border and padding a `box-decoration-break: clone` ancestor re-inserts at each
                 // line break (css-break-3 §6.2), which the wrap decision has to leave for the fragment it
@@ -9412,7 +9454,8 @@ namespace PeachBrackets.Html.Dom
                 // amount - re-applying the raw `leftSpacing` would put back exactly what `slice` suppresses.
                 var appliedLeftSpacing = childOpensHere || b.BoxDecorationBreak.Value == BoxDecorationBreakMode.Clone ? leftSpacing : 0;
 
-                StepBesideLeftFloat(g, blockBox, box, coordinates, appliedLeftSpacing, IsAtLineStart(coordinates), isRtl);
+                if (besideFloats is { } place) coordinates.CurrentX = box.ContainingBlock.ClientLeft + place + leftSpacing;
+                else StepBesideLeftFloat(g, blockBox, box, coordinates, appliedLeftSpacing, IsAtLineStart(coordinates), isRtl);
 
                 // Where b's own content box starts on this line, after every branch above that can
                 // establish it - which is what an atomic inline-level box's declared width has to be
@@ -9574,6 +9617,7 @@ namespace PeachBrackets.Html.Dom
                         // See shiftsWordsThatCannotWrap.
                         if (blockBoxPermitsWrap && !word.IsLineBreak
                             && (b.WhiteSpacePermitsWrapping || shiftsWordsThatCannotWrap)
+                            && besideFloats is null
                             && IsAtLineStart(coordinates))
                         {
                             ShiftEmptyLineBelowCrowdingFloats(blockBox, box, coordinates, WidthThatCannotBeBrokenFrom(g, b, wordIndex, word), word.Height,
@@ -10032,7 +10076,7 @@ namespace PeachBrackets.Html.Dom
                             var lineFitsNowhere = straddles
                                 && word.LineFitsNoFragmentainer(coordinates.Line.FlowTop ?? word.Top);
 
-                            if ((straddles && !lineFitsNowhere) || forcedFootnoteLineBreak)
+                            if ((straddles && !lineFitsNowhere) || forcedFootnoteLineBreak || (word.IsImage && word.OverflowsEveryFragmentainer() && StandsBelowSomethingOnItsPage(blockBox, coordinates)))
                             {
                                 // CompletedLineCount is filled in by CreateLineBoxes once the
                                 // in-progress line has been discarded, since that is what fixes how
@@ -10092,11 +10136,8 @@ namespace PeachBrackets.Html.Dom
                         // drawn from) is free to be *taller* and simply overflow, which is what negative
                         // leading means. Letting a text word raise MaxBottom turned the line's height into
                         // max(line-height, font height), so any line-height shorter than the font's own
-                        // height was silently ignored. Replaced/atomic inline content (IsImage: an image,
-                        // an inline <svg>, MathML, a form control) is the case §10.8 does size from the
-                        // box itself, so it still contributes.
-                        if (word.IsImage)
-                            coordinates.MaxBottom = Math.Max(coordinates.MaxBottom, word.Bottom);
+                        // height was silently ignored. Nor does a replaced element raise it by its own box: GrowLineToItsExtent has made the line as tall as its
+                        // margin box needs, which is less than the box itself where a margin is negative.
 
                         if (b.Position.Value != PositionMode.Absolute) continue;
 

@@ -373,13 +373,13 @@ namespace PeachBrackets.Html.Dom
         /// a flex or grid container, a block picture.
         /// </summary>
         /// <remarks>
-        /// The line can be in a block the item begins with. A column fill that is abandoned leaves lines behind in such a block, and a marker placed by one
+        /// The line can be in a block the item begins with, or in the one after blocks with nothing in them. A column fill that is abandoned leaves lines behind in such a block, and a marker placed by one
         /// is on no page (<c>StraddlingListMarkerTests.ABlockContentItemAColumnFillAttemptAbandons_ClaimsItsMarkerExactlyOnce</c>): it is the pass that
         /// kept nothing of the item that takes the marker back, <c>CssBox.TakeBackTheMarkerOfAnItemThisPassKeptNothingOf</c>.
         /// </remarks>
         private static double? FirstLineBaselineOf(CssBox owner)
         {
-            for (var box = owner; box is not null; box = Fragmentation.BreakPropagation.FirstInFlowChild(box))
+            for (var box = owner; box is not null; box = FirstChildWithContent(box))
             {
                 // A block the item holds first shares its first line with the item. A table, a flex or grid container and a block picture have none to share.
                 if (box.DerivedStyle.ActualDisplay is not (Keywords.Block or Keywords.ListItem or Keywords.FlowRoot) && !ReferenceEquals(box, owner)) return null;
@@ -392,6 +392,20 @@ namespace PeachBrackets.Html.Dom
             }
 
             return null;
+        }
+
+        private static CssBox? FirstChildWithContent(CssBox box)
+        {
+            CssBox? empty = null;
+            foreach (var child in box.Boxes)
+            {
+                if (!Fragmentation.BreakPropagation.IsInFlow(child)) continue;
+                if (child.ActualBottom - child.Location.Y > 0.01 || child.LineBoxes.Exists(static line => line.BaselineY is not null)) return child;
+
+                empty ??= child;
+            }
+
+            return empty;
         }
 
         public override void Dispose()

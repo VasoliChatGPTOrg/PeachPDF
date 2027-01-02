@@ -1470,6 +1470,8 @@ namespace PeachBrackets.Html.Utils
             if (box.DerivedStyle.IsFlowRoot) return true;
             if (AppliesLayoutOrPaintContainment(box)) return true;
             if (box.AlignContent.Value != AlignContent.Normal) return true;
+            // A box whose writing mode is not its parent's is one (css-writing-modes-4 section 3.1).
+            if (box.WritingMode.Value != box.ParentBox.WritingMode.Value) return true;
 
             // The HTML rendering section gives a fieldset a formatting context of its own, and a button is one whatever its display
             // (a `display: block` button is not caught by the inline-block arm below).
@@ -1784,7 +1786,9 @@ namespace PeachBrackets.Html.Utils
 
             // See GetFirstIntersectingFloatBox above for why this short-circuit exists.
             // A float and an absolutely positioned box hold floats of their own alone.
-            if (container?.HasFloatedBoxes != true || reference.IsMeasuredAlongItsLines || reference.IsOutOfFlow)
+            // So does one whose writing mode is not its parent's.
+            if (container?.HasFloatedBoxes != true || reference.IsMeasuredAlongItsLines || reference.IsOutOfFlow
+                || reference.ParentBox is { } around && around.WritingMode.Value != reference.WritingMode.Value)
             {
                 return (0, 0, null);
             }

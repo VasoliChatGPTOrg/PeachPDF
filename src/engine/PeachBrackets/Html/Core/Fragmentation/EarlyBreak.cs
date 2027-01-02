@@ -379,6 +379,13 @@ namespace PeachBrackets.Html.Fragmentation
                     if (sibling.DerivedStyle.ActualDisplay is Keywords.None || (sibling.IsOutOfFlow && !sibling.IsFloated)) continue;
                     if (placesItems && sibling.Location.Y > inner.Location.Y - HtmlContainerInt.PageBoundaryEpsilon) continue;
                     if (sibling.ActualBottom > pageTop + HtmlContainerInt.PageBoundaryEpsilon) return false;
+
+                    // A block that holds floats alone has no height, but what stands below them has them above it.
+                    if (!sibling.FloatFree && !DomUtils.ContainsItsFloats(sibling) && DomUtils.LowestFloatBottomInOwnFormattingContext(sibling) is var floatBottom
+                        && floatBottom > pageTop + HtmlContainerInt.PageBoundaryEpsilon && floatBottom <= box.StaticTop + HtmlContainerInt.PageBoundaryEpsilon)
+                    {
+                        return false;
+                    }
                 }
 
                 if (display is Keywords.TableRow or Keywords.TableCell or Keywords.TableRowGroup or Keywords.Table) continue;
