@@ -26,5 +26,32 @@ namespace PeachBrackets.Html.Dom
                     ? FootOfTheContent(last)
                     : box.ActualBottom;
         }
+
+        /// <summary>The top of the margin box of this float on the page it was placed on first, where it went from there to the next one as a whole.</summary>
+        internal double? TopOnThePageItLeft
+        {
+            get => _rare?.TopOnThePageItLeft;
+            set
+            {
+                if (_rare is not null || value is not null) (_rare ??= new BoxRareState()).TopOnThePageItLeft = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether this float, which ends on page <paramref name="slot"/>, has room there for all but its own bottom margin, which the next page has room for: a float is taken there with its
+        /// margins, as browsers do. One that begins the page stays.
+        /// </summary>
+        internal bool HasNoRoomForTheMarginBelowIt(int slot)
+        {
+            if (!(ActualMarginBottom > 0) || WritingMode.Value.IsVertical() || HtmlContainer is not { HasRealPageGrid: true } container) return false;
+
+            var (top, bottom) = (StaticTop - ActualMarginTop, StaticBottom + ActualMarginBottom);
+
+            return container.PageIndexOf(StaticTop) == slot
+                   && StaticBottom <= container.PageBottomOf(slot) + HtmlContainerInt.PageBoundaryEpsilon
+                   && bottom > container.PageBottomOf(slot) + HtmlContainerInt.PageBoundaryEpsilon
+                   && top > container.PageTopOf(slot) + HtmlContainerInt.PageBoundaryEpsilon
+                   && bottom - top <= container.PageBandHeightOf(slot + 1) + HtmlContainerInt.PageBoundaryEpsilon;
+        }
     }
 }

@@ -943,7 +943,7 @@ namespace PeachBrackets.Html.Dom
             }
 
             PlaceBesideFloats();
-            if (MayStandBesideFloats && _tableBox.RequestBreakBelowFloats()) return;
+            if (MayStandBesideFloats && _tableBox.RequestBreakBelowFloats(isTheNextPageLeftToIt: _tableBox.RoomBesideFloats is null)) return;
 
             // CSS 2.1 §17.6.2: in the collapsing border model, the table element's own padding is
             // ignored (only cell padding and the half-border each participant keeps from
@@ -4352,16 +4352,16 @@ namespace PeachBrackets.Html.Dom
         /// </remarks>
         private double MoveTheTableOffAFootWithoutRoomForItsFirstRow(HtmlContainerInt? container, TableRowCursor cursor, double startY, double pageHeight)
         {
-            if (_bodyRows.Count == 0 || _continuesAPreviousPass || container is null || pageHeight >= double.MaxValue - 1 || ColumnOf(container) is not null) return startY;
+            if (_bodyRows.Count == 0 || _continuesAPreviousPass || container is null || pageHeight >= double.MaxValue - 1 || ColumnOf(container) is not null || _tableBox.StaysWhereItBegins) return startY;
 
             var pages = Grid(container);
             var tableTop = _tableBox.Location.Y;
             var slot = pages.SlotStartingAt(tableTop);
 
             // Below text whose leading reaches over the foot the table begins a little into the next page, which this pass has not come to. Below a float that goes
-            // on over the foot it stays where that ends.
-            if (_enclosingGrid is null && _tableBox.RoomBesideFloats is null && container.CurrentFragmentainer is { HasOwnBand: false } page)
-                slot = Math.Min(slot, page.SlotIndex);
+            // on over the foot it stays where that ends, and further on it was put by a start of its own (StartAgainAt), which is not taken back.
+            if (_enclosingGrid is null && _tableBox.RoomBesideFloats is null && container.CurrentFragmentainer is { HasOwnBand: false } page && slot == page.SlotIndex + 1)
+                slot = page.SlotIndex;
 
             var header = HeaderIsDetached && _headerBox is not null ? _headerHeight + VerticalSpacingAt(HeaderRowCountInGrid) : 0;
             var height = startY - tableTop + header + EstimateRowHeight(_bodyRows[0]);
@@ -6673,7 +6673,7 @@ namespace PeachBrackets.Html.Dom
         /// go anywhere on its own.
         /// </summary>
         private bool TakesTheTableToTheNextPage(CssBox row, HtmlContainerInt? container, TableRowCursor cursor, int slot, double pageHeight) =>
-            !_continuesAPreviousPass && !_isVertical && !_tableBox.PositionAssignedByEngine && _enclosingGrid is null && pageHeight < double.MaxValue - 1
+            !_continuesAPreviousPass && !_isVertical && !_tableBox.PositionAssignedByEngine && !_tableBox.StaysWhereItBegins && _enclosingGrid is null && pageHeight < double.MaxValue - 1
             && container is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: false } page }
             && page.SlotIndex == slot && _tableBox.Location.Y - HtmlContainerInt.PageBoundaryEpsilon > Grid(container).PageTopOf(slot)
             && !RowHoldsAnInternalForcedBreak(row) && !StandsBelowOnlyItsHeadings(Grid(container).PageTopOf(slot))
@@ -8531,7 +8531,8 @@ namespace PeachBrackets.Html.Dom
                 f = Math.Max(f, GetAvailableTableWidth());
             }
 
-            return f;
+            // Nor is there a column for EnforceMinimumTableWidth to widen for the captions.
+            return _columnWidths.Length == 0 ? Math.Max(f, _leastCaptionWidth) : f;
         }
 
         /// <summary>
@@ -8719,7 +8720,7 @@ namespace PeachBrackets.Html.Dom
 
             var currentPageBottom = Grid(container).PageTopOf(currentPageNumber) + availableHeight;
 
-            return estimatedBottom > currentPageBottom;
+            return estimatedBottom > currentPageBottom + 0.01;
         }
 
         /// <summary>
@@ -8758,8 +8759,8 @@ namespace PeachBrackets.Html.Dom
             {
                 // Include padding and border widths — these are computable from CSS properties
                 // before the cell is laid out, making the estimate more accurate and preventing
-                // page break detection from firing too late.
-                var estimatedHeight = Math.Max(cell.ActualFont?.Height ?? 12, cell.ActualLineHeight)
+                // page break detection from firing too late. A line is as high as the line-height, whatever the font, and a cell with nothing in it has none.
+                var estimatedHeight = (cell.Boxes.Count == 0 && cell.Words.Count == 0 ? 0 : cell.ActualLineHeight)
                     + cell.ActualPaddingTop + cell.ActualPaddingBottom
                     + cell.ActualBorderTopWidth + cell.ActualBorderBottomWidth;
                 maxHeight = Math.Max(maxHeight, estimatedHeight);

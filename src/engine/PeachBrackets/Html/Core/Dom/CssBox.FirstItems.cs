@@ -76,7 +76,7 @@ namespace PeachBrackets.Html.Dom
         /// <returns>Whether it goes there as a box. One that an engine of its own places goes on there instead.</returns>
         internal bool GoesToTheNextPageWhole(int slot, double bottomOfTheFirstContent)
         {
-            if (PositionAssignedByEngine || IsPartOfAVerticalFlow || !PlacesItselfAsBlockBox) return false;
+            if (PositionAssignedByEngine || IsPartOfAVerticalFlow || !PlacesItselfAsBlockBox || StaysWhereItBegins) return false;
 
             ActualBottom = bottomOfTheFirstContent;
             var top = HtmlContainer!.PageTopOf(slot + 1);

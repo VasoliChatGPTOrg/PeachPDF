@@ -550,12 +550,31 @@ namespace PeachBrackets.Html.Dom
         {
             get
             {
-                if (IsImage || OwnerBox.WritingMode.Value.IsVertical()) return Bottom;
+                if (IsImage) return BottomOfThePicture;
+                if (OwnerBox.WritingMode.Value.IsVertical()) return Bottom;
 
                 var bottom = Bottom + (Line is { } line ? CssLayoutEngine.LoweringOf(OwnerBox, line.OwnerBox) : 0);
                 var ownBottom = bottom - System.Math.Max(0, (Height - (FirstLineStyle ?? OwnerBox).ActualLineHeight) / 2);
                 var lineBottom = Line is { FlowTop: { } top, BaselineExtent: { } extent } ? top + extent.Height : ownBottom;
                 return System.Math.Min(bottom, System.Math.Max(ownBottom, lineBottom));
+            }
+        }
+
+        /// <summary>
+        /// The bottom of a picture in a line with its margins, which are part of the line (CSS 2.1 §10.8.1) and have to fit its page too. The flow has the picture at the top of the line
+        /// still, without the margin above it. Without them where the picture and its margins are higher than a page: it has all the room there is at the top of one, and its margin is
+        /// cut off at the foot. A picture that is a box of its own has its margins outside of its line.
+        /// </summary>
+        private double BottomOfThePicture
+        {
+            get
+            {
+                if (Line is not { } line || ReferenceEquals(OwnerBox, line.OwnerBox) || OwnerBox.WritingMode.Value.IsVertical()) return Bottom;
+
+                var (above, below) = (System.Math.Max(0, OwnerBox.ActualMarginTop), System.Math.Max(0, OwnerBox.ActualMarginBottom));
+                return above + below > 0 && !MonolithicContent.FitsNoFragmentainer(above + Height + below, 0, 0, OwnerBox.HtmlContainer!)
+                    ? System.Math.Max(Bottom, line.FlowTop + above + Height ?? Bottom) + below
+                    : Bottom;
             }
         }
 
@@ -577,7 +596,7 @@ namespace PeachBrackets.Html.Dom
         {
             var container = OwnerBox.HtmlContainer!;
             var (clonedTop, reservedEnd) = ClonedInsets(container);
-            var depth = Bottom - lineTop;
+            var depth = (IsImage ? BottomWithinLine : Bottom) - lineTop;
 
             return container.CurrentFragmentainer is { HasOwnBand: true } columnBand
                 ? !CrossesThePageFootButFitsAFreshPage(container, columnBand, BottomWithinLine, depth, clonedTop, reservedEnd)

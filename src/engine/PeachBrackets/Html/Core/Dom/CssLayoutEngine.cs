@@ -7315,7 +7315,7 @@ namespace PeachBrackets.Html.Dom
                 }
             }
 
-            (b.IsPlacedOnALine, b.BelongsOnTheNextPage) = (true, false);
+            (b.IsPlacedOnALine, b.BelongsOnTheNextPage, b.TopOnThePageItLeft) = (true, false, null);
 
             if (b.HtmlContainer is { CurrentFragmentainer: { IsFragmenting: true, HasOwnBand: true } column }
                 && CssBox.FormattingContextThatKeeps(b) is { } keeper)
@@ -7333,13 +7333,14 @@ namespace PeachBrackets.Html.Dom
 
             await LayoutContentOfAFloat(g, b);
 
-            if ((PageThatHoldsAllOf(b) ?? NextPageOf(b)) is not { } pageTop) return;
+            if ((PageThatHoldsAllOf(b) ?? NextPageOf(b) ?? PageWithRoomForTheMarginBelow(b)) is not { } pageTop) return;
 
             // Nothing of the float is on this page: it begins on the next one, and the text goes on here as if it were not there. Left where it was placed,
             // it kept its room beside the text of this page, and on the next one the text ran under a picture whose foot was taken to be further up.
             ShiftLine(coordinates, -shiftedLine);
             coordinates.InlineFloats?.Remove(b);
             coordinates.FloatsDeferredBelowTheLine?.Remove(b);
+            b.TopOnThePageItLeft = b.StaticTop - b.ActualMarginTop;
             await PlaceFloatAtLineTop(g, blockBox, b, coordinates, pageTop + (b.HtmlContainer!.CurrentFragmentainer?.HeaderRoomOnTheNextPage ?? 0));
             Fragmentation.PassRewind.RollBackTo(null, b.Boxes);
             b.BelongsOnTheNextPage = true;
@@ -7347,6 +7348,11 @@ namespace PeachBrackets.Html.Dom
 
             static double? NextPageOf(CssBox floated) =>
                 floated is { BelongsOnTheNextPage: true, HtmlContainer: { } container } ? container.PageTopOf(container.SlotStartingAt(floated.Location.Y) + 1) : null;
+
+            static double? PageWithRoomForTheMarginBelow(CssBox floated) =>
+                floated is { FragmentedAcrossFloatPasses: false, HtmlContainer: { } container } && container.PageIndexOf(floated.StaticTop) is var slot && floated.HasNoRoomForTheMarginBelowIt(slot)
+                    ? container.PageTopOf(slot + 1)
+                    : null;
         }
 
         /// <summary>

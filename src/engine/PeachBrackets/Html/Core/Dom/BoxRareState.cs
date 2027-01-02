@@ -154,6 +154,8 @@ namespace PeachBrackets.Html.Dom
         internal bool _pendingVerticalInlineFinalize;
         internal bool _earlyBreakTaken;
         internal bool _avoidRelaxed;
+        internal bool StaysWhereItBegins;
+        internal double? TopOnThePageItLeft;
         internal double? _placeInThePassRunAgain;
         internal bool _orphansBreakTaken;
         internal EarlyBreak? _requestedChildRestart;

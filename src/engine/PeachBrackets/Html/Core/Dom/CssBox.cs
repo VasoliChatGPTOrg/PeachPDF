@@ -4395,6 +4395,8 @@ namespace PeachBrackets.Html.Dom
                     BreakToken? lastToken = null;
                     BreakToken? entry = null;
                     var stalledPasses = 0;
+                    var beginsOnTheNextPage = false;
+                    if (framePlacesChild) child.TopOnThePageItLeft = null;
                     child.FragmentedAcrossFloatPasses = false;
                     try
                     {
@@ -4413,7 +4415,20 @@ namespace PeachBrackets.Html.Dom
                                 continue;
                             }
 
-                            if (child.PendingBreakToken is not { } next) break;
+                            if (child.PendingBreakToken is not { } next)
+                            {
+                                if (!child.IsFloated) break;
+
+                                child.EndFloatAtThePageFootWhereOnlyMarginsGoOver();
+                                if (lastToken is not null || !framePlacesChild || beginsOnTheNextPage || !child.HasNoRoomForTheMarginBelowIt(slot)) break;
+
+                                beginsOnTheNextPage = true;
+                                child.TopOnThePageItLeft = child.StaticTop - child.ActualMarginTop;
+                                slot++;
+                                PassRewind.RollBackTo(null, child.Boxes);
+                                child.ResumeAt(null, floatContainer.PageTopOf(slot) + (previous.HeaderRoomOnTheNextPage ?? 0));
+                                continue;
+                            }
 
                             if (child.IsPlacedOnALine && lastToken is null && !child.BelongsOnTheNextPage
                                 && (BreaksBeforeAnyContent(next) || KeepsFewerLinesThanOrphans(next, child)))
@@ -4607,6 +4622,7 @@ namespace PeachBrackets.Html.Dom
             var resume = await child.BeginBlockPass(g);
             if (resume is null) child.HeightBesideFloats = 0;
             var placements = 0;
+            var starts = 0;
 
             // Bounded by _earlyBreakTaken: the epilogue may conclude, once, that this box has to start
             // somewhere else, and the only honest way to act on that is to lay it out again there.
@@ -4653,6 +4669,9 @@ namespace PeachBrackets.Html.Dom
                 // The same one-shot channel a break-before uses, for the same reason: the target has
                 // already been worked out and must not be re-derived here.
                 child._resumeTopOverride = retryTop;
+
+                if (++starts >= MaximumStarts) child.StaysWhereItBegins = true;
+
                 if (resume is not null) child.HtmlContainer?.BeginsAgainInThisPass(child, retryTop);
 
                 // What the child held may have taken the pass further than the page it begins on now.
@@ -5039,6 +5058,7 @@ namespace PeachBrackets.Html.Dom
                 _escapedForcedBreakBlankSlot = null;
                 _orphansBreakTaken = false;
                 _avoidRelaxed = false;
+                StaysWhereItBegins = false;
                 _placeInThePassRunAgain = null;
                 _linesLeftForWidows = null;
 
@@ -6709,7 +6729,9 @@ namespace PeachBrackets.Html.Dom
                                 childToken.ResumeSlotIndex)
                             // Columns are filled more than once, and the break comes before something that does not begin the column each time.
                             && (!childBox._orphansBreakTaken || HtmlContainer.CurrentFragmentainer is { HasOwnBand: true })
-                            && HasRoomAboveInThisFragmentainer(childBox))
+                            && HasRoomAboveInThisFragmentainer(childBox)
+                            // Below nothing but its headings, they would be left alone: the line stays with them.
+                            && (HtmlContainer.CurrentFragmentainer is { HasOwnBand: true } || !childBox.LeavesNothingOnItsPage(canBeBroken: true)))
                         {
                             childBox._orphansBreakTaken = true;
                             HtmlContainer.NoteThatItAskedForTheNextPage(childBox);
@@ -8673,12 +8695,7 @@ namespace PeachBrackets.Html.Dom
                     // getter/ApplyHeight/MarginBottomCollapse - all three fold border-bottom in
                     // exactly once) - adding prevSibling.ActualBorderBottomWidth again here double-
                     // counted it, pushing every box that follows a bordered sibling an extra
-                    // border-bottom-width too far down. CollapsedMarginBefore's own internal bookkeeping
-                    // (anchor.ActualBottom + anchor.ActualBorderBottomWidth, then subtracting
-                    // prevSibling's own equivalent) is unaffected by this fix: those two terms already
-                    // cancel out exactly when anchor == prevSibling (the common case), and a
-                    // self-collapsing prevSibling always has zero border by definition
-                    // (IsMarginCollapseThrough requires it), so the residual term vanishes there too.
+                    // border-bottom-width too far down. CollapsedMarginBefore measures the same way.
                     // StaticBottom (not ActualBottom) so a relatively-positioned previous sibling's
                     // visual offset doesn't shift the child - CSS 2.1 §9.4.3, relative offsets never
                     // affect the layout of following content.
@@ -12878,16 +12895,16 @@ namespace PeachBrackets.Html.Dom
             // (no real anchor found) - approximate the anchor as this frame's own content-top, same
             // as if the child were the frame's first child (a rare compound edge case).
             var anchorY = anchor != null
-                ? anchor.StaticBottom + anchor.ActualBorderBottomWidth
+                ? anchor.StaticBottom
                 : child.ContainingBlock.ClientTop;
 
-            // The call site unconditionally adds prevSibling.StaticBottom + its bottom border on top
+            // The call site unconditionally adds prevSibling.StaticBottom, which its bottom border is part of, on top
             // of whatever this method returns - back that out so the final sum lands at the true,
             // fully-resolved anchorY + groupValue regardless of how partial prevSibling's own
             // (already-finalized, possibly stale) position turned out to be. StaticBottom on both
             // sides (anchor and back-out) so a relatively-positioned sibling's visual offset never
             // leaks into following flow (CSS 2.1 §9.4.3).
-            return anchorY + groupValue - prevSibling.StaticBottom - prevSibling.ActualBorderBottomWidth;
+            return anchorY + groupValue - prevSibling.StaticBottom;
         }
 
         /// <summary>How far below <paramref name="previous"/>, as it was placed, what does not adjoin its margins begins: a float, or the edge of this box.</summary>
@@ -12901,7 +12918,7 @@ namespace PeachBrackets.Html.Dom
             var anchor = FoldMarginsPrecedingChild(previous, previous, ref margins);
             if (anchor is null && previous.IsInTheMarginAboveItsParent) return 0;
 
-            return (anchor is null ? ClientTop : anchor.StaticBottom + anchor.ActualBorderBottomWidth) + margins.CollapsedValue - previous.StaticBottom;
+            return (anchor?.StaticBottom ?? ClientTop) + margins.CollapsedValue - previous.StaticBottom;
         }
 
         /// <summary>

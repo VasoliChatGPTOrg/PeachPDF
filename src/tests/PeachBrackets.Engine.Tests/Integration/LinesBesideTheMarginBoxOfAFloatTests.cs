@@ -65,7 +65,8 @@ namespace PeachBrackets.Engine.Tests.Integration
             Assert.False(beside[expected]);
         }
 
-        // css-break-3 section 5.2: what is left of a margin at a page boundary is cut off, so the first line of the next page is not beside the float.
+        // css-break-3 section 5.2: what is left of a margin at a page boundary is cut off, so the first line of the next page is not beside the float. The float begins
+        // the page: with text above it, one whose margin has no room is taken to the next page (ThatHasNoRoomForItsMargin_BeginsTheNextPage), as Chromium does.
         [Theory]
         [InlineData("left", true)]
         [InlineData("left", false)]
@@ -73,18 +74,39 @@ namespace PeachBrackets.Engine.Tests.Integration
         [InlineData("right", false)]
         public async Task TheMarginBelowAFloatDoesNotShortenTheLinesOfTheNextPage(string side, bool inside)
         {
-            var floated = $"<i style='float:{side};margin:0 8pt 30pt'></i>";
-            var (root, container) = await LayoutAsync(Wrap($"{Style}<div style='height:100pt'></div><div style='width:240pt'>"
-                + (inside ? $"<p id='p'>{floated}{Text}</p>" : $"{floated}<p id='p'>{Text}</p>") + "</div>"), pageHeight: 184);
+            var (beside, onFirstPage) = await LinesOverThePageFoot(0, $"<i style='float:{side};height:130pt;margin:0 8pt 30pt'></i>", side, inside);
+
+            Assert.Equal(10, onFirstPage);
+            Assert.All(beside.Take(10), Assert.True);
+            Assert.False(beside[10]);
+        }
+
+        // The places Chromium prints the same documents with: the float goes to the next page with its margin, and the three lines of this page have their whole length.
+        [Theory]
+        [InlineData("left", true)]
+        [InlineData("left", false)]
+        [InlineData("right", true)]
+        [InlineData("right", false)]
+        public async Task AFloatBelowText_ThatHasNoRoomForItsMargin_BeginsTheNextPage(string side, bool inside)
+        {
+            var (beside, onFirstPage) = await LinesOverThePageFoot(100, $"<i style='float:{side};margin:0 8pt 30pt'></i>", side, inside);
+
+            Assert.Equal(3, onFirstPage);
+            Assert.All(beside.Take(3), Assert.False);
+            Assert.All(beside.Skip(3).Take(4), Assert.True);
+        }
+
+        private static async Task<(List<bool> Beside, int OnFirstPage)> LinesOverThePageFoot(int above, string floated, string side, bool inside)
+        {
+            const string text = $"{Text} {Text}";
+            var (root, container) = await LayoutAsync(Wrap($"{Style}<div style='height:{above}pt'></div><div style='width:240pt'>"
+                + (inside ? $"<p id='p'>{floated}{text}</p>" : $"{floated}<p id='p'>{text}</p>") + "</div>"), pageHeight: 184);
 
             var p = FindById(root, "p")!;
-            var beside = LinesBesideTheFloat(p, side == "right");
             var onFirstPage = Descendants(p).SelectMany(b => b.Words).Where(w => w.Width > 0 && container.SlotStartingAt(w.Top) == 0)
                 .Select(w => System.Math.Round(w.Top)).Distinct().Count();
 
-            Assert.Equal(3, onFirstPage);
-            Assert.All(beside.Take(3), Assert.True);
-            Assert.False(beside[3]);
+            return (LinesBesideTheFloat(p, side == "right"), onFirstPage);
         }
 
         // CSS 2.1 Appendix E steps 5 and 7: text goes over a float. A line that a negative margin lets run over the float used to disappear under it.

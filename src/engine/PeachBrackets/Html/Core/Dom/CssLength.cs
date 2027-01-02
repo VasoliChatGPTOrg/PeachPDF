@@ -157,8 +157,7 @@ namespace PeachBrackets.Html.Dom
             if (Unit != CssUnit.Ems)
                 throw new InvalidOperationException("Length is not in ems");
 
-            return new CssLength(
-                $"{Convert.ToSingle(Number * emSize).ToString("0.0", NumberFormatInfo.InvariantInfo)}pt");
+            return new CssLength($"{(Number * emSize).ToString("0.######", NumberFormatInfo.InvariantInfo)}pt");
         }
 
 

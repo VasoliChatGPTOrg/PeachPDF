@@ -101,17 +101,37 @@ namespace PeachBrackets.Html.Dom
         /// Asks for this box to be laid out again from <paramref name="top"/>, from inside its own layout: a table that goes to the next page finds other floats
         /// beside it there. What asks for it moves the box further down every time.
         /// </summary>
-        internal void StartAgainAt(double top) => _earlyBreakRetryTop = top;
+        internal void StartAgainAt(double top)
+        {
+            if (!StaysWhereItBegins) _earlyBreakRetryTop = top;
+        }
+
+        /// <summary>
+        /// Set where a box was laid out from the start <see cref="MaximumStarts"/> times in one pass and would go elsewhere still: nothing moves it any more, so that the layout
+        /// ends. What does not fit there is divided, or runs over the foot of the page.
+        /// </summary>
+        internal bool StaysWhereItBegins
+        {
+            get => _rare is { StaysWhereItBegins: true };
+            set
+            {
+                if (_rare is not null || value) (_rare ??= new BoxRareState()).StaysWhereItBegins = value;
+            }
+        }
+
+        /// <summary>How many times a box may begin again in one pass. Each start is to be further down than the one before, past a float or on the next page, which a few of them settle.</summary>
+        private const int MaximumStarts = 32;
 
         /// <summary>
         /// Asks for a break before this box where a float that goes on over the foot of the page, or clearance past one, has taken it to a later page than the
-        /// one being filled: the box is laid out by the pass of that page, in its place there.
+        /// one being filled: the box is laid out by the pass of that page, in its place there. A float that begins on the next page may leave no room there either.
         /// </summary>
-        internal bool RequestBreakBelowFloats()
+        /// <param name="isTheNextPageLeftToIt">whether a box that is not below a divided float and begins on the next page is laid out here: a table there would put its headings on it and its rows off it</param>
+        internal bool RequestBreakBelowFloats(bool isTheNextPageLeftToIt = true)
         {
             if (HtmlContainer is not { IsFragmenting: true, CurrentFragmentainer: { HasOwnBand: false } context } container
-                || container.SlotStartingAt(Location.Y) <= context.SlotIndex
-                || !IsBelowAFragmentedFloat)
+                || container.SlotStartingAt(StaticTop) is var slot && slot <= context.SlotIndex
+                || !IsBelowAFragmentedFloat && (isTheNextPageLeftToIt && slot <= context.SlotIndex + 1 || !container.HasFloatedBoxes))
                 return false;
 
             RequestBreakBefore(Location.Y);
@@ -151,20 +171,27 @@ namespace PeachBrackets.Html.Dom
         {
             if (FloatFree || HtmlContainer is not { HasRealPageGrid: true } || constraint.Fragmentainer is not { HasOwnBand: false } || Location.Y >= constraint.AbsoluteBandBottom) return false;
 
-            var deepest = DeepestFloatFrom(constraint.AbsoluteBandBottom - HtmlContainerInt.PageBoundaryEpsilon);
-            return deepest > 0 && ActualBottom - Location.Y + deepest <= constraint.AtNextSlot().RemainingBlockSize;
+            var height = HeightWithTheFloatsFrom(constraint.AbsoluteBandBottom - HtmlContainerInt.PageBoundaryEpsilon, this);
+            return height > 0 && Math.Max(height, ActualBottom - Location.Y) <= constraint.AtNextSlot().RemainingBlockSize;
         }
 
-        /// <summary>The height, with its margins, of the highest float in this box that reaches below <paramref name="foot"/>, or 0 with none there.</summary>
-        private double DeepestFloatFrom(double foot)
+        /// <summary>
+        /// How high <paramref name="whole"/> is with the floats in this box that reach below <paramref name="foot"/>, each with its margins where it was placed first, or 0 with none
+        /// there. One whose place is not known is taken to begin at the end of the box.
+        /// </summary>
+        private double HeightWithTheFloatsFrom(double foot, CssBox whole)
         {
             var deepest = 0d;
             foreach (var child in Boxes)
             {
                 if (child.FloatFree || child.DerivedStyle.ActualDisplay is Keywords.None) continue;
 
-                if (!child.IsFloated) deepest = Math.Max(deepest, child.DeepestFloatFrom(foot));
-                else if (Math.Max(child.Location.Y, child.ActualBottom - 2 * HtmlContainerInt.PageBoundaryEpsilon) >= foot) deepest = Math.Max(deepest, child.ActualBottom - child.Location.Y + child.ActualMarginTop + child.ActualMarginBottom);
+                if (!child.IsFloated) deepest = Math.Max(deepest, child.HeightWithTheFloatsFrom(foot, whole));
+                else if (Math.Max(child.Location.Y, child.ActualBottom - 2 * HtmlContainerInt.PageBoundaryEpsilon) >= foot)
+                {
+                    var top = child.TopOnThePageItLeft ?? (child.Location.Y < foot ? child.StaticTop - child.ActualMarginTop : whole.ActualBottom);
+                    deepest = Math.Max(deepest, top - whole.Location.Y + child.ActualBottom - child.Location.Y + child.ActualMarginTop + child.ActualMarginBottom);
+                }
             }
 
             return deepest;
