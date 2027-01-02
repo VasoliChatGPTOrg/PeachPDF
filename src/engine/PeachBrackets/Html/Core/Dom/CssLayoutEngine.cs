@@ -6451,7 +6451,7 @@ namespace PeachBrackets.Html.Dom
 
             var borderLeft = coordinates.CurrentX - b.ActualPaddingLeft - b.ActualBorderLeftWidth;
             // An annotation hangs over text of its line, never out of the line.
-            var outerRight = borderLeft + outerContentWidth + (b.IsRubyColumn ? 0 : b.ActualMarginRight) + clonedTrailing;
+            var outerRight = borderLeft + outerContentWidth + (b.IsRubyColumn ? 0 : b.ActualMarginRight) + clonedTrailing + InlineEndsAfter(b, blockBox);
             var blockPermitsWrap = blockBox.WhiteSpacePermitsWrapping;
 
             if (blockPermitsWrap && IsAtLineStart(coordinates) && outerRight > actualLimitRight + 0.01
@@ -6487,8 +6487,35 @@ namespace PeachBrackets.Html.Dom
             coordinates.CurrentX += leftSpacing + (clonesDecorations
                 ? DomUtils.ClonedInlineStart(b.ParentBox, blockBox)
                 : 0);
+            if (!ReferenceEquals(b, box) && IsFirstChildOfItsParent(b)) BeginTheBoxesAroundOnTheLine(b, box, coordinates);
 
             return AtomicInlineLineFit.Wrapped;
+        }
+
+        /// <summary>
+        /// What begins with <paramref name="b"/> begins on the line that <paramref name="b"/>, or its first word, was just moved to: the inline boxes around it get their margin,
+        /// border and padding there and name that line as their first (<see cref="CssBox.FirstHostingLineBox"/>, by which <see cref="CssLineBox.UpdateRectangle"/> finds
+        /// the edge of their rectangle). FlowBox stamped and advanced past each of them when it entered them, on the line that was then closed. A box with
+        /// <c>box-decoration-break: clone</c> is opened on every line by the caller (<see cref="DomUtils.ClonedInlineStart"/>).
+        /// </summary>
+        private static void BeginTheBoxesAroundOnTheLine(CssBox b, CssBox box, CssLineBoxCoordinates coordinates)
+        {
+            for (var ancestor = box; ancestor is { IsInline: true }; ancestor = ancestor.ParentBox)
+            {
+                if (!ReferenceEquals(ancestor, b) && ancestor.BoxDecorationBreak.Value != BoxDecorationBreakMode.Clone
+                    && ancestor.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed))
+                {
+                    coordinates.CurrentX += ancestor.ActualMarginLeft + ancestor.ActualBorderLeftWidth + ancestor.ActualPaddingLeft;
+                }
+
+                ancestor.FirstHostingLineBox = coordinates.Line;
+
+                // A string-set of the box is attributed to the page of its opening line, not of the one PrepareFlowBoxEntry stamped it with (#341).
+                foreach (var namedString in ancestor.NamedStringValues)
+                    namedString.Y = coordinates.CurrentY;
+
+                if (!IsFirstChildOfItsParent(ancestor)) break;
+            }
         }
 
         /// <summary>
@@ -6694,7 +6721,8 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// The width of the words of <paramref name="box"/> after the one at <paramref name="wordIndex"/> that a line may not end before,
         /// so they stay on the line the word does (the fragments one word is cut into when its characters come from different fonts, the
-        /// words the Unicode line breaking algorithm glues together), on into the boxes after it when they go on to its end.
+        /// words the Unicode line breaking algorithm glues together), on into the boxes after it when they go on to its end. The margins, borders and
+        /// padding of the inline boxes that end with them, or with the word, stand on the line too.
         /// <paramref name="room"/> is what is left of the line after the word.
         /// </summary>
         private static async ValueTask<double> GluedRunWidthAfter(Canvas g, CssBox blockBox, CssBox box, int wordIndex, CssLineBoxCoordinates coordinates, double room)
@@ -6729,7 +6757,7 @@ namespace PeachBrackets.Html.Dom
         /// <summary>
         /// The width of what stands after <paramref name="box"/>, whose last word is <paramref name="last"/>, up to the first place a line may end: the comma of
         /// `<i>word</i>,`, the word after a generated quotation mark, the rest of a word that is only partly emphasized. An element boundary is no place a line
-        /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between are part of it, and so is a
+        /// may end (css-text-3 section 5.1), so all of it stays on the line of the word. The margins, borders and padding between and at the end are part of it, and so is a
         /// float between that the line has room for: it is placed beside the line and leaves the rest that much less.
         /// <paramref name="room"/> is what is left of the line after the box.
         /// </summary>
@@ -6748,7 +6776,7 @@ namespace PeachBrackets.Html.Dom
                 if (next.IsRubyColumn)
                 {
                     var column = await GetMaxContentWidth(g, next);
-                    if (FirstWordOf(next.Boxes[0]) is { } first && !HasOrdinaryWrapOpportunityBefore(last, first)) width += spacing + column;
+                    if (FirstWordOf(next.Boxes[0]) is { } first && !HasOrdinaryWrapOpportunityBefore(last, first)) return width + spacing + column;
                     break;
                 }
 
@@ -6778,7 +6806,7 @@ namespace PeachBrackets.Html.Dom
                     // The line may end inside it.
                     var first = MeasureHyphenatedParts(g, hyphenated).First;
                     width += first;
-                    if (first != word.Width) break;
+                    if (first != word.Width) return width;
                 }
                 else
                 {
@@ -6790,11 +6818,38 @@ namespace PeachBrackets.Html.Dom
                     ? GluedWordsWidthAfter(g, next, 0, out reachesEnd)
                     : next.Words.Skip(1).Sum(rest => rest.FullWidth);
 
-                if (!reachesEnd) break;
+                if (!reachesEnd) return width;
 
                 box = next;
                 last = next.Words[^1];
                 width -= Math.Min(width, MeasureEndHang(g, blockBox, last, HangingPunctuationFlags.AllowEnd | HangingPunctuationFlags.ForceEnd));
+            }
+
+            return width + InlineEndsAfter(box, blockBox);
+        }
+
+        /// <summary>
+        /// The margins, borders and padding at the ends of the inline boxes around <paramref name="box"/> that end with it, which have to fit on the line its last
+        /// word is on. Those a <c>box-decoration-break: clone</c> box has on every line are counted there (<see cref="DomUtils.ClonedInlineEnd"/>).
+        /// </summary>
+        private static double InlineEndsAfter(CssBox box, CssBox blockBox)
+        {
+            var width = 0d;
+
+            while (box.ParentBox is { IsInline: true } parent && !ReferenceEquals(parent, blockBox) && !DomUtils.IsAtomicInline(parent))
+            {
+                for (var index = parent.Boxes.IndexOf(box) + 1; index < parent.Boxes.Count; index++)
+                {
+                    var next = parent.Boxes[index];
+                    if (next.DerivedStyle.ActualDisplay == Keywords.None || next.IsOutOfFlow) continue;
+                    // The target of a link (`<a id="p12"></a>`) takes no room.
+                    if (next.Boxes.Count > 0 || next.Text is { Length: > 0 } || next.Words.Exists(word => !IsEmptyInline(word)) || DomUtils.IsAtomicInline(next)) return width;
+                }
+
+                if (parent.BoxDecorationBreak.Value != BoxDecorationBreakMode.Clone)
+                    width += parent.ActualMarginRight + parent.ActualBorderRightWidth + parent.ActualPaddingRight;
+
+                box = parent;
             }
 
             return width;
@@ -9469,7 +9524,7 @@ namespace PeachBrackets.Html.Dom
                             ? coordinates.Line.ContentRight - GetLineTextIndent(blockBox, coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak)
                             : coordinates.Line.ContentRight;
 
-                        var boxRight = coordinates.CurrentX + WidthOfWordsWithin(noWrapRunRoot);
+                        var boxRight = coordinates.CurrentX + WidthOfWordsWithin(noWrapRunRoot, b);
                         if (LastWordOf(noWrapRunRoot) is { } lastOfRun)
                             boxRight += await WidthGluedAfterBox(g, blockBox, noWrapRunRoot, lastOfRun, coordinates, noWrapLimitRight - boxRight);
 
@@ -9547,8 +9602,10 @@ namespace PeachBrackets.Html.Dom
                                 coordinates.Line.Equals(blockBox.LineBoxes[0]), coordinates.Line.FollowsForcedBreak);
                         }
 
+                        // The inline boxes that end with this word end on its line, so their edges have to fit there too.
+                        var closingEdges = wordIndex == b.Words.Count - 1 && !word.IsLineBreak ? InlineEndsAfter(b, blockBox) : 0d;
                         var overflows = (b.WhiteSpacePermitsWrapping || LastContentWordOf(coordinates.Line, out _) is { OwnerBox.IsTheTextOfAWordBreak: true })
-                                         && coordinates.CurrentX + word.Width - TrailingLetterSpacing(word) + rightSpacing + clonedTrailing > actualLimitRight + LineFitTolerance
+                                         && coordinates.CurrentX + word.Width - TrailingLetterSpacing(word) + rightSpacing + clonedTrailing + closingEdges > actualLimitRight + LineFitTolerance
                                          && (!b.PreservedSpacesHang || !word.IsSpaces);
 
                         // hanging-punctuation: allow-end / force-end (CSS Text 3 §8.1): a stop or comma that
@@ -9559,7 +9616,7 @@ namespace PeachBrackets.Html.Dom
                         word.HungEndWidth = 0d;
                         if (overflows && !isRtl && !word.IsSpaces && !word.IsLineBreak
                             && MeasureEndHang(g, blockBox, word, HangingPunctuationFlags.AllowEnd | HangingPunctuationFlags.ForceEnd) is > 0d and var endHang
-                            && coordinates.CurrentX + word.Width - endHang + rightSpacing + clonedTrailing <= actualLimitRight + LineFitTolerance)
+                            && coordinates.CurrentX + word.Width - endHang + rightSpacing + clonedTrailing + closingEdges <= actualLimitRight + LineFitTolerance)
                         {
                             overflows = false;
                             word.HungEndWidth = endHang;
@@ -9568,7 +9625,7 @@ namespace PeachBrackets.Html.Dom
                         // An ideographic space that ends the word hangs instead of overflowing the line (css-text-3 section 4.1.3).
                         // So does a word of nothing else that follows one that hung: the run hangs as a whole.
                         if (overflows && !isRtl && !word.IsLineBreak && MeasureTrailingHangingSpace(g, word) is > 0d and var spaceHang
-                            && (coordinates.CurrentX + word.Width - spaceHang + rightSpacing + clonedTrailing <= actualLimitRight + LineFitTolerance
+                            && (coordinates.CurrentX + word.Width - spaceHang + rightSpacing + clonedTrailing + closingEdges <= actualLimitRight + LineFitTolerance
                                 || (spaceHang >= word.Width - 0.01d && coordinates.Line.Words.Count > 0 && coordinates.Line.Words[^1].HungEndWidth > 0d)))
                         {
                             overflows = false;
@@ -9601,8 +9658,10 @@ namespace PeachBrackets.Html.Dom
                         // A word the line may end before takes with it the words after it that the line may not end before (css-text-3 section 5: a
                         // line breaks only at a soft wrap opportunity), so `中⦘`, where the ⦘ cannot start a line, wraps as a pair when the pair does
                         // not fit, rather than the ⦘ overflowing the line it was glued to. They may be in the boxes after it: the comma of `<i>word</i>,`.
-                        var gluedRunOverflows = !overflows && hasOrdinaryWrapBefore && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
-                            && !word.IsSpaces && word.HungEndWidth == 0d && !IsAtLineStart(coordinates) && !word.SuppressWrapBefore
+                        // At the start of a line there is no other line to take it to, but the word may be hyphenated.
+                        var gluedRunOverflows = !overflows && b.WhiteSpacePermitsWrapping && !word.IsLineBreak
+                            && !word.IsSpaces && word.HungEndWidth == 0d && !word.SuppressWrapBefore
+                            && (IsAtLineStart(coordinates) ? word.HyphenationCandidates is { Count: > 0 } : hasOrdinaryWrapBefore)
                             && await GluedRunWidthAfter(g, blockBox, b, wordIndex, coordinates, availableWidth - word.Width) is > 0d and var gluedRunWidth
                             && coordinates.CurrentX + word.Width + gluedRunWidth + rightSpacing + clonedTrailing
                                 > actualLimitRight + LineFitTolerance;
@@ -9619,6 +9678,8 @@ namespace PeachBrackets.Html.Dom
                             overflows = gluedRunOverflows = false;
                             coordinates.CurrentLineHyphenated = true;
                         }
+
+                        if (IsAtLineStart(coordinates)) gluedRunOverflows = false;
 
                         if (overflows && !wrapNoWrapBox &&
                             (coordinates.Line.Words.Count == 0 || !hasOrdinaryWrapBefore) &&
@@ -9739,52 +9800,9 @@ namespace PeachBrackets.Html.Dom
                                     coordinates.CurrentX += DomUtils.ClonedInlineStart(b.ParentBox, blockBox);
                             }
 
-                            // b's own first word wrapped onto this new line, so box - the box whose own
-                            // recursive FlowBox call this is, which stamped its FirstHostingLineBox at
-                            // entry, before any of this was known - does not really start on the line it
-                            // was entered on when b is what its content genuinely begins with: either b
-                            // IS box (self-iteration - a leaf holding its own words directly), or b is
-                            // box's own first child (its words are read here without a nested FlowBox
-                            // call, see the self-iteration remark above). The same then cascades up
-                            // through every further inline ancestor that is, in turn, its own parent's
-                            // first child. CssLineBox.UpdateRectangle's own leading-spacing subtraction
-                            // walks this same inline-ancestor chain checking this field, so correcting it
-                            // at the source is what lets that subtraction fire correctly on its own,
-                            // without BubbleRectangles compensating for its absence afterward (#342).
-                            //
-                            // b == box (self-iteration) already got its own leading spacing added above,
-                            // via `leftSpacing`, computed for b. When b != box, b's own leading spacing
-                            // is real and already reserved the same way - but box's own (and every
-                            // cascaded ancestor's) is not: FlowBox's normal "childOpensHere" path adds an
-                            // ancestor's leading spacing only when that ancestor's own per-child dispatch
-                            // runs, which this wrap pre-empted by placing b's word without ever reaching
-                            // it. Adding it here, for exactly the ancestors this cascade corrects, is what
-                            // keeps the word position itself (not just the rectangle) agreeing with the
-                            // corrected FirstHostingLineBox.
                             if (word.Equals(b.FirstWord) && (ReferenceEquals(b, box) || IsFirstChildOfItsParent(b)))
                             {
-                                for (var ancestor = box; ancestor is { IsInline: true }; ancestor = ancestor.ParentBox)
-                                {
-                                    if (!ReferenceEquals(ancestor, b))
-                                    {
-                                        coordinates.CurrentX += ancestor.Position.Value is not (PositionMode.Absolute or PositionMode.Fixed)
-                                            ? ancestor.ActualMarginLeft + ancestor.ActualBorderLeftWidth + ancestor.ActualPaddingLeft
-                                            : 0;
-                                    }
-
-                                    ancestor.FirstHostingLineBox = coordinates.Line;
-
-                                    // Same correction as PrepareFlowBoxEntry's own entry-side stamp
-                                    // (#341) for a string-set ancestor whose recorded Y was seeded before
-                                    // this wrap was known about - a page attribution this ancestor's
-                                    // opening line, not the seed line PrepareFlowBoxEntry stamped it with.
-                                    foreach (var namedString in ancestor.NamedStringValues)
-                                    {
-                                        namedString.Y = coordinates.CurrentY;
-                                    }
-
-                                    if (!IsFirstChildOfItsParent(ancestor)) break;
-                                }
+                                BeginTheBoxesAroundOnTheLine(b, box, coordinates);
                             }
                             else if (clonesDecorations)
                             {
@@ -9814,7 +9832,7 @@ namespace PeachBrackets.Html.Dom
                         // content. Now that the word has moved whole to a fresh line, an overlong token may
                         // use overflow-wrap inside itself. Recompute both float edges at the new Y; the
                         // boundary calculated before the wrap belongs to the line we just closed.
-                        if (wrapping && overflows && !word.IsLineBreak)
+                        if (wrapping && (overflows || gluedRunOverflows) && !word.IsLineBreak)
                         {
                             var emergencyLimitRight = coordinates.Line.ContentRight;
                             var emergencyRightFloat = RightFloatAt(coordinates, box);
@@ -9833,9 +9851,11 @@ namespace PeachBrackets.Html.Dom
 
                             var emergencyAvailable = emergencyLimitRight - coordinates.CurrentX
                                                      - rightSpacing - clonedTrailing;
-                            // The rest of a hyphenated word, or a word none of whose parts had room on the line before, may be longer than this whole line.
-                            if (!word.SuppressWrapBefore && word.Width > emergencyAvailable + LineFitTolerance &&
-                                word.HyphenationCandidates is { Count: > 0 } &&
+                            // The rest of a hyphenated word, or a word none of whose parts had room on the line before, may be longer than this whole line, by
+                            // itself or with what may not be separated from it.
+                            if (!word.SuppressWrapBefore && word.HyphenationCandidates is { Count: > 0 } &&
+                                (word.Width > emergencyAvailable + LineFitTolerance ||
+                                 word.Width + await GluedRunWidthAfter(g, blockBox, b, wordIndex, coordinates, emergencyAvailable - word.Width) > emergencyAvailable + LineFitTolerance) &&
                                 IsWithinHyphenateLimitLines(blockBox, coordinates.ConsecutiveHyphenatedLines) &&
                                 IsWithinHyphenateLimitZone(blockBox, emergencyAvailable, emergencyLimitRight - coordinates.Line.ContentLeft) &&
                                 TryHyphenateWord(g, b, word, emergencyAvailable, true, out var linePrefix, out var lineSuffix))
@@ -9846,7 +9866,7 @@ namespace PeachBrackets.Html.Dom
                                 coordinates.CurrentLineHyphenated = true;
                             }
 
-                            if (word.Width > emergencyAvailable &&
+                            if (word.Width + (wordIndex == b.Words.Count - 1 ? closingEdges : 0) > emergencyAvailable &&
                                 TryOverflowWrapWord(g, word, emergencyAvailable, out overflowPrefix,
                                     out overflowSuffix))
                             {
@@ -13326,7 +13346,7 @@ namespace PeachBrackets.Html.Dom
         /// The baseline of the first row of <paramref name="table"/>: that of its cells aligned to the baseline, or, with none, the bottom content edge of its lowest cell
         /// (CSS 2.1 section 17.5.3). Null when the table has no row.
         /// </summary>
-        private static double? FirstRowBaselineOf(CssBox table)
+        internal static double? FirstRowBaselineOf(CssBox table)
         {
             foreach (var child in table.Boxes)
             {
@@ -13426,6 +13446,12 @@ namespace PeachBrackets.Html.Dom
                 if (child.Float.Value is not Floating.None) continue;
                 // A ruby column is on the line by its base, not by the annotation after it.
                 if (box.IsRubyColumn && i > 0) continue;
+                // The lines in a table are in the flows of its cells. Browsers let an inline-block rest on its bottom margin edge rather than on a row.
+                if (child.DerivedStyle.ActualDisplay is Keywords.Table) continue;
+                // A scrolling block shows an unknown part of its lines, and its bottom margin edge stands for them as an inline-block's own does.
+                if (child.Overflow.Value is Overflow.Hidden or Overflow.Scroll or Overflow.Auto) return child.ActualBottom + child.ActualMarginBottom;
+                // The lines of a flex or grid container are in its items, and the container has the baseline of its first one.
+                if (child.BaselineItem is not null) return FirstOwnLineBaselineOf(child);
 
                 if (LastOwnLineBaselineOf(child) is { } nested) return nested;
             }
@@ -13652,17 +13678,22 @@ namespace PeachBrackets.Html.Dom
             return root;
         }
 
-        /// <summary>The full width of every word of <paramref name="root"/> and of the in-flow boxes inside it.</summary>
-        private static double WidthOfWordsWithin(CssBox root)
+        /// <summary>
+        /// The full width of every word of <paramref name="root"/> and of the in-flow boxes inside it, with the edges of these boxes, except those at which the boxes around
+        /// <paramref name="first"/> begin: the line has them already.
+        /// </summary>
+        private static double WidthOfWordsWithin(CssBox root, CssBox first)
         {
-            var width = 0d;
+            var width = root.ActualMarginRight + root.ActualBorderRightWidth + root.ActualPaddingRight;
+            if (!IsWithin(first, root)) width += root.ActualMarginLeft + root.ActualBorderLeftWidth + root.ActualPaddingLeft;
+
             foreach (var word in root.Words)
                 width += word.FullWidth;
 
             foreach (var child in root.Boxes)
             {
                 if (!child.IsOutOfFlow && child.DerivedStyle.ActualDisplay != Keywords.None)
-                    width += WidthOfWordsWithin(child);
+                    width += WidthOfWordsWithin(child, first);
             }
 
             return width;

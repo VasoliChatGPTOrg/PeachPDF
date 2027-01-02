@@ -12,20 +12,25 @@ namespace PeachBrackets.Html.Dom
     internal static class BaselineAlignment
     {
         /// <summary>
-        /// Finds the first line box within <paramref name="box"/>'s subtree, in document order (depth-first,
-        /// skipping out-of-flow and <c>display:none</c> descendants).
+        /// The first baseline within <paramref name="box"/>'s subtree, in document order (depth-first, skipping out-of-flow and <c>display:none</c> descendants): that of
+        /// a line, or of a table's first row. A picture on a block of its own has none, unless it is an item itself.
         /// </summary>
-        public static CssLineBox? FindFirstLineBox(CssBox box)
+        private static double? FindFirstBaseline(CssBox box)
         {
+            if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable && CssLayoutEngine.FirstRowBaselineOf(box) is { } ofItsRow) return ofItsRow;
+
             if (box.LineBoxes.Count > 0)
-                return box.LineBoxes[0];
+            {
+                var word = CssBox.FirstWordOccurence(box, box.LineBoxes[0]);
+                return word is null or { IsImage: true } ? box.LineBoxes[0].BaselineY : word.Top + word.OwnerBox.ActualFont.Ascent;
+            }
 
             foreach (var child in box.Boxes)
             {
                 if (child.DerivedStyle.ActualDisplay == Keywords.None || child.IsOutOfFlow) continue;
+                if (child.IsReplacedBlockWrapper && !CssBox.IsFlexOrGridItem(child)) continue;
 
-                var found = FindFirstLineBox(child);
-                if (found != null) return found;
+                if (FindFirstBaseline(child) is { } found) return found;
             }
 
             return null;
@@ -44,15 +49,6 @@ namespace PeachBrackets.Html.Dom
         /// would be missing (or, on a re-laid-out box tree, left over from an earlier pass). The word is
         /// positioned by the flow itself and is available either way. A line that begins with a box or a picture is asked for the baseline it was made around.
         /// </remarks>
-        public static double? GetItemBaselineOffset(CssBox box)
-        {
-            var lineBox = FindFirstLineBox(box);
-            if (lineBox == null) return null;
-
-            var word = CssBox.FirstWordOccurence(lineBox.OwnerBox, lineBox);
-            if (word is null or { IsImage: true }) return lineBox.BaselineY - box.Location.Y;
-
-            return (word.Top - box.Location.Y) + word.OwnerBox.ActualFont.Ascent;
-        }
+        public static double? GetItemBaselineOffset(CssBox box) => FindFirstBaseline(box) - box.Location.Y;
     }
 }

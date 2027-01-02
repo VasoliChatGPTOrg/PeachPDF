@@ -971,7 +971,16 @@ An `inline-block`, `inline-flex`, `inline-grid` or `inline-table` is laid out as
 ([§10.3.9](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width)) within its `min-width` and `max-width`; the width of a child that
 states a percentage counts in that as `auto`. Percentages resolve against the containing block, a percentage height only where that
 height is definite. The baseline of an `inline-block` is that of its last line, of an `inline-flex` or `inline-grid` that of its first item, and of an
-`inline-table` that of its first row; one without any stands on its bottom margin edge. An item without text has its baseline at its bottom edge.
+`inline-table` that of its first row; one without any stands on its bottom margin edge. An item without text has its baseline at its bottom edge. In an
+`inline-block` a flex or grid container counts as a line, a block that scrolls or hides its overflow has its baseline at its own bottom margin edge, and a table has
+none, all as in browsers.
+
+Where floats stand in a shrink-to-fit box beside block-level children, the width they need side by side with a formatting context after them (`flow-root`, a hidden
+overflow, a table, columns) or with inline content is the preferred one.
+
+In the width of any box that is as wide as its content (a float, a table cell, a flex or grid item, `min-content`, `max-content`) the margins, borders and padding of inline
+boxes count on the line where the box begins and where it ends. An `auto` or percentage margin of a child counts as nothing, and a picture with a percentage `max-width` may
+become as narrow as the rest allows. A line ends before a word whose closing edges (`<code>word</code>` with padding) do not fit with it.
 
 Such a box is not broken between pages. The exception is an `inline-block` of text alone whose forced line breaks (`<br>`, preserved newlines) make it longer
 than a page: its lines go on from page to page.

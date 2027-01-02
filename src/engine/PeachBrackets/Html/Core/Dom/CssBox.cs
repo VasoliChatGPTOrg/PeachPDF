@@ -1454,6 +1454,15 @@ namespace PeachBrackets.Html.Dom
         /// <summary>The used left margin for this box landing at document Y <paramref name="blockTop"/>.</summary>
         internal double ActualMarginLeftAt(double blockTop) => CssLayoutEngine.GetActualMarginLeft(this, null, blockTop);
 
+        /// <summary>
+        /// The left margin as part of what the box makes the box around it wide. That width is what an <c>auto</c> margin divides and a percentage is of, so neither
+        /// counts (css-sizing-3 section 5.2.1).
+        /// </summary>
+        private double LeftMarginOfContribution => MarginApplies && MarginLeft.Value.IsValue ? CssValueParser.ParseLength(MarginLeft.Value.Value!.Value, 0, this) : 0;
+
+        /// <summary>The right margin in the same way as <see cref="LeftMarginOfContribution"/>.</summary>
+        private double RightMarginOfContribution => MarginApplies && MarginRight.Value.IsValue ? CssValueParser.ParseLength(MarginRight.Value.Value!.Value, 0, this) : 0;
+
         /// <summary>The used right margin for this box landing at document Y <paramref name="blockTop"/>.</summary>
         internal double ActualMarginRightAt(double blockTop) => CssLayoutEngine.GetActualMarginRight(this, null, blockTop);
 
@@ -11297,7 +11306,6 @@ namespace PeachBrackets.Html.Dom
             double minDecoration = 0f;
             double maxSum = 0f;
             double paddingSum = 0f;
-            double marginSum = 0f;
 
             // Carries the complete outer width of the widest line closed by a <br> anywhere in the
             // subtree, which the still-open maxSum/paddingSum pair alone cannot represent.
@@ -11310,16 +11318,12 @@ namespace PeachBrackets.Html.Dom
             // Nothing precedes the first word measured, so its own leading space is at the
             // start of a line and is removed -- see the word loop in GetMinMaxSumWords.
             var atLineStart = true;
-            CssRect? previousWord = null;
-            double unbreakableRunWidth = 0;
-            var trailingRegionalIndicatorCount = 0;
-            var trailingGraphemeContext = string.Empty;
+            var run = new UnbreakableRun();
 
             GetMinMaxSumWords(g, this, ref min, ref minDecoration, ref maxSum, ref paddingSum,
-                ref marginSum, ref widestLine, ref trailingSpace, ref atLineStart, ref previousWord,
-                ref unbreakableRunWidth, ref trailingRegionalIndicatorCount, ref trailingGraphemeContext,
+                ref widestLine, ref trailingSpace, ref atLineStart, ref run,
                 inheritedDecoration: 0, includeExplicitWidth: false, columnContent: columnContent);
-            UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
+            UpdateMinWidth(ref min, ref minDecoration, run.EndOfTheLine(g), ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight);
 
             // The document runs out here, so the line in progress ends here too and its trailing
             // white space hangs (css-text-3 §4.1.2). A no-op whenever the walk already applied the
@@ -11458,29 +11462,64 @@ namespace PeachBrackets.Html.Dom
             box.IsInlineRunWrapper && box.ParentBox is { } parent && FloatsShareTheLine(parent);
 
         /// <summary>
-        /// Whether the float <paramref name="floated"/> is next to another float among the in-flow children of <paramref name="parent"/> (no child that is in flow between
-        /// them), so that the two sit side by side in one row. A float alone between block-level siblings is not in a row.
+        /// The floats that stand side by side where a box also has block-level children, and how wide the line is that they share with what comes next: an independent
+        /// formatting context and the first line of a run of inline content stand beside them (CSS 2.1 section 9.5), any other block lets them reach over it.
         /// </summary>
-        private static bool IsInRowOfFloats(CssBox parent, CssBox floated)
+        private struct RowOfFloats
         {
-            var index = parent.Boxes.IndexOf(floated);
+            private double _left;
+            private double _right;
+            private double _text;
 
-            for (var i = index - 1; i >= 0; i--)
+            /// <summary>The width of the row with one more float, which begins a new one below the floats that it clears.</summary>
+            public double Add(CssBox floated, double width)
             {
-                var sibling = parent.Boxes[i];
-                if (sibling.DerivedStyle.ActualDisplay == Keywords.None || sibling.IsAbsolutelyPositioned || IsOutsideMarker(sibling)) continue;
-                if (sibling.IsFloated) return true;
-                break;
+                PutBelow(floated);
+                if (floated.Float.Value is Floating.Right) _right += width;
+                else _left += width;
+                return _text + _left + _right;
             }
 
-            for (var i = index + 1; i < parent.Boxes.Count; i++)
+            /// <summary>Whether <paramref name="inFlow"/> stands beside floats; the row ends with it unless it is inline content.</summary>
+            public bool IsBeside(CssBox inFlow)
             {
-                var sibling = parent.Boxes[i];
-                if (sibling.DerivedStyle.ActualDisplay == Keywords.None || sibling.IsAbsolutelyPositioned || IsOutsideMarker(sibling)) continue;
-                return sibling.IsFloated;
+                PutBelow(inFlow);
+                return _left + _right > 0 && (inFlow.IsInlineRunWrapper ? !ContainsLineBreak(inFlow) : inFlow.IsReplacedBlockWrapper || DomUtils.ContainsItsFloats(inFlow));
             }
 
-            return false;
+            /// <summary>The width of the line that <paramref name="inFlow"/>, itself <paramref name="width"/> wide, makes with the floats: its margins reach below them.</summary>
+            public double With(CssBox inFlow, double width)
+            {
+                if (!inFlow.IsInlineRunWrapper) return width + Math.Max(_left, inFlow.LeftMarginOfContribution) + Math.Max(_right, inFlow.RightMarginOfContribution);
+
+                _text += _left + _right + width;
+                _left = _right = 0;
+                return _text;
+            }
+
+            private void PutBelow(CssBox box)
+            {
+                if (box.Clear.Value is ClearMode.None) return;
+                _text = 0;
+                if (box.Clear.Value is not ClearMode.Right) _left = 0;
+                if (box.Clear.Value is not ClearMode.Left) _right = 0;
+            }
+
+            private static bool ContainsLineBreak(CssBox box) => box.Words.Any(word => word.IsLineBreak) || box.Boxes.Any(ContainsLineBreak);
+        }
+
+        /// <summary>
+        /// Lets a line that was measured on its own compete with the widest one so far, whose trailing space hangs. Whole lines compete, the width and the decoration
+        /// that goes with it: <paramref name="paddingSum"/> belongs to whichever line set <paramref name="maxSum"/>.
+        /// </summary>
+        private static void CompeteForTheWidestLine(double width, double decoration, ref double maxSum, ref double paddingSum, ref double trailingSpace)
+        {
+            maxSum -= trailingSpace;
+            trailingSpace = 0;
+            if (width + decoration <= maxSum + paddingSum) return;
+
+            maxSum = width;
+            paddingSum = decoration;
         }
 
         /// <summary>
@@ -11582,7 +11621,7 @@ namespace PeachBrackets.Html.Dom
 
                 MeasureWidthContribution(g, item, out var itemMin, out var itemMax);
 
-                var margins = item.ActualMarginLeft + item.ActualMarginRight;
+                var margins = item.LeftMarginOfContribution + item.RightMarginOfContribution;
                 min = Math.Max(min, itemMin + margins);
 
                 // The item starts the next line when it does not fit after what is on this one (a line always holds at least one).
@@ -11628,13 +11667,8 @@ namespace PeachBrackets.Html.Dom
         /// measured in isolation, via its own top-level <see cref="GetMinMaxWidth"/> call, rather than by
         /// continuing the flat <see cref="GetMinMaxSumWords"/> walk into its children.
         /// <para>
-        /// <c>inline-block</c>, <c>inline-table</c> and <c>inline-grid</c> always qualify - each
-        /// establishes its own independent formatting context regardless of what is inside it. An
-        /// <c>inline-flex</c> qualifies only when it is NOT a flex row (i.e. <c>flex-direction: column</c>
-        /// or <c>column-reverse</c>) - a flex ROW is already isolated per-ITEM by <see cref="IsFlexRow"/>
-        /// a few lines below in <see cref="GetMinMaxSumWords"/>, which sums each item's own isolated width
-        /// rather than isolating the row as a single opaque unit, so the two conditions are deliberately
-        /// mutually exclusive rather than one subsuming the other.
+        /// <c>inline-block</c>, <c>inline-table</c>, <c>inline-grid</c> and <c>inline-flex</c> all qualify - each
+        /// establishes its own independent formatting context regardless of what is inside it.
         /// </para>
         /// <para>
         /// Without this, a block-level descendant inside one of these boxes resets the flat walk's single
@@ -11652,12 +11686,7 @@ namespace PeachBrackets.Html.Dom
         /// </para>
         /// </summary>
         private static bool IsAtomicInlineRequiringIsolatedMeasurement(CssBox box) =>
-            box.DerivedStyle.ActualDisplay switch
-            {
-                Keywords.InlineBlock or Keywords.InlineTable or Keywords.InlineGrid => true,
-                Keywords.InlineFlex => !IsFlexRow(box),
-                _ => false
-            };
+            box.DerivedStyle.ActualDisplay is Keywords.InlineBlock or Keywords.InlineTable or Keywords.InlineGrid or Keywords.InlineFlex;
 
         /// <summary>
         /// The intrinsic content width of a multi-column container (its own border and padding left out), or <c>false</c> when it lays out as one
@@ -11714,7 +11743,7 @@ namespace PeachBrackets.Html.Dom
                     spanMin = spanMax = CssValueParser.ParseLength(child.Width, 0, child) + child.ActualBoxSizeIncludedWidth;
                 }
 
-                var spanMargins = child.ActualMarginLeft + child.ActualMarginRight;
+                var spanMargins = child.LeftMarginOfContribution + child.RightMarginOfContribution;
                 max = Math.Max(max, spanMax + spanMargins);
                 min = Math.Max(min, spanMin + spanMargins);
             }
@@ -11740,26 +11769,28 @@ namespace PeachBrackets.Html.Dom
         /// <param name="minDecoration">the decoration belonging to the line that supplied <paramref name="min"/></param>
         /// <param name="maxSum">the max width a single line of words can take without wrapping</param>
         /// <param name="paddingSum">the total amount of padding the content has </param>
-        /// <param name="marginSum"></param>
         /// <param name="widestLine">the widest line closed by a &lt;br&gt; anywhere in the subtree.</param>
         /// <param name="trailingSpace">the hanging trailing space of the last word measured.</param>
         /// <param name="atLineStart">whether nothing has been measured onto the current line yet.</param>
-        /// <param name="previousWord">the preceding word in the flat inline walk.</param>
-        /// <param name="unbreakableRunWidth">the accumulated min-content width since the last soft-wrap opportunity.</param>
-        /// <param name="trailingRegionalIndicatorCount">regional indicators ending the current unbroken line.</param>
-        /// <param name="trailingGraphemeContext">the final grapheme context across inline owners.</param>
-        /// <param name="inheritedDecoration">decoration from the current box's containing chain.</param>
+        /// <param name="run">what the line holds since the last place where it can be broken.</param>
+        /// <param name="inheritedDecoration">decoration of the box that holds the lines around the current box, and of the boxes around that one.</param>
         /// <param name="includeExplicitWidth">whether this recursive child contributes its declared width.</param>
         /// <param name="columnContent">measure a multi-column <paramref name="box"/> as the one column its contents lay out in rather than as the container; only ever set for the box a measure starts at, never for its descendants.</param>
         /// <returns></returns>
         private static void GetMinMaxSumWords(Canvas g, CssBox box, ref double min,
-            ref double minDecoration, ref double maxSum, ref double paddingSum, ref double marginSum,
-            ref double widestLine, ref double trailingSpace, ref bool atLineStart,
-            ref CssRect? previousWord, ref double unbreakableRunWidth,
-            ref int trailingRegionalIndicatorCount, ref string trailingGraphemeContext,
+            ref double minDecoration, ref double maxSum, ref double paddingSum,
+            ref double widestLine, ref double trailingSpace, ref bool atLineStart, ref UnbreakableRun run,
             double inheritedDecoration, bool includeExplicitWidth, bool columnContent)
         {
             var startsNewLine = StartsNewLine(box);
+            // The edges of an inline box are on the line beside its content: each at its own end, and so each on one line where the content takes several.
+            var isOnTheLine = includeExplicitWidth && !startsNewLine;
+            var isRightToLeft = box.Direction.Value == DirectionMode.Rtl;
+            var startMargin = isRightToLeft ? box.RightMarginOfContribution : box.LeftMarginOfContribution;
+            var endMargin = isRightToLeft ? box.LeftMarginOfContribution : box.RightMarginOfContribution;
+            var endDecoration = isRightToLeft ? box.ActualBorderLeftWidth + box.ActualPaddingLeft : box.ActualBorderRightWidth + box.ActualPaddingRight;
+            if (isOnTheLine) maxSum += startMargin;
+
             var maxSumBeforeBox = maxSum;
             var paddingSumBeforeBox = paddingSum;
             var widestLineBeforeBox = widestLine;
@@ -11771,13 +11802,8 @@ namespace PeachBrackets.Html.Dom
             // not inline (block) boxes start a new line so we need to reset the max sum
             if (startsNewLine)
             {
-                UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                unbreakableRunWidth = 0;
-                previousWord = null;
-                trailingRegionalIndicatorCount = 0;
-                trailingGraphemeContext = string.Empty;
                 oldSum = maxSum;
-                maxSum = marginSum;
+                maxSum = 0;
                 oldPaddingSum = paddingSum;
                 paddingSum = inheritedDecoration;
                 atLineStart = true;
@@ -11802,13 +11828,16 @@ namespace PeachBrackets.Html.Dom
                 ? CssLayoutEngineTable.GetTableSpacing(box)
                 : 0;
             paddingSum += boxDecoration + tableSpacing;
-            var descendantDecoration = inheritedDecoration + boxDecoration + tableSpacing;
+            if (isOnTheLine) paddingSum -= endDecoration;
+            var lineDecoration = isOnTheLine ? inheritedDecoration : inheritedDecoration + boxDecoration + tableSpacing;
+            var unitsBeforeBox = run.Units;
+            if (isOnTheLine) run.OpenInline(startMargin + boxDecoration + tableSpacing - endDecoration);
 
             // The indent of the box's first line is part of that line, whichever of its boxes begins it (css-text-3 section 8.1).
             if (OwnsTheLinesItIsMeasuredIn(box) && IntrinsicTextIndentOf(box, isFirstLine: true) is not 0d and var indent)
             {
                 maxSum += indent;
-                unbreakableRunWidth += indent;
+                run.Add(indent);
             }
 
             // A flex ROW's items sit side by side, so the row's intrinsic width is the SUM
@@ -11847,14 +11876,14 @@ namespace PeachBrackets.Html.Dom
                 // run - whatever it holds, a replaced element's own word included. Its padding and border were added above and its declared width is folded in below.
                 var contained = box.ContainIntrinsicLength(widthAxis: true) ?? 0;
                 maxSum += contained;
-                unbreakableRunWidth += contained;
+                run.Add(contained);
             }
             else if (box.VerticalFlowWidth is { } verticalFlow)
             {
                 // Vertical text is as wide as its lines side by side, and that wide whatever the room is: nothing of it wraps to become narrower. Its padding and border were added above.
                 var content = verticalFlow - box.ActualPaddingLeft - box.ActualPaddingRight - box.ActualBorderLeftWidth - box.ActualBorderRightWidth;
                 maxSum += content;
-                unbreakableRunWidth += content;
+                run.Add(content);
             }
             else if (IsFlexRow(box) && box.Boxes.Count > 0)
             {
@@ -11866,7 +11895,7 @@ namespace PeachBrackets.Html.Dom
                     if (item.DerivedStyle.ActualDisplay == Keywords.None || item.IsExcludedFromFlow) continue;
 
                     MeasureContributionToARow(g, item, out var itemMin, out var itemMax, out var narrowest);
-                    var itemMargins = item.ActualMarginLeft + item.ActualMarginRight;
+                    var itemMargins = item.LeftMarginOfContribution + item.RightMarginOfContribution;
                     rowMax += itemMax + itemMargins;
                     if (wraps) itemMin = narrowest;
 
@@ -11892,7 +11921,7 @@ namespace PeachBrackets.Html.Dom
 
                 // An item that may not grow to its content still has a line as wide as that: the row of a wrapping container is no narrower than its widest item needs.
                 maxSum += wraps ? Math.Max(rowMax, rowMin) : rowMax;
-                UpdateMinWidth(ref min, ref minDecoration, rowMin, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, rowMin, lineDecoration);
 
                 // The row lands on the line AFTER whatever was measured onto it, so a space that
                 // was trailing is now an ordinary inter-word gap with content on both sides, and
@@ -11908,7 +11937,7 @@ namespace PeachBrackets.Html.Dom
             {
                 // A table is its columns side by side, each as wide as the widest cell in it: its widest row can be narrower than the table.
                 maxSum += tableMaximum;
-                UpdateMinWidth(ref min, ref minDecoration, tableMinimum, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, tableMinimum, lineDecoration);
                 trailingSpace = 0;
             }
             else if (box.DerivedStyle.ActualDisplay == Keywords.TableRow && RowHoldsBlockLevelCellContent(box))
@@ -11932,7 +11961,7 @@ namespace PeachBrackets.Html.Dom
                 }
 
                 maxSum += rowMax;
-                UpdateMinWidth(ref min, ref minDecoration, rowMin, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, rowMin, lineDecoration);
                 trailingSpace = 0;
             }
             else if (TryMeasureFlexColumnWrapWidth(g, box, out var columnWrapMin, out var columnWrapMax))
@@ -11940,7 +11969,7 @@ namespace PeachBrackets.Html.Dom
                 // A wrapping flex column of a definite height is its lines side by side, so its intrinsic width is the sum of their widths, not the
                 // widest item the flat walk would stop at.
                 maxSum += columnWrapMax;
-                UpdateMinWidth(ref min, ref minDecoration, columnWrapMin, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, columnWrapMin, lineDecoration);
                 trailingSpace = 0;
             }
             else if (box.DerivedStyle.ActualDisplay is Keywords.Grid or Keywords.InlineGrid && box.Boxes.Count > 0
@@ -11949,7 +11978,7 @@ namespace PeachBrackets.Html.Dom
                 // A grid container's items sit in tracks side by side, so its intrinsic width is the sum of
                 // its tracks (css-grid-2 §5.2), not the one running line total the flat walk carries.
                 maxSum += gridMax;
-                UpdateMinWidth(ref min, ref minDecoration, gridMin, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, gridMin, lineDecoration);
                 trailingSpace = 0;
             }
             else if (!columnContent && box.EstablishesMultiColumnContext
@@ -11958,7 +11987,7 @@ namespace PeachBrackets.Html.Dom
                 // A multi-column container is its column repeated side by side, so its intrinsic width is the column's times the
                 // columns, plus the gaps between them - not the one running line the flat walk below would carry.
                 maxSum += multicolMax;
-                UpdateMinWidth(ref min, ref minDecoration, multicolMin, paddingSum);
+                UpdateMinWidth(ref min, ref minDecoration, multicolMin, lineDecoration);
                 trailingSpace = 0;
             }
             else if (box.Words.Count > 0)
@@ -11972,7 +12001,7 @@ namespace PeachBrackets.Html.Dom
                     // A <br> ends the line, so max-content is the WIDEST line either
                     // side of it, not their sum -- the same "widest line wins" rule the block
                     // boundary at the top of this function already applies, and the reason a
-                    // block-level sibling resets to marginSum rather than accumulating.
+                    // block-level sibling resets the sum rather than accumulating.
                     // Without it a table cell reading "H-095<br>H-095-A1 HOSE" measured both
                     // lines end to end and claimed a column 17pt wider than the browser's,
                     // which the surplus distribution then took out of every other column.
@@ -11986,15 +12015,12 @@ namespace PeachBrackets.Html.Dom
                         // five-line address block, enough to over-subscribe its flex row and wrap the
                         // heading beside it.
                         widestLine = Math.Max(widestLine, maxSum - trailingSpace + paddingSum);
-                        UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                        unbreakableRunWidth = IndentAfterAForcedBreakIn(box);
-                        maxSum = marginSum + unbreakableRunWidth;
-                        paddingSum = descendantDecoration;
+                        EndTheLine(g, ref run, ref min, ref minDecoration, lineDecoration);
+                        maxSum = IndentAfterAForcedBreakIn(box);
+                        run.Add(maxSum);
+                        paddingSum = lineDecoration;
                         trailingSpace = 0;
                         atLineStart = true;
-                        previousWord = null;
-                        trailingRegionalIndicatorCount = 0;
-                        trailingGraphemeContext = string.Empty;
                         continue;
                     }
 
@@ -12021,46 +12047,32 @@ namespace PeachBrackets.Html.Dom
                         : word is CssRectWord { HyphenationCandidates: not null } hyphenatedWord
                             ? word.OverflowWrapMinWidth ??= CssLayoutEngine.MeasureHyphenatedParts(g, hyphenatedWord).Widest
                             : contribution?.MinContent ?? word.Width;
+                    var previousWord = run.LastWord;
                     var previousAnywhereAffectsMinContent = previousWord is not null
                         && previousWord.OwnerBox.OverflowWrap.Value == PeachBrackets.Css.OverflowWrap.Anywhere
                         && previousWord.OwnerBox.WhiteSpacePermitsWrapping;
                     var isGraphemeBoundary = CssLayoutEngine.IsGraphemeBoundaryBefore(
-                        previousWord, word, trailingRegionalIndicatorCount, trailingGraphemeContext);
-                    if (previousWord is not null && (anywhereAffectsMinContent || previousAnywhereAffectsMinContent)
+                        previousWord, word, run.RegionalIndicators, run.GraphemeContext);
+                    if (run.EndsWithABox
+                        || previousWord is not null && (anywhereAffectsMinContent || previousAnywhereAffectsMinContent)
                             && isGraphemeBoundary
                         || (CssLayoutEngine.HasOrdinaryWrapOpportunityBefore(
                             previousWord, word,
-                            precedingRegionalIndicatorCount: trailingRegionalIndicatorCount,
-                            precedingGraphemeContext: trailingGraphemeContext)
+                            precedingRegionalIndicatorCount: run.RegionalIndicators,
+                            precedingGraphemeContext: run.GraphemeContext)
                             && !HasNoWrapOpportunityAroundQuirkyImage(previousWord, word)
                             && !AreInOneNoWrapRun(previousWord!, word)))
                     {
                         // The run ends here, so the space separator that ends it hangs (css-text-3 section 4.1.3) and is not counted.
-                        UpdateMinWidth(ref min, ref minDecoration,
-                            unbreakableRunWidth - (previousWord is null ? 0d : CssLayoutEngine.MeasureLineEndOverhang(g, previousWord)), paddingSum);
-                        unbreakableRunWidth = 0;
+                        UpdateMinWidth(ref min, ref minDecoration, run.EndBeforeWhatFollows(g), lineDecoration);
                     }
                     else if (previousWord is not null)
                     {
                         // The space between two words that stay on one line is part of the run.
-                        unbreakableRunWidth += previousWord.FullWidth - previousWord.Width + (word.HasSpaceBefore ? word.OwnerBox.ActualWordSpacing : 0);
+                        run.Add(previousWord.FullWidth - previousWord.Width + (word.HasSpaceBefore ? word.OwnerBox.ActualWordSpacing : 0));
                     }
 
-                    unbreakableRunWidth += wordMinWidth;
-                    UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth - CssLayoutEngine.MeasureLineEndOverhang(g, word), paddingSum);
-                    previousWord = word;
-                    if (word is CssRectWord textWord && !string.IsNullOrEmpty(textWord.Text))
-                    {
-                        trailingRegionalIndicatorCount = CssLayoutEngine.UpdateTrailingRegionalIndicatorCount(
-                            trailingRegionalIndicatorCount, textWord.Text.AsSpan());
-                        trailingGraphemeContext = CssLayoutEngine.UpdateTrailingGraphemeContext(
-                            trailingGraphemeContext, textWord.Text);
-                    }
-                    else
-                    {
-                        trailingRegionalIndicatorCount = 0;
-                        trailingGraphemeContext = string.Empty;
-                    }
+                    run.AddWord(word, wordMinWidth);
                     // An ideographic space that ends the word hangs with the white space after it; a word of nothing else adds the run before it.
                     var ideographicHang = CssLayoutEngine.MeasureTrailingHangingSpace(g, word);
                     var runBefore = ideographicHang >= word.Width - 0.01d && ideographicHang > 0d ? trailingSpace : 0d;
@@ -12082,9 +12094,8 @@ namespace PeachBrackets.Html.Dom
                 // every other box pays nothing for it.
                 bool? floatsShareTheLine = null;
 
-                // Where the box has block-level children floats are not beside any one line of them, but consecutive floats still sit side by side, in one row
-                // (as wide as all of them when nothing limits the width): the width of the row so far, ended by a child that is in flow or a float that clears.
-                var floatRowWidth = 0d;
+                // Where the box has block-level children its floats are beside some of them.
+                var row = new RowOfFloats();
 
                 // recursively on all the child boxes
                 foreach (var childBox in box.Boxes)
@@ -12106,7 +12117,16 @@ namespace PeachBrackets.Html.Dom
                     // sizes the item either: its margin (the gap to the text) made every floated `<li>` five pixels wider than its text, even with `list-style: none`.
                     if (IsOutsideMarker(childBox)) continue;
 
-                    if (!childBox.IsFloated) floatRowWidth = 0;
+                    if (!childBox.IsFloated)
+                    {
+                        if (row.IsBeside(childBox))
+                        {
+                            MeasureWidthContribution(g, childBox, out _, out var besideMax);
+                            CompeteForTheWidestLine(row.With(childBox, besideMax), lineDecoration, ref maxSum, ref paddingSum, ref trailingSpace);
+                        }
+
+                        if (!childBox.IsInlineRunWrapper) row = new RowOfFloats();
+                    }
 
                     // A float is out of flow but is still placed BESIDE the inline content of the block
                     // it is in (CSS 2.1 §9.5), so its width adds to that content's line. The flat walk
@@ -12115,7 +12135,7 @@ namespace PeachBrackets.Html.Dom
                     // its own, competing with the text beside it instead of adding to it (issue #1033).
                     // Measured in isolation and added, exactly as the flex-row branch above measures an
                     // item.
-                    if (childBox.IsFloated && ((floatsShareTheLine ??= FloatsShareTheLine(box)) || IsInRowOfFloats(box, childBox)))
+                    if (childBox.IsFloated)
                     {
                         MeasureWidthContribution(g, childBox, out var floatMin, out var floatMax);
 
@@ -12137,17 +12157,13 @@ namespace PeachBrackets.Html.Dom
                         // decoration back on top; correcting that caller (§10.3.7 shrink-to-fit, which
                         // must subtract instead) is what exposed it.
 
-                        var floatMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                        var floatMargins = childBox.LeftMarginOfContribution + childBox.RightMarginOfContribution;
 
                         // The float is an unbreakable unit on the line and the run of words before it
                         // ends there, so min-content takes the WIDER of the two rather than continuing
                         // the run through it.
-                        UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                        unbreakableRunWidth = 0;
-                        previousWord = null;
-                        trailingRegionalIndicatorCount = 0;
-                        trailingGraphemeContext = string.Empty;
-                        UpdateMinWidth(ref min, ref minDecoration, floatMin + floatMargins, paddingSum);
+                        UpdateMinWidth(ref min, ref minDecoration, run.EndBeforeWhatFollows(g), lineDecoration);
+                        UpdateMinWidth(ref min, ref minDecoration, floatMin + floatMargins, lineDecoration);
 
                         // A float is out of flow, and
                         // <see href="https://www.w3.org/TR/css-text-3/#text-processing">css-text-3
@@ -12183,15 +12199,7 @@ namespace PeachBrackets.Html.Dom
                         {
                             // A row of floats between block-level siblings (a menu of floated items and a clearing block): the row is a line of its own, as
                             // wide as its floats side by side; the lines compete for the widest.
-                            if (childBox.Clear.Value is not ClearMode.None) floatRowWidth = 0;
-                            floatRowWidth += floatMax + floatMargins;
-
-                            // Whole lines compete (width and the decoration that goes with it): paddingSum belongs to whichever line set maxSum.
-                            if (floatRowWidth + descendantDecoration > maxSum + paddingSum)
-                            {
-                                maxSum = floatRowWidth;
-                                paddingSum = descendantDecoration;
-                            }
+                            CompeteForTheWidestLine(row.Add(childBox, floatMax + floatMargins), lineDecoration, ref maxSum, ref paddingSum, ref trailingSpace);
                         }
 
                         atLineStart = false;
@@ -12216,18 +12224,13 @@ namespace PeachBrackets.Html.Dom
                     if (IsAtomicInlineRequiringIsolatedMeasurement(childBox))
                     {
                         MeasureWidthContribution(g, childBox, out var itemMin, out var itemMax);
-                        var itemMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                        var itemMargins = childBox.LeftMarginOfContribution + childBox.RightMarginOfContribution;
 
                         // The atomic box is itself an unbreakable unit on the line, so the run of words
                         // before it ends here rather than continuing through it - same treatment as the
                         // float branch above. The indent of the line it begins stands before it.
-                        var indentBefore = atLineStart && previousWord is null ? unbreakableRunWidth : 0;
-                        UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                        unbreakableRunWidth = 0;
-                        previousWord = null;
-                        trailingRegionalIndicatorCount = 0;
-                        trailingGraphemeContext = string.Empty;
-                        UpdateMinWidth(ref min, ref minDecoration, indentBefore + itemMin + itemMargins, paddingSum);
+                        if (run.LastWord is not null || run.EndsWithABox) UpdateMinWidth(ref min, ref minDecoration, run.EndBeforeWhatFollows(g), lineDecoration);
+                        run.AddBox(itemMin + itemMargins);
 
                         // Unlike a float, this box is in-flow: the space before it is an ordinary
                         // inter-word gap already folded into maxSum by the preceding word, not a hanging
@@ -12241,56 +12244,32 @@ namespace PeachBrackets.Html.Dom
                         continue;
                     }
 
-                    var childMargins = childBox.ActualMarginLeft + childBox.ActualMarginRight;
+                    var childMargins = childBox.LeftMarginOfContribution + childBox.RightMarginOfContribution;
 
                     // A box that begins a line of its own is as wide as its limits let it be (css-sizing-3 section 5.1), which the lines inside it
                     // say nothing of: it is measured on its own, and competes with the other lines as one that is that wide.
                     if (StartsNewLine(childBox) && HasDefiniteWidthLimit(childBox))
                     {
                         MeasureWidthContribution(g, childBox, out var limitedMin, out var limitedMax);
-                        UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                        unbreakableRunWidth = 0;
-                        previousWord = null;
-                        trailingRegionalIndicatorCount = 0;
-                        trailingGraphemeContext = string.Empty;
-                        UpdateMinWidth(ref min, ref minDecoration, marginSum + limitedMin + childMargins, descendantDecoration);
-                        maxSum -= trailingSpace;
-                        trailingSpace = 0;
-                        if (marginSum + limitedMax + childMargins + descendantDecoration > maxSum + paddingSum)
-                        {
-                            maxSum = marginSum + limitedMax + childMargins;
-                            paddingSum = descendantDecoration;
-                        }
-
+                        EndTheLine(g, ref run, ref min, ref minDecoration, lineDecoration);
+                        UpdateMinWidth(ref min, ref minDecoration, limitedMin + childMargins, lineDecoration);
+                        CompeteForTheWidestLine(limitedMax + childMargins, lineDecoration, ref maxSum, ref paddingSum, ref trailingSpace);
                         atLineStart = true;
                         continue;
                     }
 
-                    // An inline child's horizontal margins sit ON the line and are part
-                    // of its width. Those of a child that starts its own line go with every line in it,
-                    // as its border and padding do, and so into what those lines inherit.
-                    //
-                    // A label/value column labels its detail fields with
-                    // `<span class="label">Printed Date:</span>`, and `.label` has
-                    // `margin-right: 5px`. Uncounted, the `space-between` row holding those fields
-                    // measured 3.8pt narrower than it draws, so the row's right-hand column was
-                    // handed less than its content and wrapped its last word.
-                    var isOnTheLine = !StartsNewLine(childBox);
-                    if (isOnTheLine)
-                    {
-                        maxSum += childMargins;
-                        marginSum += childMargins;
-                    }
+                    // An inline child's horizontal margins sit ON the line and are part of its width, and the child adds them where it begins and ends. Those of a
+                    // child that starts its own line go with every line in it, as its border and padding do, and so into what those lines inherit.
+                    var childStartsNewLine = StartsNewLine(childBox);
+                    if (childStartsNewLine) EndTheLine(g, ref run, ref min, ref minDecoration, lineDecoration);
 
                     GetMinMaxSumWords(g, childBox, ref min, ref minDecoration, ref maxSum,
-                        ref paddingSum, ref marginSum, ref widestLine, ref trailingSpace,
-                        ref atLineStart, ref previousWord, ref unbreakableRunWidth,
-                        ref trailingRegionalIndicatorCount, ref trailingGraphemeContext,
-                        isOnTheLine ? descendantDecoration : descendantDecoration + childMargins, includeExplicitWidth: true, columnContent: false);
-
-                    if (isOnTheLine) marginSum -= childMargins;
+                        ref paddingSum, ref widestLine, ref trailingSpace, ref atLineStart, ref run,
+                        childStartsNewLine ? lineDecoration + childMargins : lineDecoration, includeExplicitWidth: true, columnContent: false);
                 }
             }
+
+            if (isOnTheLine) paddingSum += endDecoration;
 
             // This walk otherwise only sees literal word/text content. A recursive child's explicit
             // non-percentage width is therefore a floor for the line it occupies. Apply it before this
@@ -12299,7 +12278,9 @@ namespace PeachBrackets.Html.Dom
             // while a non-replaced inline child's width has no effect under CSS 2.1 §10.3.1.
             if (includeExplicitWidth
                 && IsDefiniteLength(box.WidthAsWritten)
-                && !(box.DerivedStyle.ActualDisplay == Keywords.Inline && box.Words.Count == 0))
+                && !(box.DerivedStyle.ActualDisplay == Keywords.Inline && box.Words.Count == 0)
+                // The word of a picture that a percentage limits has both: its width, and how far it gives way.
+                && !(box.IsImage && box.ContributionOfAPercentageSizedElement is not null))
             {
                 var explicitContentWidth = CssValueParser.ParseLength(box.WidthAsWritten, 0, box);
 
@@ -12330,11 +12311,11 @@ namespace PeachBrackets.Html.Dom
                 // A box that opens its own line carries its margins (and its ancestors') in the decoration it inherits; an inline-level box had them
                 // added to maxSum before this call.
                 var explicitSum = startsNewLine
-                    ? marginSum + explicitContentWidth
+                    ? explicitContentWidth
                     : maxSumBeforeBox + explicitContentWidth;
                 // A declared table width is the whole table, its spacing inside it, so the spacing is not added to it.
                 var explicitDecoration = startsNewLine
-                    ? descendantDecoration - tableSpacing
+                    ? lineDecoration - tableSpacing
                     : paddingSumBeforeBox + boxDecoration;
 
                 if (HasDefiniteWidthContribution(box))
@@ -12354,7 +12335,7 @@ namespace PeachBrackets.Html.Dom
                     {
                         min = minBeforeBox;
                         minDecoration = minDecorationBeforeBox;
-                        unbreakableRunWidth = 0;
+                        run = new UnbreakableRun();
                     }
                 }
                 else if (box.DerivedStyle.ActualDisplay is Keywords.Table or Keywords.InlineTable
@@ -12375,7 +12356,7 @@ namespace PeachBrackets.Html.Dom
                         preferred = Math.Max(preferred, tableMin - boxDecoration);
                     }
 
-                    maxSum = (startsNewLine ? marginSum : maxSumBeforeBox) + preferred;
+                    maxSum = (startsNewLine ? 0 : maxSumBeforeBox) + preferred;
                     paddingSum = explicitDecoration;
                     widestLine = widestLineBeforeBox;
                     trailingSpace = 0;
@@ -12390,17 +12371,13 @@ namespace PeachBrackets.Html.Dom
                 // A table cell's declared width is the width its column prefers, not one it cannot be narrower than: the column
                 // still shrinks to the cell's content (a nested table with a width="80" cell has a minimum of that cell's text, not 80).
                 if (box.DerivedStyle.ActualDisplay != Keywords.TableCell)
-                    UpdateMinWidth(ref min, ref minDecoration, explicitContentWidth, explicitDecoration);
+                    UpdateMinWidth(ref min, ref minDecoration, explicitContentWidth, startsNewLine ? explicitDecoration : inheritedDecoration + boxDecoration);
             }
 
             // max sum (and its matching padding contribution) is the max of all the lines in the box
             if (oldSum.HasValue)
             {
-                UpdateMinWidth(ref min, ref minDecoration, unbreakableRunWidth, paddingSum);
-                unbreakableRunWidth = 0;
-                previousWord = null;
-                trailingRegionalIndicatorCount = 0;
-                trailingGraphemeContext = string.Empty;
+                EndTheLine(g, ref run, ref min, ref minDecoration, lineDecoration);
                 // This box opened a line of its own at the top of this call, so that line ENDS
                 // here - the second point in the walk (with a <br>) where the line is known to
                 // have ended, and so where css-text-3 §4.1.2's hanging trailing space can be
@@ -12423,6 +12400,98 @@ namespace PeachBrackets.Html.Dom
                     maxSum = currentSum;
                 }
                 trailingSpace = 0;
+            }
+
+            if (!isOnTheLine) return;
+
+            maxSum += endMargin;
+            run.CloseInline(endMargin + endDecoration, isEmpty: run.Units == unitsBeforeBox);
+        }
+
+        /// <summary>Lets the run that the line ends with compete for the narrowest width, and begins another one.</summary>
+        private static void EndTheLine(Canvas g, ref UnbreakableRun run, ref double min, ref double minDecoration, double lineDecoration)
+        {
+            UpdateMinWidth(ref min, ref minDecoration, run.EndOfTheLine(g), lineDecoration);
+            run = run.Next();
+        }
+
+        /// <summary>
+        /// What a line holds since the last place where it can be broken, as the narrowest width of its box is worked out: words, the spaces between them, boxes, and the
+        /// margins, borders and padding of the inline boxes that begin and end among them. An edge at which an inline box begins goes with what follows it.
+        /// </summary>
+        private struct UnbreakableRun
+        {
+            private double _width;
+            private double _edgesBeforeWhatFollows;
+
+            public UnbreakableRun()
+            {
+            }
+
+            /// <summary>How many words, boxes and lines have been counted, which tells whether an inline box has any.</summary>
+            public int Units { get; private set; }
+
+            public CssRect? LastWord { get; private set; }
+
+            /// <summary>Whether the last thing in the run is a box on the line, which the line can be broken after.</summary>
+            public bool EndsWithABox { get; private set; }
+
+            /// <summary>The regional indicators that end the run.</summary>
+            public int RegionalIndicators { get; private set; }
+
+            /// <summary>The last grapheme of the run, which can go on in the next inline box.</summary>
+            public string GraphemeContext { get; private set; } = string.Empty;
+
+            public void Add(double width) => _width += width;
+
+            public void OpenInline(double edge) => _edgesBeforeWhatFollows += edge;
+
+            public void CloseInline(double edge, bool isEmpty)
+            {
+                if (isEmpty) _edgesBeforeWhatFollows += edge;
+                else _width += edge;
+            }
+
+            public void AddWord(CssRect word, double width)
+            {
+                Take(width);
+                LastWord = word;
+                EndsWithABox = false;
+                var text = word is CssRectWord { Text: { Length: > 0 } written } ? written : null;
+                RegionalIndicators = text is null ? 0 : CssLayoutEngine.UpdateTrailingRegionalIndicatorCount(RegionalIndicators, text.AsSpan());
+                GraphemeContext = text is null ? string.Empty : CssLayoutEngine.UpdateTrailingGraphemeContext(GraphemeContext, text);
+            }
+
+            public void AddBox(double width)
+            {
+                Take(width);
+                LastWord = null;
+                EndsWithABox = true;
+                RegionalIndicators = 0;
+                GraphemeContext = string.Empty;
+            }
+
+            /// <summary>The width of the run where the line is broken before what follows; the next run begins with the edges that go with that.</summary>
+            public double EndBeforeWhatFollows(Canvas g)
+            {
+                var width = WidthAtTheEnd(g);
+                this = new UnbreakableRun { Units = Units, _edgesBeforeWhatFollows = _edgesBeforeWhatFollows };
+                return width;
+            }
+
+            /// <summary>The width of the run where the line ends with it.</summary>
+            public readonly double EndOfTheLine(Canvas g) => WidthAtTheEnd(g) + _edgesBeforeWhatFollows;
+
+            private readonly double WidthAtTheEnd(Canvas g) => _width - (LastWord is null ? 0 : CssLayoutEngine.MeasureLineEndOverhang(g, LastWord));
+
+            /// <summary>The run that begins the next line.</summary>
+            public readonly UnbreakableRun Next() => new() { Units = Units + 1 };
+
+            private void Take(double width)
+            {
+                _width += _edgesBeforeWhatFollows + width;
+                _edgesBeforeWhatFollows = 0;
+                Units++;
             }
         }
 

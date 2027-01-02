@@ -43,6 +43,19 @@ namespace PeachBrackets.Html.Dom
             return word.Top - box.Location.Y + word.OwnerBox.ActualFont.Ascent;
         }
 
+        private static CssLineBox? FindFirstLineBox(CssBox box)
+        {
+            if (box.LineBoxes.Count > 0) return box.LineBoxes[0];
+
+            foreach (var child in box.Boxes)
+            {
+                if (child.DerivedStyle.ActualDisplay == Keywords.None || child.IsOutOfFlow) continue;
+                if (FindFirstLineBox(child) is { } found) return found;
+            }
+
+            return null;
+        }
+
         private static CssLineBox? FindLastLineBox(CssBox box)
         {
             if (box.LineBoxes.Count > 0) return box.LineBoxes[^1];
@@ -124,7 +137,7 @@ namespace PeachBrackets.Html.Dom
             if (mode.IsVertical() && !_vertical)
             {
                 var linesStartLeft = mode is WritingMode.VerticalLr or WritingMode.SidewaysLr;
-                var line = last ? FindLastLineBox(box) : BaselineAlignment.FindFirstLineBox(box);
+                var line = last ? FindLastLineBox(box) : FindFirstLineBox(box);
                 var word = line is null || line.Words.Count == 0 ? null : last ? line.Words[^1] : line.Words[0];
                 var half = (word?.OwnerBox.ActualLineHeight ?? 0) / 2;
                 var fromLeft = (box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft) + half;
